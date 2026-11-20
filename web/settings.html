@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Masar Customization</title>
+  <link rel="icon" type="image/svg+xml" href="assets/masar-logo.svg">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col font-sans">
+
+  <!-- Header -->
+  <header class="bg-[#1f2937] text-white border-b border-gray-800 shadow-sm sticky top-0 z-40">
+    <div class="max-w-7xl mx-auto px-6 py-2.5 flex flex-wrap items-center justify-between border-b border-gray-700/60 text-xs">
+      <div class="flex items-center space-x-3">
+        <a href="index.html" class="w-8 h-8 flex items-center justify-center shadow-md rounded-lg overflow-hidden hover:opacity-90 transition-opacity">
+          <img src="assets/masar-logo.svg" alt="Masar Logo" class="w-8 h-8">
+        </a>
+        <div>
+          <div class="flex items-center space-x-2">
+            <a href="index.html" class="font-extrabold tracking-wide text-sm hover:text-indigo-300 transition-colors">MASAR</a>
+            <span class="px-2 py-0.2 rounded text-[10px] font-mono bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+              Manufacturing Portal
+            </span>
+          </div>
+          <span class="text-gray-400 text-[11px]">Masar Customization & Pipeline Configuration</span>
+        </div>
+      </div>
+
+      <div class="flex items-center space-x-4">
+        <div class="flex items-center space-x-1.5 px-3 py-1 rounded bg-gray-800 text-gray-300 border border-gray-700">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span>Auth: <strong class="text-emerald-300 font-medium">Local bcrypt (Admin &amp; Users Database)</strong></span>
+        </div>
+        <div class="text-gray-300">
+          User: <strong class="text-white">Line Administrator</strong> <span class="text-gray-400">(TII Admin)</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Body -->
+  <main class="max-w-7xl mx-auto p-6 w-full flex-1">
+    <!-- Breadcrumb -->
+    <div class="text-xs text-gray-500 mb-4 flex items-center space-x-2">
+      <a href="index.html" class="hover:text-indigo-600 font-medium">Masar Hub</a>
+      <span>/</span>
+      <span class="font-semibold text-gray-800 uppercase tracking-wider text-[11px]">
+        MASAR CUSTOMIZATION
+      </span>
+    </div>
+
+    <!-- Title & Controls Header -->
+    <div class="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm mb-6 flex flex-wrap justify-between items-center gap-4">
+      <div>
+        <h1 class="text-lg font-bold text-gray-900 flex items-center space-x-2">
+          <span>⚙️</span>
+          <span>Masar Customization</span>
+        </h1>
+        <p class="text-xs text-gray-500 mt-1 max-w-2xl">
+          Manage the global Bill of Materials (BoM) components superset and component properties superset, and customize input materials, output products, and tracked properties for every pipeline stage and build sub-assembly unit.
+        </p>
+      </div>
+      <div class="flex items-center space-x-3 text-xs">
+        <span class="font-mono bg-slate-100 text-slate-700 px-3 py-1 rounded-lg border border-slate-200 font-bold">
+          Engine: Python Django 5.2
+        </span>
+        <button onclick="loadSettings()" class="px-3.5 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg font-semibold transition-colors flex items-center space-x-1">
+          <span>↻</span><span>Refresh</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Customization Tabs -->
+    <div class="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden mb-6">
+      <div class="inventree-tabs border-b border-gray-200 bg-gray-50/50">
+        <button id="tab-btn-bom" onclick="switchSettingsTab('bom')" class="inventree-tab-btn active">
+          <span>📦</span><span>Master BoM & Component Properties</span>
+        </button>
+        <button id="tab-btn-stages" onclick="switchSettingsTab('stages')" class="inventree-tab-btn">
+          <span>🏭</span><span>Stage & Sub-Assembly Customization</span>
+        </button>
+      </div>
+
+      <div class="p-6">
+        <!-- 1. Master BoM & Component Properties Tab -->
+        <div id="tab-pane-bom" class="space-y-8">
+          <!-- Section 1: Master Bill of Materials (BoM Components Superset) -->
+          <div class="bg-slate-50/60 border border-gray-200 rounded-xl p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-3">
+              <div>
+                <h3 class="text-sm font-bold text-gray-900 flex items-center space-x-2">
+                  <span>🧩</span>
+                  <span>Master Bill of Materials (Components Superset)</span>
+                </h3>
+                <p class="text-xs text-gray-500 mt-0.5">
+                  Universal catalog of trackable components common across all manufacturing stages.
+                </p>
+              </div>
+              <div class="flex items-center space-x-3 text-xs">
+                <div class="relative">
+                  <input type="text" id="bom-search-input" oninput="loadMasterBomComponents(this.value)" placeholder="Search by ID or name..." class="px-3 py-1.5 pl-8 border border-gray-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500 w-56">
+                  <span class="absolute left-2.5 top-2 text-gray-400">🔍</span>
+                </div>
+                <button onclick="openAddBomComponentModal()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-xs flex items-center space-x-1 shadow-sm transition-colors">
+                  <span>+</span><span>Define Component</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Components Table -->
+            <div class="border border-gray-200 rounded-xl overflow-hidden bg-white shadow-sm">
+              <table class="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr class="bg-slate-100/70 border-b border-gray-200 text-gray-600 font-bold uppercase text-[10px]">
+                    <th class="py-2.5 px-4 w-44">Component ID</th>
+                    <th class="py-2.5 px-4 w-60">Component Name</th>
+                    <th class="py-2.5 px-4">Description</th>
+                    <th class="py-2.5 px-4 text-right w-28">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="master-bom-table-body" class="divide-y divide-gray-100 font-normal text-gray-700">
+                  <tr>
+                    <td colspan="4" class="py-6 text-center text-gray-400 italic">Loading components...</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Section 2: Master Component Properties (Properties Superset) -->
+          <div class="bg-slate-50/60 border border-gray-200 rounded-xl p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-3">
+              <div>
+                <h3 class="text-sm font-bold text-gray-900 flex items-center space-x-2">
+                  <span>🏷️</span>
+                  <span>Master Component Properties (Properties Superset)</span>
+                </h3>
+                <p class="text-xs text-gray-500 mt-0.5">
+                  Universal catalog of attributes that components possess across stages (e.g. serial number, manufacturer, batch/lot).
+                </p>
+              </div>
+              <button onclick="openAddPropertyModal()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs flex items-center space-x-1 shadow-sm transition-colors">
+                <span>+</span><span>Define Property</span>
+              </button>
+            </div>
+
+            <!-- Properties Table -->
+            <div class="border border-gray-200 rounded-xl overflow-hidden bg-white shadow-sm">
+              <table class="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr class="bg-slate-100/70 border-b border-gray-200 text-gray-600 font-bold uppercase text-[10px]">
+                    <th class="py-2.5 px-4 w-44">Property Key</th>
+                    <th class="py-2.5 px-4 w-52">Display Name</th>
+                    <th class="py-2.5 px-4 w-28">Data Type</th>
+                    <th class="py-2.5 px-4 w-28">Requirement</th>
+                    <th class="py-2.5 px-4">Description</th>
+                    <th class="py-2.5 px-4 text-right w-28">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="component-properties-table-body" class="divide-y divide-gray-100 font-normal text-gray-700">
+                  <tr>
+                    <td colspan="6" class="py-6 text-center text-gray-400 italic">Loading properties...</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. Stage & Sub-Assembly Customization Tab -->
+        <div id="tab-pane-stages" class="hidden space-y-6">
+
+          <!-- View 1: High-Level Stages Cards View (3 Columns) -->
+          <div id="stages-view-overview" class="space-y-6">
+            <div class="bg-slate-50/60 border border-gray-200 rounded-xl p-5 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-3">
+                <div>
+                  <h3 class="text-sm font-bold text-gray-900 flex items-center space-x-2">
+                    <span>🏭</span>
+                    <span>Pipeline Stages &amp; Build Sub-Assembly Units</span>
+                  </h3>
+                  <p class="text-xs text-gray-500 mt-0.5">
+                    High-level manufacturing stages in sequential order. Click any unit to customize its BoM inputs, output, and properties.
+                  </p>
+                </div>
+                <button onclick="openAddStagePage('pipeline')" class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-xs flex items-center space-x-1.5 shadow-sm transition-colors">
+                  <span>+</span><span>Define High-Level Stage</span>
+                </button>
+              </div>
+
+              <!-- High Level Stages 3-Column Grid -->
+              <div id="high-level-stages-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 pt-1">
+                <div class="col-span-3 py-8 text-center text-gray-400 italic">
+                  Loading high-level stages...
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- View 2: Inventory Sub-Units Cards View (3 Columns) (Level 1) -->
+          <div id="stages-view-inventory" class="hidden space-y-6">
+            <div class="bg-slate-50/60 border border-gray-200 rounded-xl p-5 space-y-4">
+              <!-- Breadcrumb Navigation -->
+              <div class="flex items-center space-x-2 text-xs text-gray-500 border-b border-gray-200 pb-3">
+                <button type="button" onclick="showStagesOverviewView()" class="hover:text-indigo-600 font-bold flex items-center space-x-1 text-indigo-600">
+                  <span>←</span><span>High-Level Stages</span>
+                </button>
+                <span>/</span>
+                <span class="font-bold text-gray-800 uppercase tracking-wider text-[11px]">
+                  Inventory Unit (Level 1: Sub-Units)
+                </span>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-3">
+                <div>
+                  <h3 class="text-sm font-bold text-gray-900 flex items-center space-x-2">
+                    <span>📦</span>
+                    <span>Inventory Stage: Intake &amp; Storage Units</span>
+                  </h3>
+                  <p class="text-xs text-gray-500 mt-0.5">
+                    Component intake, quality inspection verification, and conforming stock storage. Click any card to customize its individual inputs, output product, and tracked properties.
+                  </p>
+                </div>
+                <button onclick="openAddStagePage('inventory_subunit')" class="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-xs flex items-center space-x-1.5 shadow-sm transition-colors">
+                  <span>+</span><span>Define Inventory Sub-Unit</span>
+                </button>
+              </div>
+
+              <!-- Inventory Sub-Units 3-Column Grid -->
+              <div id="inventory-subunits-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 pt-1">
+                <div class="col-span-3 py-8 text-center text-gray-400 italic">
+                  Loading inventory sub-units...
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- View 3: Build Sub-Assemblies & Assemblies Cards View (3 Columns) (Level 1) -->
+          <div id="stages-view-build" class="hidden space-y-6">
+            <div class="bg-slate-50/60 border border-gray-200 rounded-xl p-5 space-y-4">
+              <!-- Breadcrumb Navigation -->
+              <div class="flex items-center space-x-2 text-xs text-gray-500 border-b border-gray-200 pb-3">
+                <button type="button" onclick="showStagesOverviewView()" class="hover:text-indigo-600 font-bold flex items-center space-x-1 text-indigo-600">
+                  <span>←</span><span>High-Level Stages</span>
+                </button>
+                <span>/</span>
+                <span class="font-bold text-gray-800 uppercase tracking-wider text-[11px]">
+                  Build Unit (Level 1: Sub-Assemblies &amp; Assemblies)
+                </span>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-3">
+                <div>
+                  <h3 class="text-sm font-bold text-gray-900 flex items-center space-x-2">
+                    <span>⚙️</span>
+                    <span>Build Stage: Sub-Assemblies &amp; Assemblies</span>
+                  </h3>
+                  <p class="text-xs text-gray-500 mt-0.5">
+                    Sub-assembly and assembly units operating under Build. Click any card to customize its individual inputs, output product, and tracked properties.
+                  </p>
+                </div>
+                <button onclick="openAddStagePage('subassembly')" class="px-3.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-lg text-xs flex items-center space-x-1.5 shadow-sm transition-colors">
+                  <span>+</span><span>Define Sub-Assembly Unit</span>
+                </button>
+              </div>
+
+              <!-- Build Sub-Assemblies 3-Column Grid -->
+              <div id="build-subassemblies-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 pt-1">
+                <div class="col-span-3 py-8 text-center text-gray-400 italic">
+                  Loading sub-assemblies and assemblies...
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- View 3: Unit Customization Page (Level 2 or Direct) -->
+          <div id="stages-view-customize" class="hidden space-y-6">
+            <div class="bg-slate-50/60 border border-gray-200 rounded-xl p-5 space-y-6">
+              <!-- Breadcrumb Navigation -->
+              <div class="flex items-center space-x-2 text-xs text-gray-500 border-b border-gray-200 pb-3" id="unit-customization-breadcrumb-container">
+                <!-- Dynamically populated back button and title -->
+              </div>
+
+              <!-- Unit Customization Form -->
+              <form id="unit-customization-form" onsubmit="saveStageCustomization(event)" class="space-y-6">
+                <input type="hidden" id="stage-orig-id">
+
+                <!-- Unit Header / Identity -->
+                <div class="bg-white border border-gray-200 rounded-xl p-5 space-y-4 shadow-sm">
+                  <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 pb-3">
+                    <div class="flex items-center space-x-3">
+                      <span id="unit-form-icon" class="text-3xl">⚙️</span>
+                      <div>
+                        <h3 id="unit-form-title" class="text-base font-extrabold text-gray-900">Customize Unit</h3>
+                        <p class="text-xs text-gray-500 mt-0.5">Configure unit metadata, input BoM materials, yielded outputs, and tracked parameters.</p>
+                      </div>
+                    </div>
+                    <div id="unit-form-badge" class="flex items-center space-x-2">
+                      <!-- Badge -->
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                    <div>
+                      <label class="block font-semibold text-gray-700 mb-1">
+                        Stage Code / Key <span class="text-rose-500">*</span>
+                        <span class="text-[10px] text-gray-400 font-normal">(Unique identifier, e.g. BUILD_OPTICAL)</span>
+                      </label>
+                      <input type="text" id="stage-key-input" maxlength="64" required placeholder="e.g. BUILD_OPTICAL" class="w-full px-3 py-2 border border-gray-300 rounded-lg font-mono uppercase focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                    </div>
+                    <div>
+                      <label class="block font-semibold text-gray-700 mb-1">
+                        Unit / Stage Display Name <span class="text-rose-500">*</span>
+                        <span class="text-[10px] text-gray-400 font-normal">(e.g. Optical Engine Sub-Assembly)</span>
+                      </label>
+                      <input type="text" id="stage-name-input" maxlength="128" required placeholder="e.g. Optical Engine Sub-Assembly" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                    <div>
+                      <label class="block font-semibold text-gray-700 mb-1">Stage Type</label>
+                      <select id="stage-type-input" onchange="toggleStageTypeUI(this.value)" class="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none font-semibold">
+                        <option value="pipeline">High-Level Pipeline Stage</option>
+                        <option value="subassembly">Build Sub-Assembly Unit</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="block font-semibold text-gray-700 mb-1">Sequence Order</label>
+                      <input type="number" id="stage-sequence-input" min="1" max="999" value="10" required class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                    </div>
+                    <div>
+                      <label class="block font-semibold text-gray-700 mb-1">Parent Stage</label>
+                      <select id="stage-parent-input" class="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                        <option value="">(None / Root High-Level Stage)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="text-xs">
+                    <label class="block font-semibold text-gray-700 mb-1">Description <span class="text-gray-400 font-normal">(Optional)</span></label>
+                    <textarea id="stage-desc-input" rows="2" placeholder="Manufacturing tasks, cleanroom instructions, or inspection guidelines..." class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none"></textarea>
+                  </div>
+                </div>
+
+                <!-- Section: Input Materials (from BoM Superset) -->
+                <div class="bg-white border border-gray-200 rounded-xl p-5 space-y-4 shadow-sm text-xs">
+                  <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+                    <div>
+                      <h4 class="font-bold text-gray-900 text-xs flex items-center space-x-1.5">
+                        <span>📥</span><span>Input Materials (Selected from BoM Superset)</span>
+                      </h4>
+                      <p class="text-[11px] text-gray-500 mt-0.5">Specify components and materials consumed when executing this unit.</p>
+                    </div>
+                    <span class="text-[11px] font-mono text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200" id="stage-inputs-count-badge">
+                      0 Materials Added
+                    </span>
+                  </div>
+
+                  <div class="flex flex-wrap md:flex-nowrap gap-2 items-center bg-slate-50 p-3 rounded-xl border border-slate-200">
+                    <select id="stage-new-input-comp" class="flex-1 px-3 py-2 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none text-xs">
+                      <option value="">-- Select Master BoM Component --</option>
+                    </select>
+                    <input type="number" id="stage-new-input-qty" min="0.01" step="any" value="1" placeholder="Qty" class="w-24 px-3 py-2 border border-gray-300 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                    <input type="text" id="stage-new-input-unit" value="pcs" placeholder="Unit" class="w-24 px-3 py-2 border border-gray-300 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                    <button type="button" onclick="addStageInputMaterial()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-xs transition-colors shrink-0 shadow-sm flex items-center space-x-1">
+                      <span>+</span><span>Add Material</span>
+                    </button>
+                  </div>
+
+                  <div id="stage-inputs-container" class="space-y-2 pt-1">
+                    <p class="text-gray-400 italic text-[11px] text-center py-4 bg-slate-50/50 rounded-lg border border-dashed border-gray-200" id="stage-inputs-empty-msg">
+                      No input materials added yet. Select a component from the BoM superset above.
+                    </p>
+                  </div>
+                </div>
+
+                <!-- Notice for Receive Unit (No output component) -->
+                <div id="receive-no-output-notice" class="hidden bg-blue-50 border border-blue-200 rounded-xl p-4 text-xs text-blue-900 space-y-1">
+                  <div class="flex items-center space-x-2 font-bold text-blue-800">
+                    <span class="text-base">📥</span>
+                    <span>Receive Intake Unit Notice:</span>
+                  </div>
+                  <p class="text-[11px] text-blue-700 leading-relaxed">
+                    Receive defines its own input BoM components selected from the Master BoM superset with quantities, but produces <strong>no output component</strong>. In future, Receive will be used to create and track purchase orders. All received intake items flow directly into <strong>Inspect</strong>.
+                  </p>
+                </div>
+
+                <!-- Section: Output Product (from BoM Superset) -->
+                <div class="bg-white border border-gray-200 rounded-xl p-5 space-y-3 shadow-sm text-xs" id="stage-output-section">
+                  <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+                    <div>
+                      <h4 class="font-bold text-gray-900 text-xs flex items-center space-x-1.5">
+                        <span>📤</span><span>Yielded Output Product (Selected from BoM Superset)</span>
+                      </h4>
+                      <p class="text-[11px] text-gray-500 mt-0.5">Define the finished product or subassembly produced when completing this unit.</p>
+                    </div>
+                    <span class="text-[11px] font-semibold text-purple-700 bg-purple-50 px-2 py-0.5 rounded border border-purple-200">
+                      Build Sub-Assembly Yield
+                    </span>
+                  </div>
+                  <select id="stage-output-comp" class="w-full px-3 py-2.5 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none text-xs font-medium">
+                    <option value="">-- (None / Intermediary stage without output component) --</option>
+                  </select>
+                </div>
+
+                <!-- Section: Tracked Stage Properties (from Properties Superset) -->
+                <div class="bg-white border border-gray-200 rounded-xl p-5 space-y-4 shadow-sm text-xs">
+                  <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+                    <div>
+                      <h4 class="font-bold text-gray-900 text-xs flex items-center space-x-1.5">
+                        <span>🏷️</span><span>Tracked Stage Properties (Selected from Superset)</span>
+                      </h4>
+                      <p class="text-[11px] text-gray-500 mt-0.5">Select attributes verified and captured during this stage (e.g. serial number, manufacturer, specs).</p>
+                    </div>
+                    <span class="text-[11px] font-mono text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200" id="stage-properties-count-badge">
+                      0 Selected
+                    </span>
+                  </div>
+                  <div id="stage-properties-container" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 pt-1">
+                    <!-- Checkboxes populated dynamically -->
+                  </div>
+                </div>
+
+                <!-- Bottom Actions Bar -->
+                <div class="flex items-center justify-between pt-4 border-t border-gray-200">
+                  <button type="button" id="btn-delete-stage-unit" onclick="handleDeleteCurrentUnit()" class="px-4 py-2 border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold rounded-lg text-xs transition-colors flex items-center space-x-1.5">
+                    <span>🗑️</span><span>Delete Unit</span>
+                  </button>
+
+                  <div class="flex items-center space-x-3">
+                    <button type="button" onclick="handleCancelUnitCustomization()" class="px-4 py-2 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-100 font-semibold text-xs transition-colors">
+                      Cancel
+                    </button>
+                    <button type="submit" class="px-6 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-md transition-colors flex items-center space-x-2">
+                      <span>💾</span><span>Save Customization</span>
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Modal: Add / Edit Master BoM Component -->
+  <div id="modal-bom-component" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl p-6 border border-gray-100">
+      <div class="flex items-center justify-between mb-4 pb-2 border-b border-gray-100">
+        <h3 id="modal-bom-comp-title" class="text-sm font-bold text-gray-900 flex items-center space-x-2">
+          <span>🧩</span><span>Define Master BoM Component</span>
+        </h3>
+        <button onclick="closeBomComponentModal()" class="text-gray-400 hover:text-gray-600 font-bold text-lg">✕</button>
+      </div>
+      <form onsubmit="saveBomComponent(event)" class="space-y-4 text-xs">
+        <input type="hidden" id="bom-comp-orig-id">
+        <div>
+          <label class="block font-semibold text-gray-700 mb-1">
+            Component ID <span class="text-rose-500">*</span>
+            <span class="text-[10px] text-gray-400 font-normal">(Max 32 chars, unique)</span>
+          </label>
+          <input type="text" id="bom-comp-id" maxlength="32" required placeholder="e.g. COMP-OPT-001" class="w-full px-3 py-2 border border-gray-300 rounded-lg font-mono uppercase focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+        </div>
+        <div>
+          <label class="block font-semibold text-gray-700 mb-1">
+            Component Name <span class="text-rose-500">*</span>
+            <span class="text-[10px] text-gray-400 font-normal">(Max 64 chars)</span>
+          </label>
+          <input type="text" id="bom-comp-name" maxlength="64" required placeholder="e.g. 1550nm CW Laser Diode" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+        </div>
+        <div>
+          <label class="block font-semibold text-gray-700 mb-1">Description <span class="text-gray-400 font-normal">(Optional)</span></label>
+          <textarea id="bom-comp-desc" rows="3" placeholder="Engineering notes, optical specs, or assembly role..." class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none"></textarea>
+        </div>
+        <div class="flex justify-end space-x-2 pt-2 border-t border-gray-100">
+          <button type="button" onclick="closeBomComponentModal()" class="px-3.5 py-1.5 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-100 font-medium">
+            Cancel
+          </button>
+          <button type="submit" class="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-sm">
+            Save Component
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Add / Edit Component Property Definition -->
+  <div id="modal-component-property" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl p-6 border border-gray-100">
+      <div class="flex items-center justify-between mb-4 pb-2 border-b border-gray-100">
+        <h3 id="modal-comp-prop-title" class="text-sm font-bold text-gray-900 flex items-center space-x-2">
+          <span>🏷️</span><span>Define Component Property</span>
+        </h3>
+        <button onclick="closePropertyModal()" class="text-gray-400 hover:text-gray-600 font-bold text-lg">✕</button>
+      </div>
+      <form onsubmit="saveComponentProperty(event)" class="space-y-4 text-xs">
+        <input type="hidden" id="comp-prop-orig-key">
+        <div>
+          <label class="block font-semibold text-gray-700 mb-1">
+            Property Key <span class="text-rose-500">*</span>
+            <span class="text-[10px] text-gray-400 font-normal">(Max 64 chars, e.g. serial_number)</span>
+          </label>
+          <input type="text" id="comp-prop-key" maxlength="64" required placeholder="e.g. serial_number or manufacturer" class="w-full px-3 py-2 border border-gray-300 rounded-lg font-mono lowercase focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+        </div>
+        <div>
+          <label class="block font-semibold text-gray-700 mb-1">
+            Display Name <span class="text-rose-500">*</span>
+            <span class="text-[10px] text-gray-400 font-normal">(Max 128 chars)</span>
+          </label>
+          <input type="text" id="comp-prop-name" maxlength="128" required placeholder="e.g. Serial Number" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold text-gray-700 mb-1">Data Type</label>
+            <select id="comp-prop-type" onchange="onPropTypeChange(this.value)" class="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none font-semibold">
+              <option value="TEXT">TEXT (String / Barcode)</option>
+              <option value="NUMERIC">NUMERIC (Value / Metric)</option>
+              <option value="BOOLEAN">BOOLEAN (Yes / No)</option>
+              <option value="SELECT">SELECT (Dropdown Options)</option>
+            </select>
+          </div>
+          <div class="flex flex-col justify-end">
+            <label class="flex items-center space-x-2 p-2 border border-gray-200 rounded-lg bg-gray-50 hover:bg-gray-100 cursor-pointer">
+              <input type="checkbox" id="comp-prop-required" class="rounded text-emerald-600 focus:ring-emerald-500">
+              <span class="font-semibold text-gray-800">Mandatory?</span>
+            </label>
+          </div>
+        </div>
+        <div id="comp-prop-options-container" class="hidden">
+          <label class="block font-semibold text-gray-700 mb-1">
+            Dropdown Options <span class="text-rose-500">*</span>
+            <span class="text-[10px] text-gray-400 font-normal">(Comma or newline-separated)</span>
+          </label>
+          <textarea id="comp-prop-options" rows="2" placeholder="e.g. Pass, Fail, Rework or Tier 1, Tier 2, Tier 3"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:outline-none font-mono text-xs"></textarea>
+          <p class="text-[10px] text-gray-400 mt-0.5">Enter choices separated by commas or new lines. Operators will pick from a dropdown containing these options during stage entry.</p>
+        </div>
+        <div>
+          <label class="block font-semibold text-gray-700 mb-1">Description <span class="text-gray-400 font-normal">(Optional)</span></label>
+          <textarea id="comp-prop-desc" rows="2" placeholder="e.g. Unique barcode / QR tracked unit" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:outline-none"></textarea>
+        </div>
+        <div class="flex justify-end space-x-2 pt-2 border-t border-gray-100">
+          <button type="button" onclick="closePropertyModal()" class="px-3.5 py-1.5 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-100 font-medium">
+            Cancel
+          </button>
+          <button type="submit" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-sm">
+            Save Property
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+
+
+  <footer class="mt-auto border-t border-gray-200 bg-white py-4 text-center text-xs text-gray-500">
+    <div class="max-w-7xl mx-auto px-6 flex justify-between items-center">
+      <span>Masar • © Technology Innovation Institute 2026. All Rights Reserved.</span>
+      <span class="font-mono text-[11px] text-gray-400">TII Industrial Execution</span>
+    </div>
+  </footer>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/app.js"></script>
+  <script src="js/settings.js"></script>
+  <script>
+    function switchSettingsTab(tab) {
+      ['bom', 'stages'].forEach(t => {
+        const btn = document.getElementById(`tab-btn-${t}`);
+        const pane = document.getElementById(`tab-pane-${t}`);
+        if (btn && pane) {
+          if (t === tab) {
+            btn.classList.add('active');
+            pane.classList.remove('hidden');
+          } else {
+            btn.classList.remove('active');
+            pane.classList.add('hidden');
+          }
+        }
+      });
+      if (tab === 'bom') {
+        loadMasterBomComponents();
+        loadComponentProperties();
+      } else if (tab === 'stages') {
+        if (typeof showStagesOverviewView === 'function') {
+          showStagesOverviewView();
+        }
+        loadCustomizationStages();
+      }
+    }
+  </script>
+</body>
+</html>
