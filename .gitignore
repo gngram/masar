@@ -24,3 +24,8 @@ htmlcov/
 *.swp
 *~
 
+# Legacy databases
+data/admins.db
+data/users.db
+data/manufacturing.db
+

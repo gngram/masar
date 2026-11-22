@@ -37,6 +37,20 @@ class IdentityTests(TestCase):
         data = res.json()
         self.assertTrue(data['is_server_admin'])
         self.assertTrue(data['token'].startswith('adm_'))
+        self.assertEqual(data['admin']['full_name'], 'Super Admin')
+
+    def test_admin_login_sanitizes_password_full_name(self):
+        # Even if admin.full_name is accidentally stored as their password
+        self.admin.full_name = "AdminPass123!"
+        self.admin.save()
+        res = self.client.post('/api/v1/identity/login', {
+            'email': 'admin@tii.ae',
+            'password': 'AdminPass123!'
+        }, content_type='application/json')
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertNotEqual(data['admin']['full_name'], 'AdminPass123!')
+        self.assertEqual(data['admin']['full_name'], 'Server Admin')
 
     def test_user_login(self):
         res = self.client.post('/api/v1/identity/login', {
@@ -54,6 +68,41 @@ class IdentityTests(TestCase):
             'password': 'WrongPassword'
         }, content_type='application/json')
         self.assertEqual(res.status_code, 401)
+
+    def test_invite_user_with_stages(self):
+        res = self.client.post(f'/api/v1/auth/production-units/{self.pu.id}/invite-user', {
+            'email': 'cleanroom.tech@tii.ae',
+            'one_time_password': 'TempPassword99!',
+            'stages': ['RECEIVE', 'INSPECT']
+        }, content_type='application/json')
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertIn('Operator:RECEIVE', data['roles'])
+        self.assertIn('Operator:INSPECT', data['roles'])
+
+        # Verify UserRole entries in DB
+        invited_user = TenantUser.objects.get(email='cleanroom.tech@tii.ae')
+        self.assertFalse(invited_user.is_active)
+        roles = list(invited_user.roles.values_list('role', flat=True))
+        self.assertIn('Operator:RECEIVE', roles)
+        self.assertIn('Operator:INSPECT', roles)
+
+    def test_invite_user_with_parent_stage_expands_to_subunits(self):
+        from identity.models import PipelineStage
+        PipelineStage.objects.get_or_create(production_unit=self.pu, stage_key='INVENTORY', defaults={'name': 'Inventory', 'sequence_num': 1})
+        PipelineStage.objects.get_or_create(production_unit=self.pu, stage_key='RECEIVE', defaults={'name': 'Receive', 'parent_stage_key': 'INVENTORY', 'sequence_num': 1})
+        PipelineStage.objects.get_or_create(production_unit=self.pu, stage_key='INSPECT', defaults={'name': 'Inspect', 'parent_stage_key': 'INVENTORY', 'sequence_num': 2})
+
+        res = self.client.post(f'/api/v1/auth/production-units/{self.pu.id}/invite-user', {
+            'email': 'parent.stage.user@tii.ae',
+            'one_time_password': 'TempPassword99!',
+            'stages': ['INVENTORY']
+        }, content_type='application/json')
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertNotIn('Operator:INVENTORY', data['roles'])
+        self.assertIn('Operator:RECEIVE', data['roles'])
+        self.assertIn('Operator:INSPECT', data['roles'])
 
     def test_tracking_parameters_api(self):
         # 1. Create a tracking parameter

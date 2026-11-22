@@ -77,22 +77,6 @@ class MasterBomComponentListView(APIView):
                 models.Q(component_name__icontains=search) |
                 models.Q(description__icontains=search)
             )
-        
-        # Seed default components if none exist
-        if not qs.exists() and not search:
-            defaults = [
-                ("COMP-OPT-001", "1550nm CW Laser Diode", "Continuous Wave DFB laser source for optical transmission"),
-                ("COMP-OPT-002", "Single-Photon Detector", "InGaAs avalanche photodiode quantum receiver module"),
-                ("COMP-ELEC-001", "FPGA Modulation Board", "High-speed pulse pattern generator and carrier processing board"),
-                ("COMP-MECH-001", "IP67 Enclosure Chassis", "Precision machined anodized aluminum cleanroom enclosure"),
-            ]
-            for cid, cname, cdesc in defaults:
-                MasterBomComponent.objects.create(
-                    component_id=cid,
-                    component_name=cname,
-                    description=cdesc
-                )
-            qs = MasterBomComponent.objects.all().order_by('component_id')
 
         return api_response(data=[serialize_master_bom_component(c) for c in qs])
 

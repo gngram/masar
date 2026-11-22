@@ -122,7 +122,7 @@ function renderStagesStatusTable(stages, puId) {
       ? `<span class="font-mono font-bold text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded text-[10px]">SUB</span>`
       : `<span class="font-mono font-extrabold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded text-[10px] border border-indigo-200">#${st.sequence_num || '—'}</span>`;
 
-    const stageLink = `stage.html?stage=${encodeURIComponent(st.stage_key)}${puId ? `&pu=${encodeURIComponent(puId)}` : ''}&mode=user`;
+    const stageLink = `stage.html?stage=${encodeURIComponent(st.stage_key)}${puId ? `&pu=${encodeURIComponent(puId)}` : ''}`;
 
     return `
       <tr class="hover:bg-slate-50 transition-colors ${rowBg}">

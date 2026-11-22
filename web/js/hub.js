@@ -47,21 +47,35 @@ async function renderAssignedWorkstations() {
     const rawRoles = (user && user.roles) || [];
     const roleStrings = rawRoles.map(r => (typeof r === 'string' ? r : (r.role || '')));
 
-    // Helper to evaluate stage qualification and assigned role label
     function evaluateStageAssignment(stage) {
       if (isServerAdmin) {
         return { assigned: true, roleLabel: 'Server Admin', isDirect: true };
       }
 
+      const stageKeyUpper = (stage.stage_key || '').toUpperCase();
+      const parentKeyUpper = (stage.parent_stage_key || '').toUpperCase();
+
       for (const r of roleStrings) {
         if (!r) continue;
-        // Direct match: e.g. "AssemblyOperator:BUILD_BASEPLATE" or "QAInspector:INSPECT"
-        if (r.includes(`:${stage.stage_key}`)) {
-          const rolePart = r.split(':')[0];
+        const rUpper = r.toUpperCase();
+        const rolePart = r.includes(':') ? (r.split(':')[0] || 'Operator') : 'Operator';
+        const unitPart = r.includes(':') ? r.split(':').slice(1).join(':').toUpperCase() : rUpper;
+
+        // Direct match: e.g. "Operator:RECEIVE", "Operator:inventory.receive", "RECEIVE", "inventory.receive"
+        if (unitPart === stageKeyUpper || unitPart.endsWith('.' + stageKeyUpper) || (parentKeyUpper && unitPart === `${parentKeyUpper}.${stageKeyUpper}`)) {
           return { assigned: true, roleLabel: rolePart, isDirect: true };
         }
-        if (r.toUpperCase() === stage.stage_key.toUpperCase()) {
-          return { assigned: true, roleLabel: 'Assigned Operator', isDirect: true };
+        // Inherited match: e.g. role "Operator:INVENTORY" covers child stage "RECEIVE"
+        if (parentKeyUpper && (unitPart === parentKeyUpper || unitPart.endsWith('.' + parentKeyUpper))) {
+          return { assigned: true, roleLabel: rolePart, isDirect: true };
+        }
+        // Substring / suffix match
+        if (rUpper.includes(`:${stageKeyUpper}`) || (parentKeyUpper && rUpper.includes(`:${parentKeyUpper}`))) {
+          return { assigned: true, roleLabel: rolePart, isDirect: true };
+        }
+        // If role is scoped to a specific stage (contains ':'), do not leak into other stages via loose string matching
+        if (r.includes(':')) {
+          continue;
         }
         const rLower = r.toLowerCase();
         const kLower = stage.stage_key.toLowerCase();
@@ -85,18 +99,26 @@ async function renderAssignedWorkstations() {
       return { assigned: false, roleLabel: null, isDirect: false };
     }
 
-    // 3. Classify assigned stages vs available stages
+    // 3. Identify parent container stages (stages that have child sub-units, e.g. INVENTORY, BUILD).
+    // Operators and execution consoles work strictly at actual sub-units or leaf units, not parent categories.
+    const parentStageKeys = new Set(
+      stages.map(s => (s.parent_stage_key || '').trim()).filter(Boolean)
+    );
+
+    // Only actual sub-units or leaf stages without children are executable workstations
+    const executableStages = stages.filter(st => !parentStageKeys.has(st.stage_key));
+
     const matchedStages = [];
-    stages.forEach(st => {
+    executableStages.forEach(st => {
       const evalResult = evaluateStageAssignment(st);
       if (evalResult.assigned) {
         matchedStages.push({ ...st, roleLabel: evalResult.roleLabel, isDirect: evalResult.isDirect });
       }
     });
 
-    // If server admin, show all stages. If non-admin, strictly show ONLY matchedStages (assigned stages).
+    // If server admin, show all executable stages. If non-admin, strictly show ONLY matchedStages (assigned stages).
     const stagesToDisplay = isServerAdmin 
-      ? stages.map(s => ({ ...s, roleLabel: 'Server Admin', isDirect: true }))
+      ? executableStages.map(s => ({ ...s, roleLabel: 'Server Admin', isDirect: true }))
       : matchedStages;
 
     if (!isServerAdmin && stagesToDisplay.length === 0) {
@@ -153,21 +175,14 @@ async function renderAssignedWorkstations() {
 
     // Category / sequence badge helper
     function getSeqBadge(stage) {
-      let label = stage.sequence_num ? `Seq ${stage.sequence_num}` : 'Stage';
-      const k = stage.stage_key.toUpperCase();
-      if (k === 'RECEIVE') label = '1.1 Receive';
-      else if (k === 'INSPECT') label = '1.2 Inspect';
-      else if (k === 'STORE') label = '1.3 Store';
-      else if (stage.is_subassembly) label = `2.${stage.sequence_num || 'x'} Sub-Assembly`;
-      else if (k === 'BUILD') label = '2.0 Build';
-      else if (k === 'TEST') label = '3.0 Test';
-      else if (k === 'PACKAGE') label = '4.0 Package';
-      else if (k === 'RELEASE') label = '5.0 Release';
-      return label;
+      if (stage.parent_stage_key) {
+        return `${stage.parent_stage_key.toLowerCase()}.${stage.stage_key.toLowerCase()}`;
+      }
+      return stage.stage_key.toLowerCase();
     }
 
     const userName = (user && user.full_name) || (user && user.email) || 'Line Operator';
-    const primaryRole = roleStrings[0] || (isServerAdmin ? 'Server Administrator' : 'Manufacturing Staff');
+    const primaryRole = isServerAdmin ? 'Server Administrator' : (stagesToDisplay.length > 0 ? `${stagesToDisplay.length} Assigned Unit${stagesToDisplay.length === 1 ? '' : 's'}` : 'Cleanroom Operator');
 
     container.innerHTML = `
       <div class="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border border-indigo-900/60 rounded-xl p-6 text-white shadow-lg">
@@ -206,16 +221,15 @@ async function renderAssignedWorkstations() {
           ${stagesToDisplay.map(st => {
             const icon = getStageIcon(st.stage_key);
             const healthBadge = getHealthBadge(st.health_status);
-            const seqBadge = getSeqBadge(st);
-            const consoleUrl = `stage.html?stage=${encodeURIComponent(st.stage_key)}&pu=${encodeURIComponent(activePUId)}&mode=user`;
-            const adminUrl = `stage.html?stage=${encodeURIComponent(st.stage_key)}&pu=${encodeURIComponent(activePUId)}&mode=manager`;
+            const unitCode = st.parent_stage_key ? `${st.parent_stage_key.toLowerCase()}.${st.stage_key.toLowerCase()}` : st.stage_key.toLowerCase();
+            const consoleUrl = `stage.html?stage=${encodeURIComponent(st.stage_key)}&pu=${encodeURIComponent(activePUId)}`;
 
             return `
               <div class="group bg-slate-800/80 hover:bg-slate-800 border border-slate-700 hover:border-indigo-500/80 rounded-xl p-5 shadow-sm transition-all flex flex-col justify-between">
                 <div>
                   <div class="flex items-center justify-between mb-3">
                     <span class="px-2 py-0.5 bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 rounded text-[10px] font-mono font-bold">
-                      ${seqBadge}
+                      📍 ${unitCode}
                     </span>
                     ${healthBadge}
                   </div>
@@ -229,13 +243,9 @@ async function renderAssignedWorkstations() {
                         ${st.name}
                       </h3>
                       <div class="flex items-center space-x-1.5 mt-0.5">
-                        <span class="text-[10px] font-mono text-gray-400 uppercase tracking-wider">${st.stage_key}</span>
-                        ${st.roleLabel ? `
-                          <span class="text-gray-500">·</span>
-                          <span class="text-[10px] font-semibold text-emerald-400 bg-emerald-950/60 px-1.5 py-0.2 rounded border border-emerald-800/50">
-                            ${st.roleLabel}
-                          </span>
-                        ` : ''}
+                        <span class="text-[10px] font-mono text-emerald-400 font-semibold bg-emerald-950/60 border border-emerald-800/50 px-1.5 py-0.2 rounded">
+                          ${unitCode}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -265,18 +275,11 @@ async function renderAssignedWorkstations() {
 
                 <div class="pt-2 border-t border-slate-700/60 flex items-center justify-between gap-2">
                   <a href="${consoleUrl}" 
-                     class="flex-1 py-2 px-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold text-center shadow hover:shadow-indigo-500/20 transition-all flex items-center justify-center space-x-1.5">
+                     class="w-full py-2 px-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold text-center shadow hover:shadow-indigo-500/20 transition-all flex items-center justify-center space-x-1.5">
                     <span>⚡</span>
                     <span>Enter Workstation</span>
                     <span class="text-[10px]">→</span>
                   </a>
-                  ${isServerAdmin ? `
-                    <a href="${adminUrl}" 
-                       title="Open Manager View"
-                       class="py-2 px-2.5 bg-slate-700 hover:bg-slate-600 text-gray-300 hover:text-white rounded-lg text-xs transition-colors">
-                      ⚙️
-                    </a>
-                  ` : ''}
                 </div>
               </div>
             `;

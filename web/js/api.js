@@ -130,7 +130,25 @@ const StockAPI = {
 /* Procurement APIs */
 const ProcurementAPI = {
   getProcurement: () => apiFetch('/cards/procurement'),
-  listOrders: () => apiFetch('/procurement/orders')
+  listOrders: () => apiFetch('/procurement/orders'),
+  getOrder: (poId) => apiFetch(`/procurement/orders/${encodeURIComponent(poId)}`),
+  createOrder: (orderData) => apiFetch('/procurement/orders', {
+    method: 'POST',
+    body: orderData
+  }),
+  addItemToOrder: (poId, itemData) => apiFetch(`/procurement/orders/${encodeURIComponent(poId)}/items`, {
+    method: 'POST',
+    body: itemData
+  }),
+  updateOrderStatus: (poId, status) => apiFetch(`/procurement/orders/${encodeURIComponent(poId)}/status`, {
+    method: 'POST',
+    body: { status }
+  }),
+  receiveOrder: (poId, receiveData) => apiFetch(`/procurement/orders/${encodeURIComponent(poId)}/receive`, {
+    method: 'POST',
+    body: receiveData
+  }),
+  listSuppliers: () => apiFetch('/procurement/suppliers')
 };
 
 /* Settings APIs */
@@ -215,12 +233,13 @@ const AuthAPI = {
   getMyProductionUnits: () => apiFetch('/auth/my-production-units'),
 
   // Production Unit User Invitation & Role Management
-  inviteUser: (puId, email, otp, roles) => apiFetch(`/auth/production-units/${puId}/invite-user`, {
+  inviteUser: (puId, email, otp, roles, stages = []) => apiFetch(`/auth/production-units/${puId}/invite-user`, {
     method: 'POST',
     body: {
       email: email,
       one_time_password: otp,
-      roles: roles
+      roles: roles,
+      stages: stages
     }
   }),
   addUserRole: (puId, userId, role) => apiFetch(`/auth/production-units/${puId}/users/${userId}/roles`, {

@@ -22,13 +22,20 @@ class Company(models.Model):
     def __str__(self):
         return self.name
 
+class PurchaseOrderStatus:
+    OPENED = 'Opened'
+    SUBMITTED = 'Submitted'
+    PARTIALLY_RECEIVED = 'Partially Received'
+    RECEIVED = 'Received'
+    CLOSED = 'Closed'
+
 class PurchaseOrder(models.Model):
     """Vendor procurement orders for cleanroom components and raw hardware."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     po_number = models.CharField(max_length=128, unique=True)
     supplier = models.ForeignKey(Company, on_delete=models.SET_NULL, null=True, blank=True, related_name='orders')
     supplier_name = models.CharField(max_length=255)
-    status = models.CharField(max_length=32, default='APPROVED')  # DRAFT, SUBMITTED, APPROVED, FULFILLED, CANCELLED
+    status = models.CharField(max_length=64, default=PurchaseOrderStatus.OPENED)  # Opened, Submitted, Partially Received, Received, Closed
     total_amount = models.FloatField(default=0.0)
     currency = models.CharField(max_length=16, default='USD')
     issued_date = models.DateTimeField(default=timezone.now)
@@ -41,5 +48,21 @@ class PurchaseOrder(models.Model):
     class Meta:
         db_table = 'purchase_orders'
 
+    def get_total_ordered_qty(self):
+        items = self.items or []
+        return sum(float(it.get('quantity', 0) or 0) for it in items)
+
+    def get_total_received_qty(self):
+        items = self.items or []
+        return sum(float(it.get('received_quantity', 0) or 0) for it in items)
+
+    def get_fulfillment_percentage(self):
+        ordered = self.get_total_ordered_qty()
+        if ordered <= 0:
+            return 100.0 if self.status in ('Received', 'RECEIVED', 'Closed', 'CLOSED', 'FULFILLED', 'COMPLETED') else 0.0
+        received = self.get_total_received_qty()
+        return min(100.0, round((received / ordered) * 100.0, 1))
+
     def __str__(self):
         return f"{self.po_number} ({self.supplier_name}) - {self.status}"
+

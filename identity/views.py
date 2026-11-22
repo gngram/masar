@@ -39,13 +39,16 @@ class UnifiedLoginView(APIView):
             ApiToken.objects.create(token=token, server_admin=admin, is_server_admin=True)
             admin.last_login_at = timezone.now()
             admin.save()
+            admin_name = admin.full_name
+            if not admin_name or admin_name == password or admin.check_password(admin_name):
+                admin_name = "Server Admin"
             return JsonResponse({
                 "is_server_admin": True,
                 "token": token,
                 "admin": {
                     "id": str(admin.id),
                     "email": admin.email,
-                    "full_name": admin.full_name,
+                    "full_name": admin_name,
                     "role": admin.role,
                     "is_active": admin.is_active,
                 }
@@ -63,6 +66,9 @@ class UnifiedLoginView(APIView):
             user.last_login_at = timezone.now()
             user.save()
             roles = list(user.roles.values('role', 'production_unit_id'))
+            user_name = user.full_name
+            if not user_name or user_name == password or user.check_password(user_name):
+                user_name = user.email.split('@')[0].replace('.', ' ').title()
             return JsonResponse({
                 "is_server_admin": False,
                 "token": token,
@@ -70,7 +76,7 @@ class UnifiedLoginView(APIView):
                     "id": str(user.id),
                     "organization_id": str(user.organization_id),
                     "email": user.email,
-                    "full_name": user.full_name,
+                    "full_name": user_name,
                     "is_active": user.is_active,
                     "roles": roles,
                 }
@@ -86,12 +92,15 @@ class AdminLoginView(APIView):
         if admin and admin.check_password(password):
             token = f"adm_{uuid.uuid4().hex}"
             ApiToken.objects.create(token=token, server_admin=admin, is_server_admin=True)
+            admin_name = admin.full_name
+            if not admin_name or admin_name == password or admin.check_password(admin_name):
+                admin_name = "Server Admin"
             return JsonResponse({
                 "token": token,
                 "admin": {
                     "id": str(admin.id),
                     "email": admin.email,
-                    "full_name": admin.full_name,
+                    "full_name": admin_name,
                     "role": admin.role
                 }
             })
@@ -194,10 +203,13 @@ class PUUsersView(APIView):
         for r in roles:
             uid = str(r.user.id)
             if uid not in users_map:
+                u_name = r.user.full_name
+                if not u_name or r.user.check_password(u_name):
+                    u_name = r.user.email.split('@')[0].replace('.', ' ').title()
                 users_map[uid] = {
                     "id": uid,
                     "email": r.user.email,
-                    "full_name": r.user.full_name,
+                    "full_name": u_name,
                     "is_active": r.user.is_active,
                     "roles": []
                 }
@@ -234,7 +246,47 @@ class InviteUserView(APIView):
             return JsonResponse({"error": "Production unit not found"}, status=status.HTTP_404_NOT_FOUND)
         email = request.data.get('email', '').strip()
         otp = request.data.get('one_time_password', '')
-        roles = request.data.get('roles', [])
+        roles = list(request.data.get('roles', []))
+        stages = request.data.get('stages', [])
+
+        # Identify parent stages that have sub-units (e.g. INVENTORY, BUILD)
+        parent_keys = set(
+            PipelineStage.objects.filter(production_unit=pu)
+            .exclude(parent_stage_key='')
+            .values_list('parent_stage_key', flat=True)
+        )
+
+        resolved_roles = []
+        for r in roles:
+            r_clean = r.strip()
+            if not r_clean:
+                continue
+            stage_part = r_clean.split(':')[-1] if ':' in r_clean else r_clean
+            if stage_part in parent_keys:
+                children = PipelineStage.objects.filter(production_unit=pu, parent_stage_key=stage_part).values_list('stage_key', flat=True)
+                for ch in children:
+                    role_str = f"Operator:{ch}"
+                    if role_str not in resolved_roles:
+                        resolved_roles.append(role_str)
+            else:
+                if r_clean not in resolved_roles:
+                    resolved_roles.append(r_clean)
+
+        for s in stages:
+            s_clean = s.strip()
+            if not s_clean:
+                continue
+            stage_part = s_clean.split(':')[-1] if ':' in s_clean else s_clean
+            if stage_part in parent_keys:
+                children = PipelineStage.objects.filter(production_unit=pu, parent_stage_key=stage_part).values_list('stage_key', flat=True)
+                for ch in children:
+                    role_str = f"Operator:{ch}"
+                    if role_str not in resolved_roles:
+                        resolved_roles.append(role_str)
+            else:
+                role_str = s_clean if ':' in s_clean else f"Operator:{s_clean}"
+                if role_str not in resolved_roles:
+                    resolved_roles.append(role_str)
 
         user, created = TenantUser.objects.get_or_create(
             email=email,
@@ -242,19 +294,31 @@ class InviteUserView(APIView):
         )
         user.set_password(otp)
         user.save()
-        for r in roles:
+        for r in resolved_roles:
             UserRole.objects.get_or_create(user=user, role=r, production_unit=pu)
-        return JsonResponse({"message": "User invited successfully", "id": str(user.id)})
+        return JsonResponse({"message": "User invited successfully", "id": str(user.id), "roles": resolved_roles})
 
 class AddUserRoleView(APIView):
     def post(self, request, pu_id, user_id):
-        role = request.data.get('role')
+        role = request.data.get('role', '').strip()
         user = TenantUser.objects.filter(id=user_id).first()
         pu = ProductionUnit.objects.filter(id=pu_id).first()
         if not user or not pu:
-            return JsonResponse({"error": "Not found"}, status=status.HTTP_404_NOT_FOUND)
-        UserRole.objects.get_or_create(user=user, role=role, production_unit=pu)
-        return JsonResponse({"message": "Role added"})
+            return JsonResponse({"error": "User or Production unit not found"}, status=status.HTTP_404_NOT_FOUND)
+        
+        parent_keys = set(
+            PipelineStage.objects.filter(production_unit=pu)
+            .exclude(parent_stage_key='')
+            .values_list('parent_stage_key', flat=True)
+        )
+        stage_part = role.split(':')[-1] if ':' in role else role
+        if stage_part in parent_keys:
+            children = PipelineStage.objects.filter(production_unit=pu, parent_stage_key=stage_part).values_list('stage_key', flat=True)
+            for ch in children:
+                UserRole.objects.get_or_create(user=user, role=f"Operator:{ch}", production_unit=pu)
+        else:
+            UserRole.objects.get_or_create(user=user, role=role, production_unit=pu)
+        return JsonResponse({"message": "Unit assigned successfully"})
 
 class RemoveUserRoleView(APIView):
     def delete(self, request, pu_id, user_id, role):

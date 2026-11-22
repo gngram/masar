@@ -123,6 +123,257 @@
           <!-- Populated dynamically -->
         </div>
       </div>
+    </div>
+
+    <!-- Alert / Status Notice -->
+    <div id="stage-alert" class="hidden mb-6 p-4 rounded-xl border text-xs"></div>
+
+    <!-- =================================================================== -->
+    <!-- DEDICATED RECEIVE WORKSTATION (Horizontal Card + 4 Tabs)            -->
+    <!-- =================================================================== -->
+    <div id="section-receive-workspace" class="hidden space-y-6 mb-8">
+      <!-- 1. Top Horizontal Action Card -->
+      <div class="bg-white border-2 border-indigo-100 rounded-2xl p-6 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <div class="flex items-center space-x-4">
+            <div class="w-14 h-14 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-bold text-2xl shadow-md shrink-0">
+              📥
+            </div>
+            <div>
+              <div class="flex items-center space-x-2.5 mb-1">
+                <h2 class="text-lg font-extrabold text-gray-900 tracking-tight">Receive Station</h2>
+              </div>
+              <p class="text-xs text-gray-500 max-w-xl">
+                Track purchase orders, intake incoming hardware lots, isolate damaged/faulty materials, and browse the admin-defined component catalog.
+              </p>
+            </div>
+          </div>
+
+          <!-- Live Status Metric Badges & Action Buttons -->
+          <div class="flex flex-wrap items-center gap-3">
+            <div class="flex items-center space-x-2 bg-gray-50 border border-gray-200 px-3 py-1.5 rounded-xl text-xs">
+              <span class="text-gray-500">📋 POs:</span>
+              <strong id="receive-stat-pos-count" class="font-mono text-indigo-700 font-bold">0</strong>
+              <span class="text-gray-300">|</span>
+              <span class="text-gray-500">📦 Received:</span>
+              <strong id="receive-stat-received-count" class="font-mono text-emerald-700 font-bold">0</strong>
+              <span class="text-gray-300">|</span>
+              <span class="text-gray-500">❌ Faulty:</span>
+              <strong id="receive-stat-faulty-count" class="font-mono text-rose-700 font-bold">0</strong>
+            </div>
+
+            <button id="btn-receive-create-order" onclick="ReceiveWorkspace.openCreateOrderModal()"
+                    class="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-md hover:shadow-lg transition-all flex items-center space-x-1.5">
+              <span>➕</span><span>Create Order</span>
+            </button>
+
+            <button onclick="ReceiveWorkspace.refreshAll()"
+                    class="px-3 py-2.5 bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 rounded-xl text-xs font-bold shadow-sm transition-all flex items-center space-x-1"
+                    title="Refresh Workspace">
+              <span>↻</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. Horizontal Tab Navigation Bar -->
+      <div class="bg-white border-2 border-indigo-100 rounded-2xl shadow-sm overflow-hidden">
+        <div class="border-b border-gray-200 bg-gray-50/70 px-4 pt-2">
+          <div class="flex items-center space-x-2 text-xs font-bold overflow-x-auto">
+            <button id="tab-btn-receive-pos" onclick="ReceiveWorkspace.switchTab('pos')"
+                    class="receive-tab-btn px-4 py-3 border-b-2 border-indigo-600 text-indigo-600 flex items-center space-x-2 transition-all">
+              <span>📋</span><span>Purchase Orders</span>
+              <span id="tab-badge-receive-pos" class="px-2 py-0.5 rounded-full text-[10px] bg-indigo-100 text-indigo-800">0</span>
+            </button>
+            <button id="tab-btn-receive-items" onclick="ReceiveWorkspace.switchTab('items')"
+                    class="receive-tab-btn px-4 py-3 border-b-2 border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-100/60 flex items-center space-x-2 transition-all">
+              <span>📦</span><span>Received Items</span>
+              <span id="tab-badge-receive-items" class="px-2 py-0.5 rounded-full text-[10px] bg-emerald-100 text-emerald-800">0</span>
+            </button>
+            <button id="tab-btn-receive-faulty" onclick="ReceiveWorkspace.switchTab('faulty')"
+                    class="receive-tab-btn px-4 py-3 border-b-2 border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-100/60 flex items-center space-x-2 transition-all">
+              <span>❌</span><span>Faulty Items</span>
+              <span id="tab-badge-receive-faulty" class="px-2 py-0.5 rounded-full text-[10px] bg-rose-100 text-rose-800">0</span>
+            </button>
+            <button id="tab-btn-receive-catalog" onclick="ReceiveWorkspace.switchTab('catalog')"
+                    class="receive-tab-btn px-4 py-3 border-b-2 border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-100/60 flex items-center space-x-2 transition-all">
+              <span>📑</span><span>Items Defined by Admin</span>
+              <span id="tab-badge-receive-catalog" class="px-2 py-0.5 rounded-full text-[10px] bg-teal-100 text-teal-800">0</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="p-6">
+          <!-- ============================================== -->
+          <!-- TAB 1: PURCHASE ORDERS PANE                    -->
+          <!-- ============================================== -->
+          <div id="pane-receive-pos" class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-gray-100">
+              <div class="flex items-center space-x-3 text-xs flex-1 max-w-lg">
+                <div class="relative w-full">
+                  <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">🔍</span>
+                  <input type="text" id="receive-po-search" oninput="ReceiveWorkspace.filterPOs()"
+                         placeholder="Search purchase orders by PO #, supplier, or item..."
+                         class="w-full pl-9 pr-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
+                </div>
+              </div>
+              <div class="flex items-center space-x-2 text-xs">
+                <span class="text-gray-400 font-medium">Status:</span>
+                <select id="receive-po-status-filter" onchange="ReceiveWorkspace.filterPOs()"
+                        class="px-2.5 py-1.5 border border-gray-300 rounded-lg bg-white font-medium text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                  <option value="ALL">All Statuses</option>
+                  <option value="Opened">Opened</option>
+                  <option value="Submitted">Submitted</option>
+                  <option value="Partially Received">Partially Received</option>
+                  <option value="Received">Received</option>
+                  <option value="Closed">Closed</option>
+                </select>
+                <button onclick="ReceiveWorkspace.openCreateOrderModal()"
+                        class="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg font-bold text-xs flex items-center space-x-1">
+                  <span>➕</span><span>New PO</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="overflow-x-auto border border-gray-200 rounded-xl">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-gray-50 border-b border-gray-200 text-[10px] uppercase font-bold text-gray-500">
+                  <tr>
+                    <th class="py-3 px-4">PO Number</th>
+                    <th class="py-3 px-4">Supplier / Vendor</th>
+                    <th class="py-3 px-4">Order Date</th>
+                    <th class="py-3 px-4">Items Summary</th>
+                    <th class="py-3 px-4 min-w-[180px]">Fulfillment Tracker</th>
+                    <th class="py-3 px-4 text-center">Status</th>
+                    <th class="py-3 px-4 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="receive-pos-tbody" class="divide-y divide-gray-100">
+                  <!-- Rendered dynamically -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- ============================================== -->
+          <!-- TAB 2: RECEIVED ITEMS PANE                     -->
+          <!-- ============================================== -->
+          <div id="pane-receive-items" class="hidden space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-gray-100">
+              <div class="relative w-full max-w-md">
+                <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">🔍</span>
+                <input type="text" id="receive-items-search" oninput="ReceiveWorkspace.filterReceivedItems()"
+                       placeholder="Filter received items by code, name, serial, or PO #..."
+                       class="w-full pl-9 pr-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white">
+              </div>
+              <div class="text-xs text-gray-500">
+                Incoming lots flow into <a href="stage.html?stage=INSPECT" class="text-indigo-600 font-bold hover:underline">Inspect Stage</a> for serialization & QA testing.
+              </div>
+            </div>
+
+            <div class="overflow-x-auto border border-gray-200 rounded-xl">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-emerald-50/70 border-b border-emerald-200 text-[10px] uppercase font-bold text-emerald-950">
+                  <tr>
+                    <th class="py-3 px-4">Intake Serial / Batch</th>
+                    <th class="py-3 px-4">Item Code & Name</th>
+                    <th class="py-3 px-4">PO Reference</th>
+                    <th class="py-3 px-4">Received Qty</th>
+                    <th class="py-3 px-4">Supplier</th>
+                    <th class="py-3 px-4">Received Date</th>
+                    <th class="py-3 px-4">Operator</th>
+                    <th class="py-3 px-4 text-center">Inspection Gate</th>
+                  </tr>
+                </thead>
+                <tbody id="receive-items-tbody" class="divide-y divide-gray-100">
+                  <!-- Rendered dynamically -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- ============================================== -->
+          <!-- TAB 3: FAULTY ITEMS PANE                       -->
+          <!-- ============================================== -->
+          <div id="pane-receive-faulty" class="hidden space-y-4">
+            <div class="p-3.5 bg-rose-50 border border-rose-200 rounded-xl flex items-center justify-between text-xs text-rose-900">
+              <div class="flex items-center space-x-2.5">
+                <span class="text-lg">🛡️</span>
+                <div>
+                  <span class="font-bold">Incoming Hardware Quarantine Protocol:</span>
+                  <span class="text-rose-700 ml-1">Damaged shipments or non-conforming lots are isolated here and barred from entering cleanroom assembly lines.</span>
+                </div>
+              </div>
+              <span id="faulty-quarantine-count-badge" class="px-2.5 py-0.5 rounded-full font-bold bg-rose-200 text-rose-900 font-mono text-[10px]">0 Isolated</span>
+            </div>
+
+            <div class="flex items-center justify-between gap-3 pb-3 border-b border-gray-100">
+              <div class="relative w-full max-w-md">
+                <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">🔍</span>
+                <input type="text" id="receive-faulty-search" oninput="ReceiveWorkspace.filterFaultyItems()"
+                       placeholder="Filter faulty items by code, serial, PO #, or defect..."
+                       class="w-full pl-9 pr-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500 bg-white">
+              </div>
+            </div>
+
+            <div class="overflow-x-auto border border-gray-200 rounded-xl">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-rose-50 border-b border-rose-200 text-[10px] uppercase font-bold text-rose-950">
+                  <tr>
+                    <th class="py-3 px-4">Faulty Tag / Serial</th>
+                    <th class="py-3 px-4">Item Code & Name</th>
+                    <th class="py-3 px-4">PO Reference</th>
+                    <th class="py-3 px-4">Faulty Qty</th>
+                    <th class="py-3 px-4">Defect Reason / Defect Notes</th>
+                    <th class="py-3 px-4">Quarantine Location</th>
+                    <th class="py-3 px-4">Reported By & Date</th>
+                  </tr>
+                </thead>
+                <tbody id="receive-faulty-tbody" class="divide-y divide-gray-100">
+                  <!-- Rendered dynamically -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- ============================================== -->
+          <!-- TAB 4: ADMIN DEFINED ITEMS CATALOG PANE       -->
+          <!-- ============================================== -->
+          <div id="pane-receive-catalog" class="hidden space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-gray-100">
+              <div class="relative w-full max-w-md">
+                <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">🔍</span>
+                <input type="text" id="receive-catalog-search" oninput="ReceiveWorkspace.filterCatalogItems()"
+                       placeholder="Search admin-defined items by name, code, or description..."
+                       class="w-full pl-9 pr-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 bg-white">
+              </div>
+              <div class="text-xs text-gray-500">
+                Components configured by line administrators for production sourcing & BoM kitting.
+              </div>
+            </div>
+
+            <div class="overflow-x-auto border border-gray-200 rounded-xl">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-teal-50 border-b border-teal-200 text-[10px] uppercase font-bold text-teal-950">
+                  <tr>
+                    <th class="py-3 px-4">Item Code</th>
+                    <th class="py-3 px-4">Item Name</th>
+                    <th class="py-3 px-4">Technical Specifications / Description</th>
+                    <th class="py-3 px-4 text-center">Unit</th>
+                    <th class="py-3 px-4">Source Category</th>
+                    <th class="py-3 px-4 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="receive-catalog-tbody" class="divide-y divide-gray-100">
+                  <!-- Rendered dynamically -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- =================================================================== -->
     <!-- STAGE PRODUCTS & PROPERTIES REGISTRY (Purchase, Inspection & Beyond) -->
     <!-- =================================================================== -->
@@ -290,528 +541,9 @@
         </table>
       </div>
     </div>
-
-    <!-- Mode Switcher Tabs -->
-    <div class="flex items-center space-x-3 border-b border-gray-200 mb-6 pb-2">
-      <button id="tab-btn-manager" onclick="StagePage.switchMode('manager')"
-              class="px-5 py-2.5 rounded-xl font-bold text-xs flex items-center space-x-2 transition-all bg-indigo-600 text-white shadow-sm">
-        <span>🛡️</span><span>Stage Manager (Admin Mode)</span>
-      </button>
-      <button id="tab-btn-user" onclick="StagePage.switchMode('user')"
-              class="px-5 py-2.5 rounded-xl font-bold text-xs flex items-center space-x-2 transition-all bg-white text-gray-700 hover:bg-gray-50 border border-gray-200">
-        <span>🔧</span><span>Stage User (Execution Mode)</span>
-      </button>
-      <span class="text-xs text-gray-400 italic ml-auto flex items-center space-x-1">
-        <span>🔄</span><span>You can toggle between Manager configuration and User execution</span>
-      </span>
-    </div>
-
-    <!-- Alert / Status Notice -->
-    <div id="stage-alert" class="hidden mb-6 p-4 rounded-xl border text-xs"></div>
-
-    <!-- =================================================================== -->
-    <!-- MODE 1: STAGE MANAGER (ADMIN MODE)                                  -->
-    <!-- =================================================================== -->
-    <div id="section-stage-manager" class="space-y-8">
-
-      <!-- Output Product & Intermediate Status Definition -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <!-- Output Product Definition Card -->
-        <div class="bg-white border border-gray-200 rounded-2xl shadow-sm p-6">
-          <div class="flex items-center space-x-2 mb-3 pb-2 border-b border-gray-100">
-            <span class="text-base">🏷️</span>
-            <h2 class="text-sm font-extrabold uppercase tracking-wider text-gray-900">Output Product Definition</h2>
-          </div>
-          <p class="text-xs text-gray-500 mb-4">
-            Define the output product name and code produced by this stage. This code forms the prefix for all generated serial numbers (e.g. <code class="font-mono text-indigo-600">CODE-2026-0001</code>).
-          </p>
-          <div class="space-y-3">
-            <div>
-              <label class="block text-xs font-bold text-gray-700 mb-1" for="mgr-output-name">Output Product Name</label>
-              <input type="text" id="mgr-output-name" placeholder="e.g. QKD Optical Transmitter Core"
-                     class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
-            </div>
-            <div>
-              <label class="block text-xs font-bold text-gray-700 mb-1" for="mgr-output-code">Output Product Code (Prefix)</label>
-              <input type="text" id="mgr-output-code" placeholder="e.g. OPT-TX"
-                     class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg font-mono uppercase focus:outline-none focus:ring-2 focus:ring-indigo-500">
-            </div>
-            <button onclick="StagePage.saveStageConfig()"
-                    class="mt-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-sm transition-all flex items-center space-x-1.5">
-              <span>💾</span><span>Save Output Configuration</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Intermediate Statuses Card -->
-        <div class="bg-white border border-gray-200 rounded-2xl shadow-sm p-6">
-          <div class="flex items-center space-x-2 mb-3 pb-2 border-b border-gray-100">
-            <span class="text-base">📋</span>
-            <h2 class="text-sm font-extrabold uppercase tracking-wider text-gray-900">Intermediate Statuses</h2>
-          </div>
-          <p class="text-xs text-gray-500 mb-4">
-            Operational quality milestones that stage operators progress through before marking as DONE.
-          </p>
-          <div class="space-y-3">
-            <div id="mgr-statuses-container" class="flex flex-wrap gap-2 p-3 bg-gray-50 border border-gray-200 rounded-xl min-h-[50px] items-center">
-              <!-- Dynamically rendered status tags -->
-            </div>
-            <div class="flex items-center space-x-2">
-              <input type="text" id="mgr-new-status-input" placeholder="New status (e.g. ALIGNING, CRYOTEST)"
-                     class="flex-1 px-3 py-2 text-xs border border-gray-300 rounded-lg uppercase font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500">
-              <button onclick="StagePage.addIntermediateStatusTag()"
-                      class="px-3.5 py-2 bg-gray-800 hover:bg-gray-900 text-white rounded-lg text-xs font-bold shadow-sm">
-                + Add
-              </button>
-            </div>
-            <button onclick="StagePage.saveStageConfig()"
-                    class="mt-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-sm transition-all flex items-center space-x-1.5">
-              <span>💾</span><span>Save Status Sequence</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Input Items Definition Card -->
-      <div class="bg-white border border-gray-200 rounded-2xl shadow-sm p-6">
-        <div class="flex flex-wrap items-center justify-between gap-4 mb-4 pb-3 border-b border-gray-100">
-          <div>
-            <div class="flex items-center space-x-2">
-              <span class="text-base">📥</span>
-              <h2 class="text-sm font-extrabold uppercase tracking-wider text-gray-900">Stage Input Items & Traceable Fields</h2>
-            </div>
-            <p class="text-xs text-gray-500 mt-0.5">
-              Specify raw materials from Inventory or finished sub-assemblies from previous pipeline stages, including immutable tracking fields (e.g. serial numbers, PO numbers).
-            </p>
-          </div>
-          <button onclick="StagePage.openAddInputItemModal()"
-                  class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow transition-all flex items-center space-x-1.5">
-            <span>+</span><span>Add Input Item</span>
-          </button>
-        </div>
-
-        <div class="overflow-x-auto border border-gray-200 rounded-xl">
-          <table class="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr class="bg-gray-50 border-b border-gray-200 text-[10px] uppercase tracking-wider font-extrabold text-gray-500">
-                <th class="py-2.5 px-3">Item Code</th>
-                <th class="py-2.5 px-3">Component / Product Name</th>
-                <th class="py-2.5 px-3">Supply Source</th>
-                <th class="py-2.5 px-3">Immutable Inherited Fields</th>
-                <th class="py-2.5 px-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody id="mgr-input-items-table-body" class="divide-y divide-gray-100">
-              <!-- Dynamically populated -->
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- Requests Approval Section -->
-      <div class="bg-white border border-gray-200 rounded-2xl shadow-sm p-6">
-        <div class="flex flex-wrap items-center justify-between gap-4 mb-4 pb-3 border-b border-gray-100">
-          <div>
-            <div class="flex items-center space-x-2">
-              <span class="text-base">⚖️</span>
-              <h2 class="text-sm font-extrabold uppercase tracking-wider text-gray-900">Procurement & Allocation Approvals</h2>
-              <span id="mgr-requests-badge" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                0 Pending
-              </span>
-            </div>
-            <p class="text-xs text-gray-500 mt-0.5">
-              Review requests from downstream stage users requesting finished products produced by this stage or inventory. Approve by allocating a verified finished product serial number.
-            </p>
-          </div>
-          <button onclick="StagePage.loadProcurementRequests()"
-                  class="text-xs px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded font-medium transition-colors flex items-center space-x-1">
-            <span>↻</span><span>Refresh Requests</span>
-          </button>
-        </div>
-
-        <div class="overflow-x-auto border border-gray-200 rounded-xl">
-          <table class="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr class="bg-gray-50 border-b border-gray-200 text-[10px] uppercase tracking-wider font-extrabold text-gray-500">
-                <th class="py-2.5 px-3">Request ID</th>
-                <th class="py-2.5 px-3">Target / Item</th>
-                <th class="py-2.5 px-3">Requested By / Stage</th>
-                <th class="py-2.5 px-3">Date</th>
-                <th class="py-2.5 px-3">Status</th>
-                <th class="py-2.5 px-3">Allocated Serial</th>
-                <th class="py-2.5 px-3 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody id="mgr-requests-table-body" class="divide-y divide-gray-100">
-              <!-- Dynamically populated -->
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- Stage Team & Multi-Roles Section -->
-      <div class="bg-white border border-gray-200 rounded-2xl shadow-sm p-6">
-        <div class="flex flex-wrap items-center justify-between gap-4 mb-4 pb-4 border-b border-gray-100">
-          <div>
-            <div class="flex items-center space-x-2">
-              <span class="text-base">👥</span>
-              <h2 class="text-sm font-extrabold uppercase tracking-wider text-gray-900">Stage Team & Role Authorization</h2>
-              <span id="stage-users-count-badge" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-900 border border-indigo-200">
-                0 Members
-              </span>
-            </div>
-            <p class="text-xs text-gray-500 mt-0.5">
-              Assign stage managers, engineers, and assembly operators. Users can hold multiple roles on this stage.
-            </p>
-          </div>
-
-          <div class="flex items-center space-x-2">
-            <button onclick="StagePage.openAssignAdminModal()"
-                    class="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold shadow transition-all flex items-center space-x-1.5">
-              <span>👑</span><span>Assign Stage Manager</span>
-            </button>
-            <button onclick="StagePage.openAssignUserModal()"
-                    class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow transition-all flex items-center space-x-1.5">
-              <span>+</span><span>Authorize User</span>
-            </button>
-            <button onclick="StagePage.openInviteUserModal()"
-                    class="px-3.5 py-2 bg-gray-800 hover:bg-gray-700 text-white rounded-lg text-xs font-bold shadow transition-all flex items-center space-x-1.5">
-              <span>✉️</span><span>Invite New Member</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Team Table -->
-        <div class="overflow-x-auto border border-gray-200 rounded-xl">
-          <table class="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr class="bg-gray-50 border-b border-gray-200 text-[10px] uppercase tracking-wider font-extrabold text-gray-500">
-                <th class="py-3 px-4">Member Full Name</th>
-                <th class="py-3 px-4">Email Address</th>
-                <th class="py-3 px-4">Assigned Stage Roles</th>
-                <th class="py-3 px-4">Status</th>
-                <th class="py-3 px-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody id="stage-users-table-body" class="divide-y divide-gray-100">
-              <!-- Rendered dynamically -->
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-    </div>
-
-    <!-- =================================================================== -->
-    <!-- MODE 2: STAGE USER (EXECUTION MODE)                                 -->
-    <!-- =================================================================== -->
-    <div id="section-stage-user" class="hidden space-y-8">
-
-      <!-- Procurement Request Action Bar & Tracking -->
-      <div class="bg-white border border-gray-200 rounded-2xl shadow-sm p-6">
-        <div class="flex flex-wrap items-center justify-between gap-4 mb-4 pb-3 border-b border-gray-100">
-          <div>
-            <div class="flex items-center space-x-2">
-              <span class="text-base">📦</span>
-              <h2 class="text-sm font-extrabold uppercase tracking-wider text-gray-900">Procurement & Component Requests</h2>
-            </div>
-            <p class="text-xs text-gray-500 mt-0.5">
-              Request components and materials from cleanroom Inventory or output products from preceding stages. Requests are reviewed and allocated by Stage Managers.
-            </p>
-          </div>
-          <button onclick="StagePage.openRaiseProcurementModal()"
-                  class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow transition-all flex items-center space-x-1.5">
-            <span>+</span><span>Raise Procurement Request</span>
-          </button>
-        </div>
-
-        <div class="overflow-x-auto border border-gray-200 rounded-xl">
-          <table class="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr class="bg-gray-50 border-b border-gray-200 text-[10px] uppercase tracking-wider font-extrabold text-gray-500">
-                <th class="py-2.5 px-3">Item Code</th>
-                <th class="py-2.5 px-3">Item Name</th>
-                <th class="py-2.5 px-3">Source</th>
-                <th class="py-2.5 px-3">Status</th>
-                <th class="py-2.5 px-3">Allocated Serial Number</th>
-                <th class="py-2.5 px-3">Approved By</th>
-              </tr>
-            </thead>
-            <tbody id="user-requests-table-body" class="divide-y divide-gray-100">
-              <!-- Dynamically populated -->
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- Stage Execution & Assembly Station -->
-      <div class="bg-white border border-gray-200 rounded-2xl shadow-sm p-6">
-        <div class="flex flex-wrap items-center justify-between gap-4 mb-4 pb-3 border-b border-gray-100">
-          <div>
-            <div class="flex items-center space-x-2">
-              <span class="text-base">⚙️</span>
-              <h2 class="text-sm font-extrabold uppercase tracking-wider text-gray-900">Stage Assembly Station & Quality Gates</h2>
-            </div>
-            <p class="text-xs text-gray-500 mt-0.5">
-              Update intermediate operational statuses. When ready, mark this stage DONE to generate the finished product and receive its physical label serial number.
-            </p>
-          </div>
-          <div class="flex items-center space-x-2">
-            <span class="text-xs text-gray-600 font-bold">Current Milestone:</span>
-            <select id="user-current-status-select" onchange="StagePage.updateActiveStatus()"
-                    class="px-3 py-1.5 text-xs border border-indigo-300 bg-indigo-50 font-bold text-indigo-900 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
-              <!-- Dynamically populated with intermediate statuses -->
-            </select>
-          </div>
-        </div>
-
-        <!-- Assembly Inputs & BoM Form -->
-        <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 mb-4">
-          <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2">Input Components & Serial Traceability Checklist:</h3>
-          <div id="user-assembly-inputs-container" class="space-y-3">
-            <!-- Dynamically populated with inputs and serial number inputs -->
-          </div>
-        </div>
-
-        <div class="flex items-center justify-between pt-2">
-          <div class="text-xs text-gray-500">
-            Output Product: <strong id="user-output-product-summary" class="text-indigo-700">QKD Unit</strong>
-          </div>
-          <button onclick="StagePage.completeStageAndProduce()"
-                  class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-extrabold shadow-md transition-all flex items-center space-x-2">
-            <span>✅</span><span>Mark Done & Generate Finished Product</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Stage Finished Output Products Table -->
-      <div class="bg-white border border-gray-200 rounded-2xl shadow-sm p-6">
-        <div class="flex flex-wrap items-center justify-between gap-4 mb-4 pb-3 border-b border-gray-100">
-          <div>
-            <div class="flex items-center space-x-2">
-              <span class="text-base">🏆</span>
-              <h2 class="text-sm font-extrabold uppercase tracking-wider text-gray-900">Finished Stage Products</h2>
-            </div>
-            <p class="text-xs text-gray-500 mt-0.5">
-              All serialized units completed in this pipeline stage with clickable Bill of Materials (BoM).
-            </p>
-          </div>
-          <button onclick="StagePage.loadFinishedProducts()"
-                  class="text-xs px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded font-medium transition-colors flex items-center space-x-1">
-            <span>↻</span><span>Refresh Products</span>
-          </button>
-        </div>
-
-        <div class="overflow-x-auto border border-gray-200 rounded-xl">
-          <table class="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr class="bg-gray-50 border-b border-gray-200 text-[10px] uppercase tracking-wider font-extrabold text-gray-500">
-                <th class="py-2.5 px-3">Serial Number</th>
-                <th class="py-2.5 px-3">Product Name</th>
-                <th class="py-2.5 px-3">Product Code</th>
-                <th class="py-2.5 px-3">Created By</th>
-                <th class="py-2.5 px-3">Date</th>
-                <th class="py-2.5 px-3">Status</th>
-                <th class="py-2.5 px-3 text-right">Interactive BoM</th>
-              </tr>
-            </thead>
-            <tbody id="user-finished-products-table-body" class="divide-y divide-gray-100">
-              <!-- Dynamically populated -->
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-    </div>
   </main>
 
-  <!-- ============================================================= -->
-  <!-- MODAL: ADD INPUT ITEM                                          -->
-  <!-- ============================================================= -->
-  <div id="modal-add-input-item" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl p-6 border border-gray-100">
-      <div class="flex items-center justify-between mb-2">
-        <h3 class="text-base font-bold text-gray-900 flex items-center space-x-2">
-          <span>📥</span><span>Define Stage Input Item</span>
-        </h3>
-        <button onclick="StagePage.closeModals()" class="text-gray-400 hover:text-gray-600 text-lg font-bold">✕</button>
-      </div>
-      <p class="text-xs text-gray-500 mb-4 pb-2 border-b border-gray-100">
-        Specify input required from Inventory or an earlier pipeline stage.
-      </p>
 
-      <form onsubmit="StagePage.submitAddInputItem(event)" class="space-y-4">
-        <div>
-          <label class="block text-xs font-bold text-gray-700 mb-1" for="input-item-source">Supply Source</label>
-          <select id="input-item-source" onchange="StagePage.onInputSourceChange()" required
-                  class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
-            <option value="INVENTORY">Cleanroom Inventory Stock</option>
-            <option value="PREVIOUS_STAGE">Preceding Pipeline Stage</option>
-          </select>
-        </div>
-
-        <div id="input-source-stage-group" class="hidden">
-          <label class="block text-xs font-bold text-gray-700 mb-1" for="input-source-stage-select">Select Preceding Stage</label>
-          <select id="input-source-stage-select"
-                  class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
-            <!-- Dynamically populated with earlier pipeline stages -->
-          </select>
-        </div>
-
-        <div>
-          <label class="block text-xs font-bold text-gray-700 mb-1" for="input-item-code">Component Code</label>
-          <input type="text" id="input-item-code" required placeholder="e.g. OPT-LD-1550"
-                 class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500">
-        </div>
-
-        <div>
-          <label class="block text-xs font-bold text-gray-700 mb-1" for="input-item-name">Component / Product Name</label>
-          <input type="text" id="input-item-name" required placeholder="e.g. Pulsed Laser Diode 1550nm"
-                 class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
-        </div>
-
-        <div>
-          <label class="block text-xs font-bold text-gray-700 mb-1" for="input-item-immutables">Immutable Inherited Fields (comma-separated)</label>
-          <input type="text" id="input-item-immutables" placeholder="Serial Number, PO Number, Wavelength"
-                 class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
-          <p class="text-[10px] text-gray-400 mt-1">Fields that cannot be altered and must be tracked forward into the BoM.</p>
-        </div>
-
-        <div class="flex items-center justify-end space-x-2 pt-4 border-t border-gray-100">
-          <button type="button" onclick="StagePage.closeModals()" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-600 hover:bg-gray-50">Cancel</button>
-          <button type="submit" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-sm">Save Input Item</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- ============================================================= -->
-  <!-- MODAL: APPROVE PROCUREMENT REQUEST                            -->
-  <!-- ============================================================= -->
-  <div id="modal-approve-request" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl p-6 border border-gray-100">
-      <div class="flex items-center justify-between mb-2">
-        <h3 class="text-base font-bold text-gray-900 flex items-center space-x-2">
-          <span>✅</span><span>Approve Procurement Request</span>
-        </h3>
-        <button onclick="StagePage.closeModals()" class="text-gray-400 hover:text-gray-600 text-lg font-bold">✕</button>
-      </div>
-      <p class="text-xs text-gray-500 mb-4 pb-2 border-b border-gray-100">
-        Allocate an authorized finished product serial number for <strong id="modal-approve-item-name" class="text-gray-800">Item</strong>.
-      </p>
-
-      <form onsubmit="StagePage.submitApproveRequest(event)" class="space-y-4">
-        <input type="hidden" id="approve-request-id">
-
-        <div>
-          <label class="block text-xs font-bold text-gray-700 mb-1" for="approve-allocated-serial">Select / Enter Serial Number</label>
-          <input type="text" id="approve-allocated-serial" required placeholder="e.g. OPT-TX-2026-0001"
-                 class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500">
-          <div id="approve-serial-suggestions" class="mt-2 space-y-1">
-            <!-- Populated with finished products from this stage if any -->
-          </div>
-        </div>
-
-        <div class="flex items-center justify-end space-x-2 pt-4 border-t border-gray-100">
-          <button type="button" onclick="StagePage.closeModals()" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-600 hover:bg-gray-50">Cancel</button>
-          <button type="submit" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-sm">Authorize & Allocate</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- ============================================================= -->
-  <!-- MODAL: RAISE PROCUREMENT REQUEST                              -->
-  <!-- ============================================================= -->
-  <div id="modal-raise-request" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl p-6 border border-gray-100">
-      <div class="flex items-center justify-between mb-2">
-        <h3 class="text-base font-bold text-gray-900 flex items-center space-x-2">
-          <span>📦</span><span>Raise Procurement Request</span>
-        </h3>
-        <button onclick="StagePage.closeModals()" class="text-gray-400 hover:text-gray-600 text-lg font-bold">✕</button>
-      </div>
-      <p class="text-xs text-gray-500 mb-4 pb-2 border-b border-gray-100">
-        Submit request to Stage Managers or Cleanroom Inventory.
-      </p>
-
-      <form onsubmit="StagePage.submitRaiseProcurementRequest(event)" class="space-y-4">
-        <div>
-          <label class="block text-xs font-bold text-gray-700 mb-1" for="raise-req-source">Procurement Source</label>
-          <select id="raise-req-source" onchange="StagePage.onRaiseSourceChange()" required
-                  class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
-            <option value="INVENTORY">Cleanroom Inventory</option>
-            <option value="PREVIOUS_STAGE">Preceding Pipeline Stage</option>
-          </select>
-        </div>
-
-        <div id="raise-req-source-stage-group" class="hidden">
-          <label class="block text-xs font-bold text-gray-700 mb-1" for="raise-req-source-stage">Select Preceding Stage</label>
-          <select id="raise-req-source-stage"
-                  class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
-            <!-- Dynamically populated -->
-          </select>
-        </div>
-
-        <div>
-          <label class="block text-xs font-bold text-gray-700 mb-1" for="raise-req-item-code">Item / Part Code</label>
-          <input type="text" id="raise-req-item-code" required placeholder="e.g. DET-SNSPD-01"
-                 class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500">
-        </div>
-
-        <div>
-          <label class="block text-xs font-bold text-gray-700 mb-1" for="raise-req-item-name">Item Description</label>
-          <input type="text" id="raise-req-item-name" required placeholder="e.g. Single Photon Detector"
-                 class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
-        </div>
-
-        <div class="flex items-center justify-end space-x-2 pt-4 border-t border-gray-100">
-          <button type="button" onclick="StagePage.closeModals()" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-600 hover:bg-gray-50">Cancel</button>
-          <button type="submit" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-sm">Submit Request</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- ============================================================= -->
-  <!-- MODAL: STICKER / SERIAL LABEL PROMPT                          -->
-  <!-- ============================================================= -->
-  <div id="modal-sticker-prompt" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl p-6 border-4 border-emerald-500 text-center animate-fade-in">
-      <div class="w-14 h-14 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-3 text-2xl shadow-inner">
-        🏷️
-      </div>
-      <h3 class="text-lg font-black text-gray-900 mb-1">Stage Completed Successfully!</h3>
-      <p class="text-xs text-gray-500 mb-4">
-        A new finished product has been registered and verified in Masar traceability.
-      </p>
-
-      <!-- Sticker Physical Representation -->
-      <div class="bg-amber-50 border-2 border-dashed border-amber-400 rounded-xl p-5 mb-5 text-left relative overflow-hidden shadow-inner">
-        <div class="text-[9px] font-black uppercase tracking-widest text-amber-800 mb-1 flex items-center justify-between">
-          <span>MASAR TRACEABILITY STICKER</span>
-          <span class="font-mono">TII-QKD</span>
-        </div>
-        <div class="text-xs text-gray-600 mb-2 font-medium" id="sticker-prod-name">Product Name</div>
-        <div class="text-xl font-black font-mono tracking-wider text-gray-900 bg-white py-2 px-3 rounded border border-gray-300 text-center select-all" id="sticker-serial-number">
-          OPT-2026-0001
-        </div>
-        <div class="mt-2 text-[10px] text-amber-900 font-bold flex items-center space-x-1">
-          <span>⚠️</span>
-          <span>STICK THIS SERIAL NUMBER ON THE PRODUCT IMMEDIATELY</span>
-        </div>
-      </div>
-
-      <div class="flex items-center justify-center space-x-3">
-        <button onclick="window.print()" class="px-4 py-2 bg-gray-800 hover:bg-gray-900 text-white rounded-lg text-xs font-bold shadow-sm flex items-center space-x-1.5">
-          <span>🖨️</span><span>Print Sticker</span>
-        </button>
-        <button onclick="StagePage.closeModals()" class="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-sm">
-          Got It, Done!
-        </button>
-      </div>
-    </div>
-  </div>
 
   <!-- ============================================================= -->
   <!-- MODAL: INTERACTIVE BILL OF MATERIALS (BoM)                    -->
@@ -857,136 +589,7 @@
     </div>
   </div>
 
-  <!-- Modals for Stage Team Assignment (Existing) -->
-  <div id="modal-assign-stage-admin" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl p-6 border border-gray-100">
-      <div class="flex items-center justify-between mb-2">
-        <h3 class="text-base font-bold text-gray-900 flex items-center space-x-2">
-          <span>👑</span><span>Assign Stage Manager / Admin</span>
-        </h3>
-        <button onclick="StagePage.closeModals()" class="text-gray-400 hover:text-gray-600 text-lg font-bold">✕</button>
-      </div>
-      <p class="text-xs text-gray-500 mb-4 pb-2 border-b border-gray-100">
-        Grant Stage Manager authority for <strong id="modal-assign-admin-st-name" class="text-gray-800">Stage</strong>
-      </p>
 
-      <form onsubmit="StagePage.submitAssignAdmin(event)" class="space-y-4">
-        <div>
-          <label class="block text-xs font-bold text-gray-700 mb-1" for="select-admin-user">Select Member</label>
-          <select id="select-admin-user" required class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 bg-white">
-            <!-- Dynamically populated -->
-          </select>
-        </div>
-
-        <div class="flex items-center justify-end space-x-2 pt-4 border-t border-gray-100">
-          <button type="button" onclick="StagePage.closeModals()" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-600 hover:bg-gray-50">Cancel</button>
-          <button type="submit" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold shadow-sm">Assign Manager</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <div id="modal-assign-user-role" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-lg w-full shadow-2xl p-6 border border-gray-100">
-      <div class="flex items-center justify-between mb-2">
-        <h3 class="text-base font-bold text-gray-900 flex items-center space-x-2">
-          <span>➕</span><span>Authorize User on Stage</span>
-        </h3>
-        <button onclick="StagePage.closeModals()" class="text-gray-400 hover:text-gray-600 text-lg font-bold">✕</button>
-      </div>
-
-      <form onsubmit="StagePage.submitAssignUserWithRoles(event)" class="space-y-4">
-        <div>
-          <label class="block text-xs font-bold text-gray-700 mb-1" for="select-existing-user">Select Member</label>
-          <select id="select-existing-user" required class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
-            <!-- Dynamically populated -->
-          </select>
-        </div>
-
-        <div>
-          <label class="block text-xs font-bold text-gray-700 mb-2">Assign Stage Roles</label>
-          <div id="assign-user-roles-checkboxes" class="space-y-2 border border-gray-200 rounded-lg p-3 bg-gray-50/50 max-h-48 overflow-y-auto text-xs">
-            <!-- Dynamically populated -->
-          </div>
-        </div>
-
-        <div class="flex items-center justify-end space-x-2 pt-4 border-t border-gray-100">
-          <button type="button" onclick="StagePage.closeModals()" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-600 hover:bg-gray-50">Cancel</button>
-          <button type="submit" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-sm">Authorize</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <div id="modal-invite-stage-user" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-lg w-full shadow-2xl p-6 border border-gray-100">
-      <div class="flex items-center justify-between mb-2">
-        <h3 class="text-base font-bold text-gray-900 flex items-center space-x-2">
-          <span>✉️</span><span>Invite New Member to Stage</span>
-        </h3>
-        <button onclick="StagePage.closeModals()" class="text-gray-400 hover:text-gray-600 text-lg font-bold">✕</button>
-      </div>
-
-      <form onsubmit="StagePage.submitInviteNewUserToStage(event)" class="space-y-4">
-        <div>
-          <label class="block text-xs font-bold text-gray-700 mb-1" for="invite-stage-email">Member Email</label>
-          <input type="email" id="invite-stage-email" required placeholder="engineer@tii.ae"
-                 class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
-        </div>
-
-        <div>
-          <div class="flex items-center justify-between mb-1">
-            <label class="block text-xs font-bold text-gray-700" for="invite-stage-otp">One-Time Password (OTP)</label>
-            <button type="button" onclick="StagePage.generateRandomOTP('invite-stage-otp')"
-                    class="text-[11px] text-indigo-600 hover:text-indigo-800 font-bold">
-              🎲 Generate OTP
-            </button>
-          </div>
-          <input type="text" id="invite-stage-otp" required minlength="8"
-                 class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500">
-        </div>
-
-        <div>
-          <label class="block text-xs font-bold text-gray-700 mb-2">Assign Initial Roles</label>
-          <div id="invite-stage-roles-checkboxes" class="space-y-2 border border-gray-200 rounded-lg p-3 bg-gray-50/50 max-h-48 overflow-y-auto text-xs">
-            <!-- Dynamically populated -->
-          </div>
-        </div>
-
-        <div class="flex items-center justify-end space-x-2 pt-4 border-t border-gray-100">
-          <button type="button" onclick="StagePage.closeModals()" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-600 hover:bg-gray-50">Cancel</button>
-          <button type="submit" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-sm">Send Invitation</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <div id="modal-add-single-role" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl p-6 border border-gray-100">
-      <div class="flex items-center justify-between mb-2">
-        <h3 class="text-base font-bold text-gray-900 flex items-center space-x-2">
-          <span>➕</span><span>Add Role on this Stage</span>
-        </h3>
-        <button onclick="StagePage.closeModals()" class="text-gray-400 hover:text-gray-600 text-lg font-bold">✕</button>
-      </div>
-
-      <form onsubmit="StagePage.submitAddSingleRole(event)" class="space-y-4">
-        <input type="hidden" id="single-role-user-id">
-
-        <div>
-          <label class="block text-xs font-bold text-gray-700 mb-1" for="select-single-role">Select Role</label>
-          <select id="select-single-role" required class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
-            <!-- Dynamically populated -->
-          </select>
-        </div>
-
-        <div class="flex items-center justify-end space-x-2 pt-4 border-t border-gray-100">
-          <button type="button" onclick="StagePage.closeModals()" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-600 hover:bg-gray-50">Cancel</button>
-          <button type="submit" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-sm">Grant Role</button>
-        </div>
-      </form>
-    </div>
-  </div>
 
   <div id="modal-edit-stage" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl p-6 border border-gray-100">
@@ -1022,6 +625,8 @@
         </div>
       </form>
     </div>
+  </div>
+
   <!-- ============================================================= -->
   <!-- MODAL: ADD STAGE PRODUCT (ADMINS ONLY)                         -->
   <!-- ============================================================= -->
@@ -1283,6 +888,280 @@
           </button>
           <button type="submit" class="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg shadow-sm flex items-center space-x-1.5">
             <span>📥</span><span>Receive &amp; Send to Inspect</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ============================================================= -->
+  <!-- MODAL: CREATE PURCHASE ORDER (RECEIVE WORKSPACE)              -->
+  <!-- ============================================================= -->
+  <div id="modal-receive-create-po" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-2xl w-full shadow-2xl p-6 border border-gray-100 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
+        <div>
+          <h3 class="text-base font-bold text-gray-900 flex items-center space-x-2">
+            <span>➕</span><span>Create Purchase Order</span>
+          </h3>
+          <p class="text-xs text-gray-500 mt-0.5">Create an entry in purchase orders. Once created in Opened state, items can be added from the catalog.</p>
+        </div>
+        <button onclick="ReceiveWorkspace.closeModals()" class="text-gray-400 hover:text-gray-700 text-sm font-bold">✕</button>
+      </div>
+
+      <form id="form-create-purchase-order" onsubmit="ReceiveWorkspace.submitCreateOrder(event)" class="space-y-4 text-xs">
+        <!-- PO Number & Supplier Row -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-gray-700 mb-1">
+              PO Number <span class="text-rose-500">*</span>
+            </label>
+            <div class="flex items-center space-x-1.5">
+              <input type="text" id="create-po-number" required
+                     class="w-full px-3 py-2 border border-gray-300 rounded-lg font-mono font-bold text-indigo-700 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-indigo-500 text-xs">
+              <button type="button" onclick="ReceiveWorkspace.generateNewPONumber()"
+                      class="px-2.5 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-xs font-bold border border-gray-300 transition-colors"
+                      title="Generate new unique PO number">
+                ↻
+              </button>
+            </div>
+          </div>
+          <div>
+            <label class="block font-bold text-gray-700 mb-1">
+              Supplier / Vendor <span class="text-rose-500">*</span>
+            </label>
+            <input type="text" id="create-po-supplier" required list="suppliers-datalist"
+                   placeholder="e.g. Thorlabs, Hamamatsu, TII Vendor"
+                   class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 text-xs">
+            <datalist id="suppliers-datalist"></datalist>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-gray-700 mb-1">Expected Delivery Date (Optional)</label>
+            <input type="date" id="create-po-delivery-date"
+                   class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 text-xs">
+          </div>
+          <div>
+            <label class="block font-bold text-gray-700 mb-1">Initial Order Status</label>
+            <div class="px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg font-bold text-amber-900 flex items-center space-x-2">
+              <span>🟡</span>
+              <span>Opened</span>
+              <span class="text-amber-600 font-normal text-[11px]">(Ready to receive items from catalog)</span>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-bold text-gray-700 mb-1">Order Notes / Purpose (Optional)</label>
+          <input type="text" id="create-po-notes" placeholder="Batch requirement, cleanroom receiving instructions..."
+                 class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 text-xs">
+        </div>
+
+        <div id="create-po-error" class="hidden p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs"></div>
+
+        <div class="flex items-center justify-end space-x-2 pt-3 border-t border-gray-100">
+          <button type="button" onclick="ReceiveWorkspace.closeModals()"
+                  class="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50 font-semibold">
+            Cancel
+          </button>
+          <button type="submit" id="create-po-submit-btn"
+                  class="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg shadow-sm flex items-center space-x-1.5 transition-all">
+            <span>➕</span><span>Create Purchase Order</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- MODAL: ADD COMPONENT TO OPENED PURCHASE ORDER                        -->
+  <!-- =================================================================== -->
+  <div id="modal-add-item-to-order" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-100 animate-in fade-in zoom-in duration-150">
+      <div class="flex items-center justify-between pb-3 mb-4 border-b border-gray-100">
+        <div>
+          <h3 class="text-base font-bold text-gray-900 flex items-center space-x-2">
+            <span>➕</span><span>Add Item to Purchase Order</span>
+          </h3>
+          <p class="text-xs text-gray-500 mt-0.5">Select an opened purchase order and specify quantity.</p>
+        </div>
+        <button onclick="ReceiveWorkspace.closeModals()" class="text-gray-400 hover:text-gray-700 text-sm font-bold">✕</button>
+      </div>
+
+      <form id="form-add-item-to-order" onsubmit="ReceiveWorkspace.submitAddItemToOrder(event)" class="space-y-4 text-xs">
+        <!-- Item Preview Summary -->
+        <div class="p-3.5 bg-teal-50/70 border border-teal-200 rounded-xl">
+          <div class="flex items-start justify-between">
+            <div>
+              <div class="text-[10px] font-bold text-teal-800 uppercase tracking-wider">Catalog Component</div>
+              <div id="add-item-modal-name" class="font-bold text-gray-900 text-sm mt-0.5">Component Name</div>
+              <div class="font-mono text-gray-500 text-[11px] mt-0.5">
+                Code: <span id="add-item-modal-code" class="text-teal-900 font-bold">COMP-001</span> • Unit: <span id="add-item-modal-unit" class="uppercase font-bold">PCS</span>
+              </div>
+            </div>
+            <span class="text-2xl">📦</span>
+          </div>
+          <div id="add-item-modal-desc" class="text-gray-600 text-xs mt-2 italic border-t border-teal-200/60 pt-1.5 hidden"></div>
+        </div>
+
+        <!-- Dropdown of Opened Orders -->
+        <div>
+          <label class="block font-bold text-gray-700 mb-1">
+            Select Opened Purchase Order <span class="text-rose-500">*</span>
+          </label>
+          <select id="select-opened-order" required onchange="ReceiveWorkspace.onSelectOpenedOrderChange(this.value)"
+                  class="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs font-semibold focus:ring-2 focus:ring-indigo-500 bg-white">
+            <!-- Populated dynamically with orders where status === 'Opened' -->
+          </select>
+          <p id="no-opened-orders-warning" class="hidden text-rose-600 text-xs font-semibold mt-1">
+            ⚠️ No purchase orders are currently in 'Opened' state. <button type="button" onclick="ReceiveWorkspace.openCreateOrderModal()" class="text-indigo-600 underline font-bold">Create a new order</button> first.
+          </p>
+        </div>
+
+        <!-- Small Dialog for Quantity (enabled/revealed when opened order is chosen) -->
+        <div id="dialog-order-quantity" class="p-4 bg-indigo-50/60 border border-indigo-200 rounded-xl space-y-3">
+          <h4 class="font-bold text-indigo-950 uppercase text-[10px] tracking-wider flex items-center space-x-1.5">
+            <span>🔢</span><span>Quantity & Pricing Dialog</span>
+          </h4>
+          <div class="grid grid-cols-2 gap-3 items-end">
+            <div>
+              <label class="block text-[11px] font-bold text-gray-700 mb-1">
+                Quantity to Add <span class="text-rose-500">*</span>
+              </label>
+              <div class="flex items-center space-x-1">
+                <input type="number" id="add-item-qty-input" min="1" step="1" value="1" required
+                       class="w-full px-3 py-2 border border-gray-300 rounded-lg font-mono font-bold text-indigo-700 text-sm focus:ring-2 focus:ring-indigo-500 bg-white">
+                <span id="add-item-qty-unit-badge" class="px-2 py-2 bg-gray-100 border border-gray-300 rounded-lg font-mono text-xs font-bold text-gray-600 uppercase">PCS</span>
+              </div>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-gray-700 mb-1">
+                Unit Price ($)
+              </label>
+              <input type="number" id="add-item-unit-price-input" min="0" step="0.01" value="0.00"
+                     class="w-full px-3 py-2 border border-gray-300 rounded-lg font-mono text-xs focus:ring-2 focus:ring-indigo-500 bg-white">
+            </div>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-gray-700 mb-1">Line Notes / Specs (Optional)</label>
+            <input type="text" id="add-item-line-notes" placeholder="Batch requirement, cleanroom grade..."
+                   class="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500 bg-white">
+          </div>
+        </div>
+
+        <div id="add-item-to-order-error" class="hidden p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs"></div>
+
+        <div class="flex items-center justify-end space-x-2 pt-3 border-t border-gray-100">
+          <button type="button" onclick="ReceiveWorkspace.closeModals()"
+                  class="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50 font-semibold">
+            Cancel
+          </button>
+          <button type="submit" id="btn-submit-add-item-to-order"
+                  class="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg shadow-sm flex items-center space-x-1.5 transition-all">
+            <span>➕</span><span>Add to Order</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ============================================================= -->
+  <!-- MODAL: RECEIVE ORDER ITEMS (PO RECEIPT & FAULTY QUARANTINE)    -->
+  <!-- ============================================================= -->
+  <div id="modal-receive-order-items" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-2xl w-full shadow-2xl p-6 border border-gray-100 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
+        <div>
+          <h3 class="text-base font-bold text-gray-900 flex items-center space-x-2">
+            <span>📥</span><span>Receive Items for Order</span>
+          </h3>
+          <p id="receive-order-subtitle" class="text-xs text-gray-500 mt-0.5">Record received item quantities against purchase order.</p>
+        </div>
+        <button onclick="ReceiveWorkspace.closeModals()" class="text-gray-400 hover:text-gray-700 text-sm font-bold">✕</button>
+      </div>
+
+      <form id="form-receive-order-items" onsubmit="ReceiveWorkspace.submitReceiveOrder(event)" class="space-y-4 text-xs">
+        <!-- PO Header Banner -->
+        <div class="p-3.5 bg-indigo-50/70 border border-indigo-200 rounded-xl flex items-center justify-between">
+          <div>
+            <div class="flex items-center space-x-2">
+              <span class="text-xs font-bold text-gray-500 uppercase">PO Reference:</span>
+              <strong id="receive-order-po-badge" class="font-mono text-sm text-indigo-900">PO-XXXX</strong>
+            </div>
+            <div class="text-xs text-gray-600 mt-0.5">
+              Supplier: <strong id="receive-order-supplier-name" class="text-gray-800">Supplier Name</strong>
+            </div>
+          </div>
+          <div class="text-right">
+            <span class="text-[10px] text-gray-400 uppercase font-bold block">Current Status</span>
+            <span id="receive-order-status-badge" class="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-800">
+              ORDERED
+            </span>
+          </div>
+        </div>
+
+        <!-- Line Items Receipt Table -->
+        <div>
+          <label class="block font-bold text-gray-700 mb-1.5">Items in this Purchase Order:</label>
+          <div class="border border-gray-200 rounded-xl overflow-hidden bg-white">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-gray-50 border-b border-gray-200 text-[10px] uppercase font-bold text-gray-500">
+                <tr>
+                  <th class="py-2.5 px-3">Item Code & Name</th>
+                  <th class="py-2.5 px-3 text-center">Ordered</th>
+                  <th class="py-2.5 px-3 text-center">Prev. Recv</th>
+                  <th class="py-2.5 px-3 text-center">Remaining</th>
+                  <th class="py-2.5 px-3 min-w-[110px]">Qty Received Now</th>
+                  <th class="py-2.5 px-3 min-w-[90px]">Faulty Qty</th>
+                </tr>
+              </thead>
+              <tbody id="receive-order-items-tbody" class="divide-y divide-gray-100">
+                <!-- Rendered dynamically -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Defect Notes (expands if any faulty qty is entered) -->
+        <div id="receive-order-defect-section" class="hidden p-3.5 bg-rose-50 border border-rose-200 rounded-xl space-y-2">
+          <div class="flex items-center space-x-2 text-rose-800 font-bold text-xs">
+            <span>🛡️</span><span>Quarantine & Defect Logging</span>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-rose-900 mb-1">
+              Defect Reason / Damage Description <span class="text-rose-500">*</span>
+            </label>
+            <textarea id="receive-order-defect-reason" rows="2"
+                      placeholder="Specify reason for faulty units (e.g. Cracked optical lens, broken connector pins, moisture seal damaged)..."
+                      class="w-full px-3 py-2 text-xs border border-rose-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500 bg-white"></textarea>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-gray-700 mb-1">Cleanroom Receiving Bay / Storage Location</label>
+            <input type="text" id="receive-order-location" value="Cleanroom Receiving Bay 1"
+                   class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 text-xs font-semibold">
+          </div>
+          <div>
+            <label class="block font-bold text-gray-700 mb-1">Receiving Operator</label>
+            <input type="text" id="receive-order-operator" readonly
+                   class="w-full px-3 py-2 bg-gray-100 border border-gray-300 rounded-lg text-gray-700 text-xs font-bold">
+          </div>
+        </div>
+
+        <div id="receive-order-error" class="hidden p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs"></div>
+
+        <div class="flex items-center justify-end space-x-2 pt-3 border-t border-gray-100">
+          <button type="button" onclick="ReceiveWorkspace.closeModals()"
+                  class="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50 font-semibold">
+            Cancel
+          </button>
+          <button type="submit" id="receive-order-submit-btn"
+                  class="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg shadow-sm flex items-center space-x-1.5 transition-all">
+            <span>📥</span><span>Confirm Receipt</span>
           </button>
         </div>
       </form>

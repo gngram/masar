@@ -9,13 +9,10 @@ const StagePage = {
   currentStage: null,
   stages: [],
   users: [],
-  availableRoles: [],
-  procurementRequests: [],
   finishedProducts: [],
   procuredComponents: [],
   assignedParameters: [],
   currentInspectionFilter: 'ALL',
-  currentMode: 'manager', // 'manager' | 'user'
 
   init: async function() {
     const token = localStorage.getItem('masar_token') || localStorage.getItem('masar_auth_token');
@@ -35,15 +32,9 @@ const StagePage = {
       return;
     }
 
-    const modeParam = urlParams.get('mode');
-    if (modeParam === 'user') {
-      this.currentMode = 'user';
-    }
-
     try {
       await this.resolveContext();
       await this.loadStageData();
-      this.switchMode(this.currentMode);
     } catch (err) {
       console.error('Stage page error:', err);
       this.showAlert('Failed to load stage console: ' + err.message, 'error');
@@ -121,60 +112,11 @@ const StagePage = {
            (typeof AuthState !== 'undefined' && AuthState.isServerAdmin && AuthState.isServerAdmin());
   },
 
-  switchMode: function(mode) {
-    const isAdmin = this.isAdmin();
-    const btnEditStage = document.getElementById('btn-edit-stage');
-    if (btnEditStage) {
-      if (isAdmin) btnEditStage.classList.remove('hidden');
-      else btnEditStage.classList.add('hidden');
-    }
-
-    const btnMgr = document.getElementById('tab-btn-manager');
-    const btnUsr = document.getElementById('tab-btn-user');
-    const secMgr = document.getElementById('section-stage-manager');
-    const secUsr = document.getElementById('section-stage-user');
-
-    if (!isAdmin) {
-      // Non-admins cannot define BoM or access manager mode
-      mode = 'user';
-      if (btnMgr) {
-        btnMgr.classList.add('hidden');
-      }
-    } else {
-      if (btnMgr) {
-        btnMgr.classList.remove('hidden');
-      }
-    }
-
-    this.currentMode = mode;
-    if (mode === 'manager') {
-      if (btnMgr) {
-        btnMgr.className = 'px-5 py-2.5 rounded-xl font-bold text-xs flex items-center space-x-2 transition-all bg-indigo-600 text-white shadow-sm';
-      }
-      if (btnUsr) {
-        btnUsr.className = 'px-5 py-2.5 rounded-xl font-bold text-xs flex items-center space-x-2 transition-all bg-white text-gray-700 hover:bg-gray-50 border border-gray-200';
-      }
-      if (secMgr) secMgr.classList.remove('hidden');
-      if (secUsr) secUsr.classList.add('hidden');
-    } else {
-      if (btnUsr) {
-        btnUsr.className = 'px-5 py-2.5 rounded-xl font-bold text-xs flex items-center space-x-2 transition-all bg-emerald-600 text-white shadow-sm';
-      }
-      if (btnMgr) {
-        btnMgr.className = 'px-5 py-2.5 rounded-xl font-bold text-xs flex items-center space-x-2 transition-all bg-white text-gray-700 hover:bg-gray-50 border border-gray-200';
-      }
-      if (secUsr) secUsr.classList.remove('hidden');
-      if (secMgr) secMgr.classList.add('hidden');
-    }
-  },
-
   loadStageData: async function() {
     try {
-      const [stagesResp, usersResp, rolesResp, reqsResp, prodsResp, procResp, paramsResp] = await Promise.all([
+      const [stagesResp, usersResp, prodsResp, procResp, paramsResp] = await Promise.all([
         AuthAPI.listAssemblyStages(this.currentPU.id, "ALL"),
         AuthAPI.listPUUsers(this.currentPU.id).catch(() => ({ users: [] })),
-        AuthAPI.listRoles(this.currentPU.id).catch(() => ({ roles: [] })),
-        AuthAPI.listProcurementRequests(this.currentPU.id, this.currentStageKey).catch(() => ({ requests: [] })),
         AuthAPI.listFinishedProducts(this.currentPU.id, this.currentStageKey).catch(() => ({ products: [] })),
         AuthAPI.listProcuredComponents(this.currentPU.id).catch(() => ({ components: [] })),
         AuthAPI.getStageParameters(this.currentPU.id, this.currentStageKey).catch(() => ({ parameters: [] }))
@@ -182,8 +124,6 @@ const StagePage = {
 
       this.stages = (stagesResp.stages || []).sort((a, b) => (a.sequence_num || 0) - (b.sequence_num || 0));
       this.users = usersResp.users || [];
-      this.availableRoles = rolesResp.roles || [];
-      this.procurementRequests = reqsResp.requests || [];
       this.finishedProducts = prodsResp.products || [];
       this.procuredComponents = procResp.components || [];
       this.assignedParameters = paramsResp.parameters || [];
@@ -193,18 +133,17 @@ const StagePage = {
         throw new Error(`Pipeline stage '${this.currentStageKey}' does not exist in this Production Unit.`);
       }
 
-      this.currentStage.input_items = this.currentStage.input_items || [];
-      this.currentStage.intermediate_statuses = this.currentStage.intermediate_statuses || ['PENDING', 'IN_PROGRESS', 'CALIBRATING', 'QUALITY_CHECK', 'DONE'];
-
       this.renderHero();
-      this.renderManagerConfig();
-      this.renderAdminsSection();
-      this.renderPersonnelSection();
-      this.renderProcurementRequests();
-      this.renderUserExecutionStation();
-      this.renderFinishedProducts();
-      this.renderProcuredComponents();
       this.renderProductsRegistry();
+
+      if (this.currentStageKey === 'RECEIVE') {
+        await ReceiveWorkspace.init(this.currentPU, this.currentStage);
+      } else {
+        const wsEl = document.getElementById('section-receive-workspace');
+        if (wsEl) wsEl.classList.add('hidden');
+        const regEl = document.getElementById('section-stage-products-registry');
+        if (regEl) regEl.classList.remove('hidden');
+      }
 
       const urlParams = new URLSearchParams(window.location.search);
       if (urlParams.get('tab') === 'procured') {
@@ -218,6 +157,12 @@ const StagePage = {
   renderHero: function() {
     const st = this.currentStage;
     if (!st) return;
+
+    const btnEditStage = document.getElementById('btn-edit-stage');
+    if (btnEditStage) {
+      if (this.isAdmin()) btnEditStage.classList.remove('hidden');
+      else btnEditStage.classList.add('hidden');
+    }
 
     const heroSeq = document.getElementById('stage-hero-seq');
     if (heroSeq) heroSeq.textContent = st.sequence_num || '1';
@@ -269,577 +214,14 @@ const StagePage = {
     }
   },
 
-  renderManagerConfig: function() {
-    const st = this.currentStage;
-    if (!st) return;
-
-    // Output product
-    const outNameEl = document.getElementById('mgr-output-name');
-    const outCodeEl = document.getElementById('mgr-output-code');
-    if (outNameEl) outNameEl.value = st.output_product_name || '';
-    if (outCodeEl) outCodeEl.value = st.output_product_code || '';
-
-    // Intermediate statuses tags
-    const statusContainer = document.getElementById('mgr-statuses-container');
-    if (statusContainer) {
-      statusContainer.innerHTML = (st.intermediate_statuses || []).map((status, idx) => `
-        <span class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-mono font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
-          <span>${idx + 1}. ${status}</span>
-          <button onclick="StagePage.removeIntermediateStatusTag('${status}')"
-                  class="ml-1.5 text-indigo-400 hover:text-rose-600 font-black text-xs transition-colors" title="Remove status">✕</button>
-        </span>
-      `).join('');
-    }
-
-    // Input items table
-    const tbody = document.getElementById('mgr-input-items-table-body');
-    if (tbody) {
-      const items = st.input_items || [];
-      if (items.length === 0) {
-        tbody.innerHTML = `
-          <tr>
-            <td colspan="5" class="py-6 text-center text-gray-400">
-              No input items defined for this stage yet. Click '+ Add Input Item' to specify cleanroom parts or upstream stage outputs.
-            </td>
-          </tr>
-        `;
-      } else {
-        tbody.innerHTML = items.map(item => {
-          const sourceBadge = item.source_type === 'PREVIOUS_STAGE'
-            ? `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">Stage: ${item.source_stage_key || 'PREV'}</span>`
-            : `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-teal-100 text-teal-800 border border-teal-300">Inventory</span>`;
-
-          const immutables = (item.immutable_fields || []).map(f => `
-            <span class="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 font-mono text-[10px] border border-gray-200 mr-1">${f}</span>
-          `).join('') || '<span class="text-gray-400 italic">None</span>';
-
-          return `
-            <tr class="hover:bg-slate-50 transition-colors">
-              <td class="py-2.5 px-3 font-mono font-bold text-gray-900">${item.item_code}</td>
-              <td class="py-2.5 px-3 font-medium text-gray-900">${item.name}</td>
-              <td class="py-2.5 px-3">${sourceBadge}</td>
-              <td class="py-2.5 px-3">${immutables}</td>
-              <td class="py-2.5 px-3 text-right">
-                <button onclick="StagePage.deleteInputItem('${item.item_code}')"
-                        class="px-2.5 py-1 text-rose-600 hover:text-white hover:bg-rose-600 border border-rose-200 rounded text-xs font-semibold transition-all">
-                  Delete
-                </button>
-              </td>
-            </tr>
-          `;
-        }).join('');
-      }
-    }
-  },
-
-  addIntermediateStatusTag: function() {
-    const input = document.getElementById('mgr-new-status-input');
-    if (!input) return;
-    const val = input.value.trim().toUpperCase().replace(/\s+/g, '_');
-    if (!val) return;
-
-    if (!this.currentStage.intermediate_statuses) {
-      this.currentStage.intermediate_statuses = [];
-    }
-    if (!this.currentStage.intermediate_statuses.includes(val)) {
-      this.currentStage.intermediate_statuses.push(val);
-      input.value = '';
-      this.renderManagerConfig();
-      this.renderUserExecutionStation();
-    }
-  },
-
-  removeIntermediateStatusTag: function(status) {
-    if (!this.currentStage.intermediate_statuses) return;
-    this.currentStage.intermediate_statuses = this.currentStage.intermediate_statuses.filter(s => s !== status);
-    this.renderManagerConfig();
-    this.renderUserExecutionStation();
-  },
-
-  saveStageConfig: async function() {
-    if (!this.currentPU || !this.currentStage) return;
-
-    const outName = document.getElementById('mgr-output-name')?.value.trim() || '';
-    const outCode = document.getElementById('mgr-output-code')?.value.trim().toUpperCase() || '';
-
-    this.currentStage.output_product_name = outName;
-    this.currentStage.output_product_code = outCode;
-
-    try {
-      await AuthAPI.updateStageConfig(this.currentPU.id, this.currentStage.id, {
-        output_product_name: outName,
-        output_product_code: outCode,
-        input_items: this.currentStage.input_items || [],
-        intermediate_statuses: this.currentStage.intermediate_statuses || []
-      });
-      showToast('Stage configuration saved successfully!', 'success');
-      this.renderHero();
-      this.renderUserExecutionStation();
-    } catch (err) {
-      showToast('Failed to save stage configuration: ' + err.message, 'error');
-    }
-  },
-
-  openAddInputItemModal: function() {
-    const srcSelect = document.getElementById('input-item-source');
-    if (srcSelect) srcSelect.value = 'INVENTORY';
-
-    const stageSelect = document.getElementById('input-source-stage-select');
-    if (stageSelect) {
-      const earlierStages = this.stages.filter(s => (s.sequence_num || 0) < (this.currentStage.sequence_num || 99));
-      if (earlierStages.length === 0) {
-        stageSelect.innerHTML = `<option value="">No preceding stages available</option>`;
-      } else {
-        stageSelect.innerHTML = earlierStages.map(s => `
-          <option value="${s.stage_key}">Stage ${s.sequence_num}: ${s.name} (${s.output_product_code || s.stage_key})</option>
-        `).join('');
-      }
-    }
-
-    this.onInputSourceChange();
-    const modal = document.getElementById('modal-add-input-item');
-    if (modal) modal.classList.remove('hidden');
-  },
-
-  onInputSourceChange: function() {
-    const src = document.getElementById('input-item-source')?.value;
-    const stageGroup = document.getElementById('input-source-stage-group');
-    if (stageGroup) {
-      if (src === 'PREVIOUS_STAGE') {
-        stageGroup.classList.remove('hidden');
-      } else {
-        stageGroup.classList.add('hidden');
-      }
-    }
-  },
-
-  submitAddInputItem: async function(event) {
-    if (event) event.preventDefault();
-    const src = document.getElementById('input-item-source')?.value || 'INVENTORY';
-    const srcStage = document.getElementById('input-source-stage-select')?.value || '';
-    const code = document.getElementById('input-item-code')?.value.trim().toUpperCase() || '';
-    const name = document.getElementById('input-item-name')?.value.trim() || '';
-    const immStr = document.getElementById('input-item-immutables')?.value.trim() || '';
-
-    if (!code || !name) {
-      showToast('Component code and name are required', 'error');
-      return;
-    }
-
-    const immutables = immStr ? immStr.split(',').map(s => s.trim()).filter(Boolean) : ['Serial Number'];
-
-    if (!this.currentStage.input_items) this.currentStage.input_items = [];
-    // remove existing item with same code if any
-    this.currentStage.input_items = this.currentStage.input_items.filter(i => i.item_code !== code);
-    this.currentStage.input_items.push({
-      item_code: code,
-      name: name,
-      source_type: src,
-      source_stage_key: src === 'PREVIOUS_STAGE' ? srcStage : '',
-      immutable_fields: immutables
-    });
-
-    this.closeModals();
-    await this.saveStageConfig();
-    this.renderManagerConfig();
-    this.renderUserExecutionStation();
-  },
-
-  deleteInputItem: async function(code) {
-    if (!confirm(`Are you sure you want to remove input item '${code}'?`)) return;
-    this.currentStage.input_items = (this.currentStage.input_items || []).filter(i => i.item_code !== code);
-    await this.saveStageConfig();
-    this.renderManagerConfig();
-    this.renderUserExecutionStation();
-  },
-
-  // -------------------------------------------------------------------
-  // PROCUREMENT REQUESTS & APPROVALS
-  // -------------------------------------------------------------------
-
-  loadProcurementRequests: async function() {
-    try {
-      const resp = await AuthAPI.listProcurementRequests(this.currentPU.id, this.currentStageKey);
-      this.procurementRequests = resp.requests || [];
-      this.renderProcurementRequests();
-    } catch (err) {
-      console.error('Failed to load procurement requests:', err);
-    }
-  },
-
-  renderProcurementRequests: function() {
-    const requests = this.procurementRequests || [];
-    const stageKey = this.currentStageKey;
-
-    // 1. Manager approvals table: Requests where this stage is the source OR inventory (if user is manager)
-    const mgrTable = document.getElementById('mgr-requests-table-body');
-    const badge = document.getElementById('mgr-requests-badge');
-    const pendingRequests = requests.filter(r => r.status === 'PENDING' && (r.source_stage_key === stageKey || r.target_source === 'INVENTORY'));
-    if (badge) badge.textContent = `${pendingRequests.length} Pending`;
-
-    if (mgrTable) {
-      if (requests.length === 0) {
-        mgrTable.innerHTML = `<tr><td colspan="7" class="py-6 text-center text-gray-400">No procurement requests currently active.</td></tr>`;
-      } else {
-        mgrTable.innerHTML = requests.map(req => {
-          const isPending = req.status === 'PENDING';
-          const statusBadge = isPending
-            ? `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">PENDING</span>`
-            : `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">APPROVED</span>`;
-
-          const dateStr = req.created_at ? new Date(req.created_at).toLocaleDateString() : '--';
-          const allocSerial = req.allocated_serial_number ? `<code class="font-mono text-indigo-700 font-bold">${req.allocated_serial_number}</code>` : '<span class="text-gray-400 italic">None</span>';
-
-          const actionBtn = isPending
-            ? `<button onclick="StagePage.openApproveRequestModal('${req.id}', '${req.item_name || req.item_code}')"
-                       class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold shadow-sm transition-all">
-                 Approve & Allocate
-               </button>`
-            : `<span class="text-emerald-700 text-xs font-bold">✓ Approved</span>`;
-
-          return `
-            <tr class="hover:bg-slate-50 transition-colors">
-              <td class="py-2.5 px-3 font-mono text-gray-500 text-[11px]">${req.id.substring(0, 8)}...</td>
-              <td class="py-2.5 px-3">
-                <span class="font-bold text-gray-900">${req.item_name}</span>
-                <span class="font-mono text-gray-500 block text-[10px]">${req.item_code}</span>
-              </td>
-              <td class="py-2.5 px-3 text-gray-700">${req.requested_by || 'Operator'} <span class="text-gray-400">(${req.stage_key})</span></td>
-              <td class="py-2.5 px-3 text-gray-500">${dateStr}</td>
-              <td class="py-2.5 px-3">${statusBadge}</td>
-              <td class="py-2.5 px-3">${allocSerial}</td>
-              <td class="py-2.5 px-3 text-right">${actionBtn}</td>
-            </tr>
-          `;
-        }).join('');
-      }
-    }
-
-    // 2. User requests table: Requests made by this stage
-    const userTable = document.getElementById('user-requests-table-body');
-    if (userTable) {
-      const myRequests = requests.filter(r => r.stage_key === stageKey);
-      if (myRequests.length === 0) {
-        userTable.innerHTML = `<tr><td colspan="6" class="py-6 text-center text-gray-400">No requests raised yet. Use '+ Raise Procurement Request' to order materials.</td></tr>`;
-      } else {
-        userTable.innerHTML = myRequests.map(req => {
-          const isApproved = req.status === 'APPROVED';
-          const statusBadge = isApproved
-            ? `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">APPROVED</span>`
-            : `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">PENDING</span>`;
-
-          const allocSerial = req.allocated_serial_number ? `<code class="font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">${req.allocated_serial_number}</code>` : '<span class="text-gray-400 italic">Awaiting allocation</span>';
-
-          return `
-            <tr class="hover:bg-slate-50 transition-colors">
-              <td class="py-2.5 px-3 font-mono font-bold text-gray-900">${req.item_code}</td>
-              <td class="py-2.5 px-3 font-medium text-gray-900">${req.item_name}</td>
-              <td class="py-2.5 px-3 text-gray-700 text-xs">${req.target_source === 'PREVIOUS_STAGE' ? `Stage: ${req.source_stage_key}` : 'Inventory'}</td>
-              <td class="py-2.5 px-3">${statusBadge}</td>
-              <td class="py-2.5 px-3">${allocSerial}</td>
-              <td class="py-2.5 px-3 text-gray-600 text-xs">${req.approved_by || '--'}</td>
-            </tr>
-          `;
-        }).join('');
-      }
-    }
-  },
-
-  openApproveRequestModal: function(reqId, itemName) {
-    const inputReqId = document.getElementById('approve-request-id');
-    const labelItem = document.getElementById('modal-approve-item-name');
-    const inputSerial = document.getElementById('approve-allocated-serial');
-    const suggestionsEl = document.getElementById('approve-serial-suggestions');
-
-    if (inputReqId) inputReqId.value = reqId;
-    if (labelItem) labelItem.textContent = itemName;
-    if (inputSerial) inputSerial.value = '';
-
-    if (suggestionsEl) {
-      if (this.finishedProducts.length > 0) {
-        suggestionsEl.innerHTML = `
-          <div class="text-[11px] text-gray-500 font-bold mb-1">Click a finished product serial from this stage to auto-fill:</div>
-          <div class="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
-            ${this.finishedProducts.map(p => `
-              <button type="button" onclick="document.getElementById('approve-allocated-serial').value='${p.serial_number}'"
-                      class="px-2 py-1 bg-gray-100 hover:bg-emerald-100 hover:text-emerald-900 text-gray-800 text-[11px] font-mono rounded border border-gray-300">
-                ${p.serial_number}
-              </button>
-            `).join('')}
-          </div>
-        `;
-      } else {
-        suggestionsEl.innerHTML = `<span class="text-[11px] text-gray-400 italic">No completed stage products logged yet; enter serial manually or from inventory.</span>`;
-      }
-    }
-
-    const modal = document.getElementById('modal-approve-request');
-    if (modal) modal.classList.remove('hidden');
-  },
-
-  submitApproveRequest: async function(event) {
-    if (event) event.preventDefault();
-    const reqId = document.getElementById('approve-request-id')?.value;
-    const serial = document.getElementById('approve-allocated-serial')?.value.trim();
-    const user = AuthState.getUser();
-    const approvedBy = (user && user.full_name) || 'Stage Manager';
-
-    if (!serial) {
-      showToast('Allocated serial number cannot be empty', 'error');
-      return;
-    }
-
-    try {
-      await AuthAPI.approveProcurementRequest(this.currentPU.id, reqId, serial, approvedBy);
-      showToast('Procurement request approved and serial allocated!', 'success');
-      this.closeModals();
-      await this.loadProcurementRequests();
-    } catch (err) {
-      showToast('Failed to approve request: ' + err.message, 'error');
-    }
-  },
-
-  openRaiseProcurementModal: function() {
-    const stageSelect = document.getElementById('raise-req-source-stage');
-    if (stageSelect) {
-      const earlierStages = this.stages.filter(s => (s.sequence_num || 0) < (this.currentStage.sequence_num || 99));
-      if (earlierStages.length === 0) {
-        stageSelect.innerHTML = `<option value="">No preceding stages available</option>`;
-      } else {
-        stageSelect.innerHTML = earlierStages.map(s => `
-          <option value="${s.stage_key}">Stage ${s.sequence_num}: ${s.name} (${s.output_product_code || s.stage_key})</option>
-        `).join('');
-      }
-    }
-
-    this.onRaiseSourceChange();
-    const modal = document.getElementById('modal-raise-request');
-    if (modal) modal.classList.remove('hidden');
-  },
-
-  onRaiseSourceChange: function() {
-    const src = document.getElementById('raise-req-source')?.value;
-    const stageGroup = document.getElementById('raise-req-source-stage-group');
-    if (stageGroup) {
-      if (src === 'PREVIOUS_STAGE') {
-        stageGroup.classList.remove('hidden');
-      } else {
-        stageGroup.classList.add('hidden');
-      }
-    }
-  },
-
-  submitRaiseProcurementRequest: async function(event) {
-    if (event) event.preventDefault();
-    const src = document.getElementById('raise-req-source')?.value || 'INVENTORY';
-    const srcStage = document.getElementById('raise-req-source-stage')?.value || '';
-    const itemCode = document.getElementById('raise-req-item-code')?.value.trim().toUpperCase() || '';
-    const itemName = document.getElementById('raise-req-item-name')?.value.trim() || '';
-    const user = AuthState.getUser();
-    const requestedBy = (user && user.full_name) || 'Stage User';
-
-    if (!itemCode || !itemName) {
-      showToast('Item code and name are required', 'error');
-      return;
-    }
-
-    try {
-      await AuthAPI.createProcurementRequest(this.currentPU.id, this.currentStageKey, {
-        target_source: src,
-        source_stage_key: src === 'PREVIOUS_STAGE' ? srcStage : '',
-        item_code: itemCode,
-        item_name: itemName,
-        requested_by: requestedBy
-      });
-      showToast('Procurement request submitted to Stage Manager!', 'success');
-      this.closeModals();
-      await this.loadProcurementRequests();
-    } catch (err) {
-      showToast('Failed to raise procurement request: ' + err.message, 'error');
-    }
-  },
-
-  // -------------------------------------------------------------------
-  // STAGE USER EXECUTION STATION & PRODUCT FINISHING
-  // -------------------------------------------------------------------
-
-  renderUserExecutionStation: function() {
-    const st = this.currentStage;
-    if (!st) return;
-
-    // Status dropdown
-    const select = document.getElementById('user-current-status-select');
-    if (select) {
-      const statuses = st.intermediate_statuses || ['PENDING', 'IN_PROGRESS', 'CALIBRATING', 'QUALITY_CHECK', 'DONE'];
-      select.innerHTML = statuses.map(s => `
-        <option value="${s}">${s}</option>
-      `).join('');
-    }
-
-    // Output summary
-    const outSummary = document.getElementById('user-output-product-summary');
-    if (outSummary) {
-      outSummary.textContent = `${st.output_product_name || st.name} (${st.output_product_code || st.stage_key})`;
-    }
-
-    // Assembly Inputs Checklist (Admin-configured input components)
-    const container = document.getElementById('user-assembly-inputs-container');
-    if (container) {
-      const inputs = (st.bom_inputs && st.bom_inputs.length > 0) ? st.bom_inputs : (st.input_items || []);
-      if (inputs.length === 0) {
-        container.innerHTML = `
-          <div class="text-xs text-gray-500 italic py-2">
-            No mandatory stage input items configured by the stage manager. You can proceed directly to complete this stage.
-          </div>
-        `;
-      } else {
-        container.innerHTML = inputs.map((item, idx) => {
-          const itemCode = item.item_code || item.component_id || item.code;
-          const itemName = item.name || item.component_name || itemCode;
-          // Check if there is an approved procurement request for this item
-          const approved = this.procurementRequests.find(r => r.item_code === itemCode && r.status === 'APPROVED');
-          const defaultSerial = approved ? approved.allocated_serial_number : '';
-
-          const immFields = (item.immutable_fields || ['Serial Number']).map(f => `
-            <div class="flex-1 min-w-[140px]">
-              <label class="block text-[10px] font-bold text-gray-600 mb-0.5">${f}:</label>
-              <input type="text" data-item-code="${itemCode}" data-field="${f}"
-                     value="${f.toLowerCase().includes('serial') ? defaultSerial : ''}"
-                     placeholder="Enter ${f}"
-                     class="user-bom-field w-full px-2.5 py-1 text-xs border border-gray-300 rounded font-mono focus:outline-none focus:ring-1 focus:ring-indigo-500">
-            </div>
-          `).join('');
-
-          return `
-            <div class="p-3 bg-white border border-gray-200 rounded-lg flex flex-wrap items-center justify-between gap-3 text-xs">
-              <div>
-                <span class="font-bold text-gray-900">${itemName}</span>
-                <span class="font-mono text-indigo-600 ml-1">(${itemCode})</span>
-                <span class="text-[10px] text-gray-400 block">${item.source_type === 'PREVIOUS_STAGE' ? `From Stage: ${item.source_stage_key}` : 'From Cleanroom Inventory'}</span>
-              </div>
-              <div class="flex flex-wrap items-center gap-2">
-                ${immFields}
-              </div>
-            </div>
-          `;
-        }).join('');
-      }
-    }
-  },
-
-  updateActiveStatus: function() {
-    const sel = document.getElementById('user-current-status-select');
-    if (sel) {
-      showToast(`Milestone updated to: ${sel.value}`, 'info');
-    }
-  },
-
-  completeStageAndProduce: async function() {
-    if (!this.currentPU || !this.currentStage) return;
-
-    const st = this.currentStage;
-    const user = AuthState.getUser();
-    const createdBy = (user && (user.full_name || user.email)) || 'Stage Operator';
-
-    // Gather BoM items and immutable fields from form
-    const bomItems = [];
-    const immutableFields = {};
-
-    const inputs = (st.bom_inputs && st.bom_inputs.length > 0) ? st.bom_inputs : (st.input_items || []);
-    for (const item of inputs) {
-      const itemCode = item.item_code || item.component_id || item.code;
-      const itemName = item.name || item.component_name || itemCode;
-      let serial = '';
-      const fieldInputs = document.querySelectorAll(`input.user-bom-field[data-item-code="${itemCode}"]`);
-      fieldInputs.forEach(inp => {
-        const fieldName = inp.getAttribute('data-field');
-        const val = inp.value.trim();
-        if (fieldName.toLowerCase().includes('serial')) {
-          serial = val;
-        }
-        if (val) {
-          immutableFields[`${itemCode}_${fieldName}`] = val;
-        }
-      });
-
-      bomItems.push({
-        item_code: itemCode,
-        component_name: itemName,
-        source_stage_key: item.source_type === 'PREVIOUS_STAGE' ? item.source_stage_key : 'INVENTORY',
-        allocated_serial_number: serial
-      });
-    }
-
-    try {
-      const prodCode = st.output_product_code || st.stage_key;
-      const prodName = st.output_product_name || st.name;
-
-      const res = await AuthAPI.createFinishedProduct(this.currentPU.id, this.currentStageKey, {
-        product_code: prodCode,
-        product_name: prodName,
-        created_by: createdBy,
-        immutable_fields: immutableFields,
-        bom_components: bomItems
-      });
-
-      // Show sticker label modal with generated serial number!
-      const stickerModal = document.getElementById('modal-sticker-prompt');
-      const stickerSerial = document.getElementById('sticker-serial-number');
-      const stickerProd = document.getElementById('sticker-prod-name');
-
-      if (stickerSerial) stickerSerial.textContent = res.serial_number;
-      if (stickerProd) stickerProd.textContent = res.product_name;
-      if (stickerModal) stickerModal.classList.remove('hidden');
-
-      showToast(`Product ${res.serial_number} created successfully!`, 'success');
-      await this.loadFinishedProducts();
-    } catch (err) {
-      showToast('Failed to complete stage: ' + err.message, 'error');
-    }
-  },
-
   loadFinishedProducts: async function() {
     try {
       const resp = await AuthAPI.listFinishedProducts(this.currentPU.id, this.currentStageKey);
       this.finishedProducts = resp.products || [];
-      this.renderFinishedProducts();
       this.renderProductsRegistry();
     } catch (err) {
       console.error('Failed to load finished products:', err);
     }
-  },
-
-  renderFinishedProducts: function() {
-    const tbody = document.getElementById('user-finished-products-table-body');
-    if (!tbody) return;
-
-    const products = this.finishedProducts || [];
-    if (products.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="7" class="py-6 text-center text-gray-400">No finished products produced in this stage yet. Mark a unit as DONE above to create one.</td></tr>`;
-      return;
-    }
-
-    tbody.innerHTML = products.map(p => {
-      const dateStr = p.created_at ? new Date(p.created_at).toLocaleString() : '--';
-      return `
-        <tr class="hover:bg-slate-50 transition-colors">
-          <td class="py-2.5 px-3 font-mono font-extrabold text-indigo-700 bg-indigo-50/50 rounded">${p.serial_number}</td>
-          <td class="py-2.5 px-3 font-medium text-gray-900">${p.product_name}</td>
-          <td class="py-2.5 px-3 font-mono text-gray-600 text-xs">${p.product_code}</td>
-          <td class="py-2.5 px-3 text-gray-700 text-xs">${p.created_by || 'Operator'}</td>
-          <td class="py-2.5 px-3 text-gray-500 text-xs">${dateStr}</td>
-          <td class="py-2.5 px-3">
-            <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">COMPLETED</span>
-          </td>
-          <td class="py-2.5 px-3 text-right">
-            <button onclick="StagePage.openBoMModal('${p.id}')"
-                    class="px-3 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded text-xs font-bold transition-all flex items-center space-x-1 ml-auto">
-              <span>🧬</span><span>View BoM</span>
-            </button>
-          </td>
-        </tr>
-      `;
-    }).join('');
   },
 
   openBoMModal: async function(productId) {
@@ -906,327 +288,6 @@ const StagePage = {
     }
   },
 
-  // -------------------------------------------------------------------
-  // STAGE TEAM & GOVERNANCE MODALS
-  // -------------------------------------------------------------------
-
-  renderAdminsSection: function() {
-    const stageKey = this.currentStageKey;
-    const stageAdmins = this.users.filter(u =>
-      (u.roles || []).some(r => {
-        const roleStr = typeof r === 'string' ? r : (r && r.role ? r.role : '');
-        return roleStr === `StageManager:${stageKey}` || roleStr === `PipelineAdmin:${stageKey}`;
-      })
-    );
-
-    const badge = document.getElementById('stage-admins-count-badge');
-    if (badge) {
-      badge.textContent = `${stageAdmins.length} ${stageAdmins.length === 1 ? 'Manager' : 'Managers'}`;
-    }
-
-    const grid = document.getElementById('stage-admins-grid');
-    if (!grid) return;
-
-    if (stageAdmins.length === 0) {
-      grid.innerHTML = `
-        <div class="col-span-full py-6 text-center text-gray-400 border border-dashed border-gray-300 rounded-xl bg-gray-50/50 text-xs">
-          No Stage Manager designated yet. Click 'Assign Stage Manager' above.
-        </div>
-      `;
-      return;
-    }
-
-    grid.innerHTML = stageAdmins.map(u => `
-      <div class="p-3.5 bg-gradient-to-br from-amber-50/60 to-white border border-amber-200 rounded-xl shadow-sm flex items-center justify-between">
-        <div class="flex items-center space-x-3">
-          <div class="w-9 h-9 rounded-lg bg-amber-100 border border-amber-300 flex items-center justify-center text-amber-900 font-bold text-base">
-            👑
-          </div>
-          <div>
-            <span class="font-bold text-gray-900 text-xs">${u.full_name || 'User'}</span>
-            <span class="text-[11px] text-gray-500 font-mono block">${u.email}</span>
-          </div>
-        </div>
-        <button onclick="StagePage.removeAdmin('${u.id}', '${(u.full_name || u.email).replace(/'/g, "\\'")}')"
-                class="px-2 py-1 text-rose-600 hover:text-white hover:bg-rose-600 border border-rose-200 rounded text-xs font-semibold transition-all">
-          Remove
-        </button>
-      </div>
-    `).join('');
-  },
-
-  renderPersonnelSection: function() {
-    const stageKey = this.currentStageKey;
-    const tbody = document.getElementById('stage-users-table-body');
-    if (!tbody) return;
-
-    const stagePersonnel = this.users.filter(u =>
-      (u.roles || []).some(r => {
-        const roleStr = typeof r === 'string' ? r : (r && r.role ? r.role : '');
-        return roleStr.includes(`:${stageKey}`);
-      })
-    );
-
-    const badge = document.getElementById('stage-users-count-badge');
-    if (badge) {
-      badge.textContent = `${stagePersonnel.length} ${stagePersonnel.length === 1 ? 'Member' : 'Members'}`;
-    }
-
-    if (stagePersonnel.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-xs text-gray-400">No personnel authorized for this stage yet. Click '+ Authorize User' or 'Invite New Member'.</td></tr>`;
-      return;
-    }
-
-    tbody.innerHTML = stagePersonnel.map(u => {
-      const stageRoles = (u.roles || []).filter(r => {
-        const roleStr = typeof r === 'string' ? r : (r && r.role ? r.role : '');
-        return roleStr.includes(`:${stageKey}`);
-      });
-      const roleBadges = stageRoles.map(r => {
-        const roleStr = typeof r === 'string' ? r : (r && r.role ? r.role : '');
-        const baseRole = roleStr.split(':')[0];
-        let color = 'bg-slate-100 text-slate-700 border-slate-200';
-        if (baseRole === 'StageManager' || baseRole === 'PipelineAdmin') color = 'bg-amber-100 text-amber-900 border-amber-300';
-        else if (baseRole === 'OpticalEngineer') color = 'bg-indigo-100 text-indigo-900 border-indigo-200';
-        else if (baseRole === 'QAInspector') color = 'bg-rose-100 text-rose-900 border-rose-200';
-        else if (baseRole === 'AssemblyOperator') color = 'bg-blue-100 text-blue-900 border-blue-200';
-
-        return `
-          <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold ${color} border mr-1 mb-1">
-            <span>${baseRole}</span>
-            <button onclick="StagePage.removeRoleFromUser('${u.id}', '${roleStr}')"
-                    class="ml-1.5 text-gray-400 hover:text-rose-600 font-black text-xs transition-colors" title="Remove role">✕</button>
-          </span>
-        `;
-      }).join('');
-
-      return `
-        <tr class="hover:bg-gray-50/80 transition-colors border-b border-gray-100 text-xs">
-          <td class="py-3 px-4 text-gray-900 font-bold">${u.full_name || 'Invited User'}</td>
-          <td class="py-3 px-4 text-gray-600 font-mono">${u.email}</td>
-          <td class="py-3 px-4"><div class="flex flex-wrap items-center">${roleBadges}</div></td>
-          <td class="py-3 px-4">${u.is_active ? '<span class="text-emerald-700 font-bold">🟢 Active</span>' : '<span class="text-amber-700 font-bold">🟡 Invited</span>'}</td>
-          <td class="py-3 px-4 text-right">
-            <button onclick="StagePage.openAddSingleRoleModal('${u.id}', '${(u.full_name || u.email).replace(/'/g, "\\'")}')"
-                    class="px-2.5 py-1 bg-white hover:bg-gray-50 text-indigo-700 border border-indigo-300 rounded text-[11px] font-bold shadow-sm mr-1">
-              + Role
-            </button>
-            <button onclick="StagePage.removeUserFromStage('${u.id}', '${(u.full_name || u.email).replace(/'/g, "\\'")}')"
-                    class="px-2.5 py-1 bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 rounded text-[11px] font-bold shadow-sm">
-              Remove
-            </button>
-          </td>
-        </tr>
-      `;
-    }).join('');
-  },
-
-  openAssignAdminModal: function() {
-    const stageKey = this.currentStageKey;
-    const select = document.getElementById('select-admin-user');
-    const titleEl = document.getElementById('modal-assign-admin-st-name');
-
-    if (titleEl && this.currentStage) titleEl.textContent = `${this.currentStage.name} (${stageKey})`;
-
-    if (select) {
-      select.innerHTML = this.users.map(u => `
-        <option value="${u.id}">${u.full_name || 'User'} (${u.email})</option>
-      `).join('');
-    }
-
-    const modal = document.getElementById('modal-assign-stage-admin');
-    if (modal) modal.classList.remove('hidden');
-  },
-
-  submitAssignAdmin: async function(event) {
-    if (event) event.preventDefault();
-    const userId = document.getElementById('select-admin-user')?.value;
-    if (!userId) return;
-
-    try {
-      await AuthAPI.addUserRole(this.currentPU.id, userId, `StageManager:${this.currentStageKey}`);
-      showToast('Stage Manager role assigned successfully!', 'success');
-      this.closeModals();
-      await this.loadStageData();
-    } catch (err) {
-      showToast('Failed to assign manager: ' + err.message, 'error');
-    }
-  },
-
-  removeAdmin: async function(userId, userName) {
-    if (!confirm(`Are you sure you want to revoke Stage Manager authority from '${userName}'?`)) return;
-    try {
-      await AuthAPI.removeUserRole(this.currentPU.id, userId, `StageManager:${this.currentStageKey}`).catch(() => {});
-      await AuthAPI.removeUserRole(this.currentPU.id, userId, `PipelineAdmin:${this.currentStageKey}`).catch(() => {});
-      showToast('Manager authority revoked.', 'success');
-      await this.loadStageData();
-    } catch (err) {
-      showToast('Failed to revoke manager authority: ' + err.message, 'error');
-    }
-  },
-
-  openAssignUserModal: function() {
-    const stageKey = this.currentStageKey;
-    const select = document.getElementById('select-existing-user');
-    if (select) {
-      select.innerHTML = this.users.map(u => `
-        <option value="${u.id}">${u.full_name || 'User'} (${u.email})</option>
-      `).join('');
-    }
-
-    const box = document.getElementById('assign-user-roles-checkboxes');
-    if (box) {
-      box.innerHTML = this.availableRoles.map(r => `
-        <label class="flex items-center space-x-2 cursor-pointer p-1 rounded hover:bg-gray-100">
-          <input type="checkbox" name="assign-roles" value="${r.role_key}" class="rounded text-indigo-600 focus:ring-indigo-500">
-          <span class="font-bold text-gray-800">${r.name}</span>
-          <span class="text-gray-400 font-mono text-[10px]">(${r.role_key})</span>
-        </label>
-      `).join('');
-    }
-
-    const modal = document.getElementById('modal-assign-user-role');
-    if (modal) modal.classList.remove('hidden');
-  },
-
-  submitAssignUserWithRoles: async function(event) {
-    if (event) event.preventDefault();
-    const userId = document.getElementById('select-existing-user')?.value;
-    const checkboxes = document.querySelectorAll('input[name="assign-roles"]:checked');
-    const roles = Array.from(checkboxes).map(cb => cb.value);
-
-    if (!userId || roles.length === 0) {
-      showToast('Please select at least one role to grant', 'error');
-      return;
-    }
-
-    try {
-      for (const r of roles) {
-        await AuthAPI.addUserRole(this.currentPU.id, userId, `${r}:${this.currentStageKey}`);
-      }
-      showToast('User authorized with stage roles!', 'success');
-      this.closeModals();
-      await this.loadStageData();
-    } catch (err) {
-      showToast('Failed to assign roles: ' + err.message, 'error');
-    }
-  },
-
-  openInviteUserModal: function() {
-    const box = document.getElementById('invite-stage-roles-checkboxes');
-    if (box) {
-      box.innerHTML = this.availableRoles.map(r => `
-        <label class="flex items-center space-x-2 cursor-pointer p-1 rounded hover:bg-gray-100">
-          <input type="checkbox" name="invite-roles" value="${r.role_key}" class="rounded text-indigo-600 focus:ring-indigo-500">
-          <span class="font-bold text-gray-800">${r.name}</span>
-          <span class="text-gray-400 font-mono text-[10px]">(${r.role_key})</span>
-        </label>
-      `).join('');
-    }
-
-    this.generateRandomOTP('invite-stage-otp');
-    const modal = document.getElementById('modal-invite-stage-user');
-    if (modal) modal.classList.remove('hidden');
-  },
-
-  generateRandomOTP: function(inputId) {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$';
-    let otp = '';
-    for (let i = 0; i < 10; i++) {
-      otp += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    const input = document.getElementById(inputId);
-    if (input) input.value = otp;
-  },
-
-  submitInviteNewUserToStage: async function(event) {
-    if (event) event.preventDefault();
-    const email = document.getElementById('invite-stage-email')?.value.trim();
-    const otp = document.getElementById('invite-stage-otp')?.value.trim();
-    const checkboxes = document.querySelectorAll('input[name="invite-roles"]:checked');
-    const baseRoles = Array.from(checkboxes).map(cb => cb.value);
-
-    if (!email || !otp || baseRoles.length === 0) {
-      showToast('Email, OTP, and at least one role are required', 'error');
-      return;
-    }
-
-    const scopedRoles = baseRoles.map(r => `${r}:${this.currentStageKey}`);
-
-    try {
-      await AuthAPI.inviteUser(this.currentPU.id, email, otp, scopedRoles);
-      showToast(`Invitation created for ${email}!`, 'success');
-      this.closeModals();
-      await this.loadStageData();
-    } catch (err) {
-      showToast('Failed to invite user: ' + err.message, 'error');
-    }
-  },
-
-  openAddSingleRoleModal: function(userId, userName) {
-    const inputUserId = document.getElementById('single-role-user-id');
-    const select = document.getElementById('select-single-role');
-
-    if (inputUserId) inputUserId.value = userId;
-    if (select) {
-      select.innerHTML = this.availableRoles.map(r => `
-        <option value="${r.role_key}">${r.name} (${r.role_key})</option>
-      `).join('');
-    }
-
-    const modal = document.getElementById('modal-add-single-role');
-    if (modal) modal.classList.remove('hidden');
-  },
-
-  submitAddSingleRole: async function(event) {
-    if (event) event.preventDefault();
-    const userId = document.getElementById('single-role-user-id')?.value;
-    const roleKey = document.getElementById('select-single-role')?.value;
-
-    if (!userId || !roleKey) return;
-
-    try {
-      await AuthAPI.addUserRole(this.currentPU.id, userId, `${roleKey}:${this.currentStageKey}`);
-      showToast('Role granted successfully!', 'success');
-      this.closeModals();
-      await this.loadStageData();
-    } catch (err) {
-      showToast('Failed to add role: ' + err.message, 'error');
-    }
-  },
-
-  removeRoleFromUser: async function(userId, fullRole) {
-    if (!confirm(`Are you sure you want to remove role '${fullRole}'?`)) return;
-    try {
-      await AuthAPI.removeUserRole(this.currentPU.id, userId, fullRole);
-      showToast('Role revoked.', 'success');
-      await this.loadStageData();
-    } catch (err) {
-      showToast('Failed to remove role: ' + err.message, 'error');
-    }
-  },
-
-  removeUserFromStage: async function(userId, userName) {
-    if (!confirm(`Are you sure you want to remove '${userName}' and all their roles from this stage?`)) return;
-    try {
-      const u = this.users.find(x => x.id === userId);
-      if (u) {
-        const stageRoles = (u.roles || []).filter(r => {
-          const roleStr = typeof r === 'string' ? r : (r && r.role ? r.role : '');
-          return roleStr.includes(`:${this.currentStageKey}`);
-        });
-        for (const r of stageRoles) {
-          const roleStr = typeof r === 'string' ? r : (r && r.role ? r.role : '');
-          await AuthAPI.removeUserRole(this.currentPU.id, userId, roleStr);
-        }
-      }
-      showToast('User removed from this stage.', 'success');
-      await this.loadStageData();
-    } catch (err) {
-      showToast('Failed to remove user: ' + err.message, 'error');
-    }
-  },
-
   openEditStageModal: function() {
     if (!this.currentStage) return;
     const nameEl = document.getElementById('edit-stage-name');
@@ -1265,15 +326,7 @@ const StagePage = {
 
   closeModals: function() {
     const modals = [
-      'modal-assign-stage-admin',
-      'modal-assign-user-role',
-      'modal-invite-stage-user',
-      'modal-add-single-role',
       'modal-edit-stage',
-      'modal-add-input-item',
-      'modal-approve-request',
-      'modal-raise-request',
-      'modal-sticker-prompt',
       'modal-interactive-bom',
       'modal-add-stage-product',
       'modal-add-stage-field',
@@ -1281,7 +334,10 @@ const StagePage = {
       'modal-inspect-action',
       'modal-params-ledger',
       'modal-edit-product-properties',
-      'modal-add-procured-part'
+      'modal-add-procured-part',
+      'modal-receive-create-po',
+      'modal-receive-order-items',
+      'modal-add-item-to-order'
     ];
     modals.forEach(id => {
       const el = document.getElementById(id);
@@ -1426,9 +482,9 @@ const StagePage = {
     const isAdmin = this.isAdmin();
     const stageKey = (this.currentStageKey || '').toUpperCase();
 
-    // Permissions: only admins can add products or fields
+    // Allow all operators on manufacturing/assembly stages to add finished products
     if (btnAddProd) {
-      if (isAdmin && stageKey !== 'RECEIVE' && stageKey !== 'INSPECT') btnAddProd.classList.remove('hidden');
+      if (stageKey !== 'RECEIVE' && stageKey !== 'INSPECT') btnAddProd.classList.remove('hidden');
       else btnAddProd.classList.add('hidden');
     }
     if (btnAddField) {
@@ -1455,7 +511,7 @@ const StagePage = {
         } else if (stageKey === 'STORE' || stageKey === 'STORE_KIT') {
           titleEl.textContent = 'Store Unit • Conforming Inventory Cleanroom Stock';
         } else {
-          titleEl.textContent = `${st.name} • Products & Traceability Registry`;
+          titleEl.textContent = `${st.name} • Finished Staged Products & Registry`;
         }
       }
       if (subtitleEl) {
@@ -2204,10 +1260,6 @@ const StagePage = {
   },
 
   openAddProductModal: function() {
-    if (!this.isAdmin()) {
-      showToast('Admin privilege required to add products', 'error');
-      return;
-    }
     const nameEl = document.getElementById('modal-product-stage-name');
     if (nameEl && this.currentStage) nameEl.textContent = this.currentStage.name;
 
@@ -2255,10 +1307,6 @@ const StagePage = {
 
   submitAddProduct: async function(event) {
     if (event) event.preventDefault();
-    if (!this.isAdmin()) {
-      showToast('Admin privilege required to add products', 'error');
-      return;
-    }
 
     const name = document.getElementById('newprod-name').value.trim();
     const code = document.getElementById('newprod-code').value.trim().toUpperCase();
@@ -2291,7 +1339,8 @@ const StagePage = {
       });
     }
 
-    const createdBy = localStorage.getItem('masar_user_full_name') || localStorage.getItem('masar_user_email') || 'Admin';
+    const user = AuthState.getUser();
+    const createdBy = (user && (user.full_name || user.email)) || localStorage.getItem('masar_user_full_name') || localStorage.getItem('masar_user_email') || 'Operator';
 
     try {
       const payload = {
@@ -2518,6 +1567,988 @@ const StagePage = {
   }
 };
 
+/* =================================================================== */
+/* RECEIVE WORKSPACE CONTROLLER (PO Tracking, Receipt & Faulty Lots)   */
+/* =================================================================== */
+const ReceiveWorkspace = {
+  currentPU: null,
+  currentStage: null,
+  activeTab: 'pos', // 'pos', 'items', 'faulty', 'catalog'
+
+  orders: [],
+  receivedProducts: [],
+  faultyProducts: [],
+  catalogItems: [],
+  suppliers: [],
+
+  // New PO State
+  newOrderBasket: [],
+  selectedCatalogItem: null,
+  currentPOForReceipt: null,
+
+  init: async function(pu, stage) {
+    this.currentPU = pu;
+    this.currentStage = stage;
+
+    const wsEl = document.getElementById('section-receive-workspace');
+    const regEl = document.getElementById('section-stage-products-registry');
+    const filterEl = document.getElementById('stage-inspection-filter-bar');
+    const panelEl = document.getElementById('section-procured-catalog-panel');
+    const faultyEl = document.getElementById('section-faulty-quarantine');
+    const userSec = document.getElementById('section-user-view');
+
+    if (wsEl) wsEl.classList.remove('hidden');
+    if (regEl) regEl.classList.add('hidden');
+    if (filterEl) filterEl.classList.add('hidden');
+    if (panelEl) panelEl.classList.add('hidden');
+    if (faultyEl) faultyEl.classList.add('hidden');
+    if (userSec) userSec.classList.add('hidden');
+
+    this.bindEvents();
+    await this.refreshAll();
+  },
+
+  bindEvents: function() {
+    // General Receive Workspace event listeners
+  },
+
+  refreshAll: async function() {
+    try {
+      await Promise.all([
+        this.loadPurchaseOrders(),
+        this.loadReceivedAndFaultyItems(),
+        this.loadCatalogItems(),
+        this.loadSuppliers()
+      ]);
+      this.updateCounters();
+    } catch (err) {
+      console.error('Error refreshing receive workspace:', err);
+    }
+  },
+
+  updateCounters: function() {
+    const elPos = document.getElementById('receive-stat-pos-count');
+    const elRec = document.getElementById('receive-stat-received-count');
+    const elFlt = document.getElementById('receive-stat-faulty-count');
+    const tabPos = document.getElementById('tab-badge-receive-pos');
+    const tabRec = document.getElementById('tab-badge-receive-items');
+    const tabFlt = document.getElementById('tab-badge-receive-faulty');
+    const tabCat = document.getElementById('tab-badge-receive-catalog');
+    const fltBadge = document.getElementById('faulty-quarantine-count-badge');
+
+    if (elPos) elPos.textContent = this.orders.length;
+    if (tabPos) tabPos.textContent = this.orders.length;
+    if (elRec) elRec.textContent = this.receivedProducts.length;
+    if (tabRec) tabRec.textContent = this.receivedProducts.length;
+    if (elFlt) elFlt.textContent = this.faultyProducts.length;
+    if (tabFlt) tabFlt.textContent = this.faultyProducts.length;
+    if (fltBadge) fltBadge.textContent = `${this.faultyProducts.length} Isolated`;
+    if (tabCat) tabCat.textContent = this.catalogItems.length;
+  },
+
+  switchTab: function(tab) {
+    this.activeTab = tab;
+    const tabs = ['pos', 'items', 'faulty', 'catalog'];
+    tabs.forEach(t => {
+      const btn = document.getElementById(`tab-btn-receive-${t}`);
+      const pane = document.getElementById(`pane-receive-${t}`);
+      if (t === tab) {
+        if (btn) {
+          btn.classList.add('border-indigo-600', 'text-indigo-600');
+          btn.classList.remove('border-transparent', 'text-gray-500');
+        }
+        if (pane) pane.classList.remove('hidden');
+      } else {
+        if (btn) {
+          btn.classList.remove('border-indigo-600', 'text-indigo-600');
+          btn.classList.add('border-transparent', 'text-gray-500');
+        }
+        if (pane) pane.classList.add('hidden');
+      }
+    });
+  },
+
+  // 1. PURCHASE ORDERS
+  loadPurchaseOrders: async function() {
+    try {
+      const res = await ProcurementAPI.listOrders();
+      this.orders = (res && res.data) || [];
+      this.renderPurchaseOrdersTable(this.orders);
+    } catch (err) {
+      console.error('Failed to load purchase orders:', err);
+    }
+  },
+
+  renderPurchaseOrdersTable: function(ordersList) {
+    const tbody = document.getElementById('receive-pos-tbody');
+    if (!tbody) return;
+
+    if (!ordersList || ordersList.length === 0) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="7" class="py-10 text-center text-gray-400">
+            <div class="text-3xl mb-2">📋</div>
+            <p class="font-bold text-gray-600">No Purchase Orders Tracked</p>
+            <p class="text-xs text-gray-400 mt-1">Click "Create Order" above to place your first vendor purchase order.</p>
+            <button onclick="ReceiveWorkspace.openCreateOrderModal()" class="mt-3 px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-xs inline-flex items-center space-x-1 transition-all">
+              <span>➕</span><span>Create Order</span>
+            </button>
+          </td>
+        </tr>
+      `;
+      return;
+    }
+
+    tbody.innerHTML = ordersList.map(po => {
+      const totalOrd = po.total_ordered_qty || 0;
+      const totalRec = po.total_received_qty || 0;
+      const pct = Math.min(100, Math.round(po.fulfillment_percentage || 0));
+
+      let statusBadge = '';
+      const s = (po.status || 'Opened').trim();
+      if (s === 'Opened' || s === 'OPENED' || s === 'Open') {
+        statusBadge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">🟡 Opened</span>';
+      } else if (s === 'Submitted' || s === 'SUBMITTED') {
+        statusBadge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">🔵 Submitted</span>';
+      } else if (s === 'Partially Received' || s === 'PARTIALLY_RECEIVED') {
+        statusBadge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-200">🟣 Partially Received</span>';
+      } else if (s === 'Received' || s === 'RECEIVED' || s === 'FULFILLED' || s === 'COMPLETED') {
+        statusBadge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">🟢 Received</span>';
+      } else if (s === 'Closed' || s === 'CLOSED') {
+        statusBadge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-gray-100 text-gray-700 border border-gray-300">⚪ Closed</span>';
+      } else {
+        statusBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-gray-100 text-gray-800 border border-gray-200">${s}</span>`;
+      }
+
+      const itemsSummary = (po.items && po.items.length > 0)
+        ? po.items.map(it => `<span class="inline-block px-1.5 py-0.5 mr-1 mb-1 bg-gray-100 border border-gray-200 rounded font-mono text-[10px] text-gray-700">${it.quantity}x ${it.name || it.item_code}</span>`).join('')
+        : '<span class="text-gray-400 italic">No items listed</span>';
+
+      const progressColor = pct >= 100 ? 'bg-emerald-500' : (pct > 0 ? 'bg-indigo-600' : 'bg-gray-300');
+
+      let actionButtons = '';
+      if (s === 'Opened' || s === 'OPENED' || s === 'Open') {
+        const hasItems = po.items && po.items.length > 0;
+        actionButtons = `
+          <button onclick="ReceiveWorkspace.submitOrder('${po.id}')"
+                  class="px-3 py-1.5 ${hasItems ? 'bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-300 cursor-pointer' : 'bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed'} rounded-lg text-xs font-bold shadow-xs transition-all inline-flex items-center space-x-1"
+                  ${hasItems ? '' : 'disabled title="Add items from catalog before submitting"'}>
+            <span>📤</span><span>Submit Order</span>
+          </button>
+        `;
+      } else if (s === 'Submitted' || s === 'SUBMITTED' || s === 'Partially Received' || s === 'PARTIALLY_RECEIVED' || s === 'ORDERED' || s === 'APPROVED') {
+        actionButtons = `
+          <button onclick="ReceiveWorkspace.openReceiveModal('${po.id || po.po_number}')"
+                  class="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-300 rounded-lg text-xs font-bold shadow-xs transition-all inline-flex items-center space-x-1">
+            <span>📥</span><span>Received</span>
+          </button>
+        `;
+      } else if (s === 'Received' || s === 'RECEIVED' || s === 'FULFILLED' || s === 'COMPLETED') {
+        actionButtons = `
+          <button onclick="ReceiveWorkspace.closeOrder('${po.id}')"
+                  class="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-300 rounded-lg text-xs font-bold shadow-xs transition-all inline-flex items-center space-x-1">
+            <span>🔒</span><span>Close</span>
+          </button>
+        `;
+      } else if (s === 'Closed' || s === 'CLOSED') {
+        actionButtons = `<span class="text-xs text-gray-400 font-semibold italic">✓ Closed</span>`;
+      } else {
+        actionButtons = `
+          <button onclick="ReceiveWorkspace.openReceiveModal('${po.id || po.po_number}')"
+                  class="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-300 rounded-lg text-xs font-bold shadow-xs transition-all inline-flex items-center space-x-1">
+            <span>📥</span><span>Received</span>
+          </button>
+        `;
+      }
+
+      return `
+        <tr class="hover:bg-slate-50/80 transition-colors">
+          <td class="py-3 px-4 font-mono font-bold text-indigo-700 whitespace-nowrap">
+            <span class="inline-flex items-center px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200">
+              ${po.po_number}
+            </span>
+          </td>
+          <td class="py-3 px-4 font-semibold text-gray-900">${po.supplier_name}</td>
+          <td class="py-3 px-4 text-gray-500 font-mono text-[11px] whitespace-nowrap">
+            ${po.issued_date ? new Date(po.issued_date).toLocaleDateString() : '--'}
+          </td>
+          <td class="py-3 px-4 max-w-xs">${itemsSummary}</td>
+          <td class="py-3 px-4">
+            <div class="space-y-1">
+              <div class="flex items-center justify-between text-[11px] font-mono">
+                <span class="text-gray-600 font-semibold">${totalRec} / ${totalOrd}</span>
+                <span class="font-bold text-gray-800">${pct}%</span>
+              </div>
+              <div class="w-full bg-gray-200 rounded-full h-2 overflow-hidden shadow-inner">
+                <div class="${progressColor} h-2 rounded-full transition-all duration-300" style="width: ${pct}%"></div>
+              </div>
+            </div>
+          </td>
+          <td class="py-3 px-4 text-center whitespace-nowrap">${statusBadge}</td>
+          <td class="py-3 px-4 text-right whitespace-nowrap">
+            ${actionButtons}
+          </td>
+        </tr>
+      `;
+    }).join('');
+  },
+
+  filterPOs: function() {
+    const searchVal = (document.getElementById('receive-po-search')?.value || '').toLowerCase().trim();
+    const statusVal = document.getElementById('receive-po-status-filter')?.value || 'ALL';
+
+    const filtered = this.orders.filter(po => {
+      const matchSearch = !searchVal || 
+        po.po_number.toLowerCase().includes(searchVal) ||
+        po.supplier_name.toLowerCase().includes(searchVal) ||
+        (po.items && po.items.some(it => (it.name || '').toLowerCase().includes(searchVal) || (it.item_code || '').toLowerCase().includes(searchVal)));
+
+      const s = po.status || '';
+      const matchStatus = statusVal === 'ALL' ||
+        s === statusVal ||
+        (statusVal === 'Received' && (s === 'RECEIVED' || s === 'FULFILLED' || s === 'COMPLETED')) ||
+        (statusVal === 'Partially Received' && s === 'PARTIALLY_RECEIVED') ||
+        (statusVal === 'Opened' && (s === 'OPENED' || s === 'Open')) ||
+        (statusVal === 'Submitted' && s === 'SUBMITTED') ||
+        (statusVal === 'Closed' && s === 'CLOSED');
+
+      return matchSearch && matchStatus;
+    });
+
+    this.renderPurchaseOrdersTable(filtered);
+  },
+
+  // 2. RECEIVED & FAULTY ITEMS
+  loadReceivedAndFaultyItems: async function() {
+    if (!this.currentPU) return;
+    try {
+      const res = await AuthAPI.listFinishedProducts(this.currentPU.id, 'RECEIVE');
+      const products = (res && res.products) || [];
+
+      this.receivedProducts = products.filter(p => p.inspection_status !== 'FAULTY');
+      this.faultyProducts = products.filter(p => p.inspection_status === 'FAULTY');
+
+      this.renderReceivedItemsTable(this.receivedProducts);
+      this.renderFaultyItemsTable(this.faultyProducts);
+    } catch (err) {
+      console.error('Failed to load finished products for RECEIVE:', err);
+    }
+  },
+
+  renderReceivedItemsTable: function(itemsList) {
+    const tbody = document.getElementById('receive-items-tbody');
+    if (!tbody) return;
+
+    if (!itemsList || itemsList.length === 0) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="8" class="py-10 text-center text-gray-400">
+            <div class="text-3xl mb-2">📦</div>
+            <p class="font-bold text-gray-600">No Received Lots Logged</p>
+            <p class="text-xs text-gray-400 mt-1">When items are received against purchase orders or material intake, they will appear here.</p>
+          </td>
+        </tr>
+      `;
+      return;
+    }
+
+    tbody.innerHTML = itemsList.map(item => {
+      const imm = item.immutable_fields || {};
+      const poNum = imm.po_number || '--';
+      const qty = imm.quantity || 1;
+      const unit = imm.unit || 'pcs';
+      const supplier = imm.supplier || 'External Supplier';
+      const dateStr = item.created_at ? new Date(item.created_at).toLocaleString() : '--';
+
+      return `
+        <tr class="hover:bg-emerald-50/40 transition-colors">
+          <td class="py-3 px-4 font-mono font-bold text-emerald-800 whitespace-nowrap">
+            <span class="inline-flex items-center px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200">
+              🏷️ ${item.serial_number}
+            </span>
+          </td>
+          <td class="py-3 px-4">
+            <div class="font-bold text-gray-900">${item.product_name}</div>
+            <div class="font-mono text-[10px] text-gray-400">${item.product_code}</div>
+          </td>
+          <td class="py-3 px-4 font-mono text-indigo-700 font-semibold whitespace-nowrap">
+            ${poNum !== '--' ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200">${poNum}</span>` : '--'}
+          </td>
+          <td class="py-3 px-4 font-mono font-bold text-gray-800 whitespace-nowrap">
+            ${qty} ${unit}
+          </td>
+          <td class="py-3 px-4 text-gray-700 font-medium">${supplier}</td>
+          <td class="py-3 px-4 text-gray-500 font-mono text-[11px] whitespace-nowrap">${dateStr}</td>
+          <td class="py-3 px-4 text-gray-600 whitespace-nowrap">${item.created_by || 'Operator'}</td>
+          <td class="py-3 px-4 text-center whitespace-nowrap">
+            <span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-blue-100 text-blue-900 border border-blue-200">
+              📥 Ready for Inspect
+            </span>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  },
+
+  filterReceivedItems: function() {
+    const q = (document.getElementById('receive-items-search')?.value || '').toLowerCase().trim();
+    const filtered = this.receivedProducts.filter(item => {
+      const imm = item.immutable_fields || {};
+      return !q ||
+        item.serial_number.toLowerCase().includes(q) ||
+        item.product_name.toLowerCase().includes(q) ||
+        item.product_code.toLowerCase().includes(q) ||
+        (imm.po_number || '').toLowerCase().includes(q);
+    });
+    this.renderReceivedItemsTable(filtered);
+  },
+
+  renderFaultyItemsTable: function(itemsList) {
+    const tbody = document.getElementById('receive-faulty-tbody');
+    if (!tbody) return;
+
+    if (!itemsList || itemsList.length === 0) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="7" class="py-10 text-center text-gray-400">
+            <div class="text-3xl mb-2">✅</div>
+            <p class="font-bold text-gray-600">No Faulty or Damaged Items</p>
+            <p class="text-xs text-gray-400 mt-1">Zero intake rejections currently quarantined. Cleanroom intake is nominal.</p>
+          </td>
+        </tr>
+      `;
+      return;
+    }
+
+    tbody.innerHTML = itemsList.map(item => {
+      const imm = item.immutable_fields || {};
+      const poNum = imm.po_number || '--';
+      const qty = imm.quantity || 1;
+      const unit = imm.unit || 'pcs';
+      const defect = item.defect_reason || imm.defect_reason || 'Damage upon delivery';
+      const loc = imm.quarantine_location || 'Quarantine Bay 1';
+      const dateStr = item.created_at ? new Date(item.created_at).toLocaleString() : '--';
+
+      return `
+        <tr class="hover:bg-rose-50/40 transition-colors">
+          <td class="py-3 px-4 font-mono font-bold text-rose-800 whitespace-nowrap">
+            <span class="inline-flex items-center px-2 py-0.5 rounded bg-rose-50 border border-rose-200">
+              🛡️ ${item.serial_number}
+            </span>
+          </td>
+          <td class="py-3 px-4">
+            <div class="font-bold text-gray-900">${item.product_name}</div>
+            <div class="font-mono text-[10px] text-gray-400">${item.product_code}</div>
+          </td>
+          <td class="py-3 px-4 font-mono text-indigo-700 font-semibold whitespace-nowrap">
+            ${poNum !== '--' ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200">${poNum}</span>` : '--'}
+          </td>
+          <td class="py-3 px-4 font-mono font-bold text-rose-700 whitespace-nowrap">
+            ${qty} ${unit}
+          </td>
+          <td class="py-3 px-4 text-rose-900 font-medium text-xs max-w-xs">
+            ${defect}
+          </td>
+          <td class="py-3 px-4 font-mono text-[11px] text-gray-600 whitespace-nowrap">${loc}</td>
+          <td class="py-3 px-4 text-gray-500 font-mono text-[11px] whitespace-nowrap">
+            ${item.created_by || 'Tech'} · ${dateStr}
+          </td>
+        </tr>
+      `;
+    }).join('');
+  },
+
+  filterFaultyItems: function() {
+    const q = (document.getElementById('receive-faulty-search')?.value || '').toLowerCase().trim();
+    const filtered = this.faultyProducts.filter(item => {
+      const imm = item.immutable_fields || {};
+      return !q ||
+        item.serial_number.toLowerCase().includes(q) ||
+        item.product_name.toLowerCase().includes(q) ||
+        item.product_code.toLowerCase().includes(q) ||
+        (item.defect_reason || '').toLowerCase().includes(q) ||
+        (imm.po_number || '').toLowerCase().includes(q);
+    });
+    this.renderFaultyItemsTable(filtered);
+  },
+
+  // 3. ADMIN DEFINED ITEMS CATALOG
+  loadCatalogItems: async function() {
+    try {
+      const bomResp = await SettingsAPI.listMasterBomComponents().catch(() => ({ components: [] }));
+      const masterComponents = (bomResp && (bomResp.components || bomResp.data)) || [];
+      const stageInputs = (this.currentStage && ((this.currentStage.bom_inputs && this.currentStage.bom_inputs.length > 0) ? this.currentStage.bom_inputs : this.currentStage.input_items)) || [];
+
+      const map = new Map();
+
+      // Add stage inputs
+      stageInputs.forEach(it => {
+        const code = it.item_code || it.component_id || it.code;
+        const name = it.name || it.component_name || code;
+        if (code && !map.has(code)) {
+          map.set(code, {
+            item_code: code,
+            name: name,
+            description: it.description || 'Configured stage input component',
+            unit: it.unit || 'pcs',
+            source: 'Receive Stage BoM Input'
+          });
+        }
+      });
+
+      // Add master bom components
+      masterComponents.forEach(mc => {
+        const code = mc.component_id;
+        const name = mc.component_name || code;
+        if (code && !map.has(code)) {
+          map.set(code, {
+            item_code: code,
+            name: name,
+            description: mc.description || 'Master BoM definition',
+            unit: 'pcs',
+            source: 'Master BoM Superset'
+          });
+        }
+      });
+
+      this.catalogItems = Array.from(map.values());
+      this.renderCatalogItemsTable(this.catalogItems);
+    } catch (err) {
+      console.error('Failed to load admin catalog items:', err);
+    }
+  },
+
+  renderCatalogItemsTable: function(itemsList) {
+    const tbody = document.getElementById('receive-catalog-tbody');
+    if (!tbody) return;
+
+    if (!itemsList || itemsList.length === 0) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="6" class="py-10 text-center text-gray-400">
+            <div class="text-3xl mb-2">📑</div>
+            <p class="font-bold text-gray-600">No Catalog Items Defined</p>
+            <p class="text-xs text-gray-400 mt-1">Administrators define components in Master BoM Settings or Pipeline Stages.</p>
+          </td>
+        </tr>
+      `;
+      return;
+    }
+
+    tbody.innerHTML = itemsList.map(it => {
+      const escapedCode = (it.item_code || '').replace(/'/g, "\\'");
+      return `
+        <tr class="hover:bg-teal-50/40 transition-colors">
+          <td class="py-3 px-4 font-mono font-bold text-teal-800 whitespace-nowrap">
+            <span class="inline-flex items-center px-2 py-0.5 rounded bg-teal-50 border border-teal-200">
+              ${it.item_code}
+            </span>
+          </td>
+          <td class="py-3 px-4 font-bold text-gray-900">${it.name}</td>
+          <td class="py-3 px-4 text-gray-600 text-xs">${it.description || '--'}</td>
+          <td class="py-3 px-4 font-mono text-center uppercase font-bold text-gray-700">${it.unit || 'PCS'}</td>
+          <td class="py-3 px-4 text-xs">
+            <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-gray-100 text-gray-700 border border-gray-200">
+              ${it.source}
+            </span>
+          </td>
+          <td class="py-3 px-4 text-right whitespace-nowrap">
+            <button onclick="ReceiveWorkspace.openAddToOrderModal('${escapedCode}')"
+                    class="px-3 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-xs transition-all inline-flex items-center space-x-1">
+              <span>➕</span><span>Add to Order</span>
+            </button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  },
+
+  filterCatalogItems: function() {
+    const q = (document.getElementById('receive-catalog-search')?.value || '').toLowerCase().trim();
+    const filtered = this.catalogItems.filter(it => {
+      return !q ||
+        it.item_code.toLowerCase().includes(q) ||
+        it.name.toLowerCase().includes(q) ||
+        (it.description || '').toLowerCase().includes(q);
+    });
+    this.renderCatalogItemsTable(filtered);
+  },
+
+  loadSuppliers: async function() {
+    try {
+      const res = await ProcurementAPI.listSuppliers().catch(() => ({ data: [] }));
+      this.suppliers = (res && res.data) || [];
+      const datalist = document.getElementById('suppliers-datalist');
+      if (datalist && this.suppliers.length > 0) {
+        datalist.innerHTML = this.suppliers.map(s => `<option value="${s.name}">`).join('');
+      }
+    } catch (err) {
+      console.warn('Failed to load suppliers:', err);
+    }
+  },
+
+  // 4. CREATE ORDER MODAL LOGIC
+  generateNewPONumber: function() {
+    const poInput = document.getElementById('create-po-number');
+    const randomHex = Math.random().toString(36).substring(2, 6).toUpperCase();
+    const poNum = `PO-${new Date().getFullYear()}-${randomHex}`;
+    if (poInput) poInput.value = poNum;
+    return poNum;
+  },
+
+  openCreateOrderModal: function() {
+    this.generateNewPONumber();
+    const suppInput = document.getElementById('create-po-supplier');
+    const dateInput = document.getElementById('create-po-delivery-date');
+    const notesInput = document.getElementById('create-po-notes');
+    const errBox = document.getElementById('create-po-error');
+
+    if (suppInput) suppInput.value = '';
+    if (dateInput) dateInput.value = '';
+    if (notesInput) notesInput.value = '';
+    if (errBox) errBox.classList.add('hidden');
+
+    const modal = document.getElementById('modal-receive-create-po');
+    if (modal) modal.classList.remove('hidden');
+  },
+
+  submitCreateOrder: async function(e) {
+    if (e) e.preventDefault();
+    const poNum = (document.getElementById('create-po-number')?.value || '').trim();
+    const supplier = (document.getElementById('create-po-supplier')?.value || '').trim();
+    const deliveryDate = document.getElementById('create-po-delivery-date')?.value || null;
+    const notes = document.getElementById('create-po-notes')?.value || '';
+    const errBox = document.getElementById('create-po-error');
+    const submitBtn = document.getElementById('create-po-submit-btn');
+
+    if (!poNum || !supplier) {
+      if (errBox) {
+        errBox.textContent = 'Please fill out both PO Number and Supplier name.';
+        errBox.classList.remove('hidden');
+      }
+      return;
+    }
+
+    if (errBox) errBox.classList.add('hidden');
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Creating Order...';
+    }
+
+    try {
+      const orderPayload = {
+        po_number: poNum,
+        supplier_name: supplier,
+        expected_delivery: deliveryDate,
+        notes: notes,
+        status: 'Opened',
+        items: []
+      };
+
+      await ProcurementAPI.createOrder(orderPayload);
+      showToast(`Purchase order '${poNum}' created in Opened state!`, 'success');
+      this.closeModals();
+      this.switchTab('pos');
+      await this.loadPurchaseOrders();
+      this.updateCounters();
+    } catch (err) {
+      if (errBox) {
+        errBox.textContent = err.message || 'Failed to create purchase order.';
+        errBox.classList.remove('hidden');
+      }
+      showToast('Failed to create purchase order: ' + err.message, 'error');
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = `<span>➕</span><span>Create Purchase Order</span>`;
+      }
+    }
+  },
+
+  submitOrder: async function(poId) {
+    const po = this.orders.find(o => o.id === poId);
+    if (po && (!po.items || po.items.length === 0)) {
+      showToast('Cannot submit an order with no items. Please add items from catalog first.', 'warning');
+      return;
+    }
+    if (!confirm(`Are you sure you want to submit purchase order '${po ? po.po_number : poId}'? Once submitted, no more items can be added.`)) {
+      return;
+    }
+    try {
+      await ProcurementAPI.updateOrderStatus(poId, 'Submitted');
+      showToast('Purchase order submitted successfully! It is now ready for intake receipt.', 'success');
+      await this.loadPurchaseOrders();
+      this.updateCounters();
+    } catch (err) {
+      showToast('Failed to submit purchase order: ' + err.message, 'error');
+    }
+  },
+
+  closeOrder: async function(poId) {
+    const po = this.orders.find(o => o.id === poId);
+    if (!confirm(`Are you sure you want to close purchase order '${po ? po.po_number : poId}'?`)) {
+      return;
+    }
+    try {
+      await ProcurementAPI.updateOrderStatus(poId, 'Closed');
+      showToast('Purchase order closed successfully!', 'success');
+      await this.loadPurchaseOrders();
+      this.updateCounters();
+    } catch (err) {
+      showToast('Failed to close purchase order: ' + err.message, 'error');
+    }
+  },
+
+  // 4b. ADD ITEM TO ORDER MODAL LOGIC
+  openAddToOrderModal: function(itemCode) {
+    const item = this.catalogItems.find(it => it.item_code === itemCode);
+    if (!item) {
+      showToast(`Catalog item '${itemCode}' not found.`, 'error');
+      return;
+    }
+    this.selectedCatalogItem = item;
+
+    const nameEl = document.getElementById('add-item-modal-name');
+    const codeEl = document.getElementById('add-item-modal-code');
+    const unitEl = document.getElementById('add-item-modal-unit');
+    const unitBadge = document.getElementById('add-item-qty-unit-badge');
+    const descEl = document.getElementById('add-item-modal-desc');
+    const qtyInput = document.getElementById('add-item-qty-input');
+    const priceInput = document.getElementById('add-item-unit-price-input');
+    const notesInput = document.getElementById('add-item-line-notes');
+    const errBox = document.getElementById('add-item-to-order-error');
+    const selectOrder = document.getElementById('select-opened-order');
+    const warnEl = document.getElementById('no-opened-orders-warning');
+    const submitBtn = document.getElementById('btn-submit-add-item-to-order');
+
+    if (nameEl) nameEl.textContent = item.name;
+    if (codeEl) codeEl.textContent = item.item_code;
+    if (unitEl) unitEl.textContent = (item.unit || 'PCS').toUpperCase();
+    if (unitBadge) unitBadge.textContent = (item.unit || 'PCS').toUpperCase();
+    if (descEl) {
+      if (item.description) {
+        descEl.textContent = item.description;
+        descEl.classList.remove('hidden');
+      } else {
+        descEl.classList.add('hidden');
+      }
+    }
+    if (qtyInput) qtyInput.value = '1';
+    if (priceInput) priceInput.value = '0.00';
+    if (notesInput) notesInput.value = '';
+    if (errBox) errBox.classList.add('hidden');
+
+    // Populate dropdown with Opened purchase orders only
+    const openedOrders = (this.orders || []).filter(po => {
+      const s = (po.status || '').toLowerCase();
+      return s === 'opened' || s === 'open';
+    });
+
+    if (selectOrder) {
+      if (openedOrders.length === 0) {
+        selectOrder.innerHTML = '<option value="">-- No Opened Orders Available --</option>';
+        selectOrder.disabled = true;
+        if (warnEl) warnEl.classList.remove('hidden');
+        if (submitBtn) submitBtn.disabled = true;
+        this.onSelectOpenedOrderChange('');
+      } else {
+        selectOrder.disabled = false;
+        selectOrder.innerHTML = openedOrders.map(po => 
+          `<option value="${po.id}">${po.po_number} - ${po.supplier_name} (${(po.items || []).length} items)</option>`
+        ).join('');
+        if (warnEl) warnEl.classList.add('hidden');
+        if (submitBtn) submitBtn.disabled = false;
+        this.onSelectOpenedOrderChange(selectOrder.value);
+      }
+    }
+
+    const modal = document.getElementById('modal-add-item-to-order');
+    if (modal) modal.classList.remove('hidden');
+  },
+
+  onSelectOpenedOrderChange: function(orderId) {
+    const dialog = document.getElementById('dialog-order-quantity');
+    if (dialog) {
+      if (orderId) {
+        dialog.classList.remove('opacity-40', 'pointer-events-none');
+      } else {
+        dialog.classList.add('opacity-40', 'pointer-events-none');
+      }
+    }
+  },
+
+  submitAddItemToOrder: async function(e) {
+    if (e) e.preventDefault();
+    if (!this.selectedCatalogItem) {
+      showToast('No catalog item selected.', 'error');
+      return;
+    }
+
+    const selectOrder = document.getElementById('select-opened-order');
+    const poId = selectOrder ? selectOrder.value : '';
+    const errBox = document.getElementById('add-item-to-order-error');
+    const submitBtn = document.getElementById('btn-submit-add-item-to-order');
+
+    if (!poId) {
+      if (errBox) {
+        errBox.textContent = 'Please select an opened purchase order from the dropdown.';
+        errBox.classList.remove('hidden');
+      }
+      return;
+    }
+
+    const qty = parseFloat(document.getElementById('add-item-qty-input')?.value || '1') || 1;
+    const unitPrice = parseFloat(document.getElementById('add-item-unit-price-input')?.value || '0') || 0;
+    const lineNotes = (document.getElementById('add-item-line-notes')?.value || '').trim();
+
+    if (qty <= 0) {
+      if (errBox) {
+        errBox.textContent = 'Quantity must be at least 1.';
+        errBox.classList.remove('hidden');
+      }
+      return;
+    }
+
+    if (errBox) errBox.classList.add('hidden');
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Adding to Order...';
+    }
+
+    try {
+      const payload = {
+        item_code: this.selectedCatalogItem.item_code,
+        name: this.selectedCatalogItem.name,
+        quantity: qty,
+        unit: this.selectedCatalogItem.unit || 'pcs',
+        unit_price: unitPrice,
+        notes: lineNotes,
+        description: this.selectedCatalogItem.description || ''
+      };
+
+      await ProcurementAPI.addItemToOrder(poId, payload);
+      showToast(`Added ${qty}x ${this.selectedCatalogItem.name} to order!`, 'success');
+      this.closeModals();
+      await this.loadPurchaseOrders();
+      this.updateCounters();
+    } catch (err) {
+      if (errBox) {
+        errBox.textContent = err.message || 'Failed to add item to order.';
+        errBox.classList.remove('hidden');
+      }
+      showToast('Failed to add item to order: ' + err.message, 'error');
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = `<span>➕</span><span>Add to Order</span>`;
+      }
+    }
+  },
+
+  // 5. RECEIVE ORDER ITEMS MODAL LOGIC
+  openReceiveModal: async function(poId) {
+    let po = null;
+    if (poId) {
+      po = this.orders.find(o => o.id === poId || o.po_number === poId);
+      if (!po) {
+        try {
+          const res = await ProcurementAPI.getOrder(poId);
+          po = res.data;
+        } catch (e) {
+          console.warn('Could not fetch PO by ID:', e);
+        }
+      }
+    }
+
+    if (!po && this.orders.length > 0) {
+      po = this.orders.find(o => o.status !== 'RECEIVED' && o.status !== 'FULFILLED') || this.orders[0];
+    }
+
+    if (!po) {
+      showToast('No active purchase orders found. Please create a purchase order first.', 'warning');
+      this.openCreateOrderModal();
+      return;
+    }
+
+    this.currentPOForReceipt = po;
+
+    const poBadge = document.getElementById('receive-order-po-badge');
+    const suppName = document.getElementById('receive-order-supplier-name');
+    const statusBadge = document.getElementById('receive-order-status-badge');
+    const operatorInput = document.getElementById('receive-order-operator');
+    const defectSec = document.getElementById('receive-order-defect-section');
+    const errBox = document.getElementById('receive-order-error');
+
+    if (poBadge) poBadge.textContent = po.po_number;
+    if (suppName) suppName.textContent = po.supplier_name;
+    if (statusBadge) statusBadge.textContent = po.status;
+    if (defectSec) defectSec.classList.add('hidden');
+    if (errBox) errBox.classList.add('hidden');
+
+    const user = AuthState.getUser();
+    if (operatorInput) {
+      operatorInput.value = (user && (user.full_name || user.email)) || 'Cleanroom Receiving Tech';
+    }
+
+    const tbody = document.getElementById('receive-order-items-tbody');
+    if (tbody) {
+      const items = po.items || [];
+      if (items.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="py-4 text-center text-gray-400 italic">No line items recorded on this PO.</td></tr>`;
+      } else {
+        tbody.innerHTML = items.map(it => {
+          const ordered = it.quantity || 1;
+          const prevRecv = it.received_quantity || 0;
+          const remaining = Math.max(0, ordered - prevRecv);
+          const defaultRecvNow = remaining > 0 ? remaining : 0;
+
+          return `
+            <tr class="hover:bg-gray-50/60 text-xs">
+              <td class="py-2.5 px-3">
+                <div class="font-bold text-gray-900">${it.name || it.item_code}</div>
+                <div class="font-mono text-[10px] text-gray-400">${it.item_code}</div>
+                <input type="hidden" class="receive-row-code" value="${it.item_code}">
+                <input type="hidden" class="receive-row-name" value="${it.name || it.item_code}">
+                <input type="hidden" class="receive-row-unit" value="${it.unit || 'pcs'}">
+              </td>
+              <td class="py-2.5 px-3 text-center font-mono font-semibold text-gray-700">${ordered}</td>
+              <td class="py-2.5 px-3 text-center font-mono text-emerald-700 font-bold">${prevRecv}</td>
+              <td class="py-2.5 px-3 text-center font-mono text-amber-700 font-bold">${remaining}</td>
+              <td class="py-2.5 px-3">
+                <input type="number" min="0" step="1" value="${defaultRecvNow}"
+                       class="receive-row-qty w-20 px-2 py-1 text-xs border border-gray-300 rounded font-mono font-bold focus:ring-2 focus:ring-emerald-500">
+              </td>
+              <td class="py-2.5 px-3">
+                <input type="number" min="0" step="1" value="0"
+                       oninput="ReceiveWorkspace.onFaultyQtyChange()"
+                       class="receive-row-faulty w-16 px-2 py-1 text-xs border border-rose-300 rounded font-mono font-bold text-rose-700 focus:ring-2 focus:ring-rose-500">
+              </td>
+            </tr>
+          `;
+        }).join('');
+      }
+    }
+
+    const modal = document.getElementById('modal-receive-order-items');
+    if (modal) modal.classList.remove('hidden');
+  },
+
+  onFaultyQtyChange: function() {
+    const faultyInputs = document.querySelectorAll('.receive-row-faulty');
+    let totalFaulty = 0;
+    faultyInputs.forEach(inp => {
+      totalFaulty += parseFloat(inp.value || '0') || 0;
+    });
+
+    const defectSec = document.getElementById('receive-order-defect-section');
+    if (defectSec) {
+      if (totalFaulty > 0) {
+        defectSec.classList.remove('hidden');
+      } else {
+        defectSec.classList.add('hidden');
+      }
+    }
+  },
+
+  submitReceiveOrder: async function(e) {
+    if (e) e.preventDefault();
+    if (!this.currentPOForReceipt) return;
+
+    const po = this.currentPOForReceipt;
+    const location = (document.getElementById('receive-order-location')?.value || 'Cleanroom Receiving Bay 1').trim();
+    const operator = (document.getElementById('receive-order-operator')?.value || 'Cleanroom Receiving Tech').trim();
+    const defectReason = (document.getElementById('receive-order-defect-reason')?.value || '').trim();
+    const errBox = document.getElementById('receive-order-error');
+    const submitBtn = document.getElementById('receive-order-submit-btn');
+
+    const rows = document.querySelectorAll('#receive-order-items-tbody tr');
+    const receivedItems = [];
+    let totalRecNow = 0;
+    let totalFaultyNow = 0;
+
+    rows.forEach(row => {
+      const code = row.querySelector('.receive-row-code')?.value;
+      const name = row.querySelector('.receive-row-name')?.value;
+      const unit = row.querySelector('.receive-row-unit')?.value;
+      const qty = parseFloat(row.querySelector('.receive-row-qty')?.value || '0') || 0;
+      const faulty = parseFloat(row.querySelector('.receive-row-faulty')?.value || '0') || 0;
+
+      if (qty > 0) {
+        totalRecNow += qty;
+        totalFaultyNow += faulty;
+        receivedItems.push({
+          item_code: code,
+          name: name,
+          unit: unit,
+          received_qty: qty,
+          faulty_qty: faulty,
+          defect_reason: defectReason,
+          storage_location: location
+        });
+      }
+    });
+
+    if (totalRecNow <= 0) {
+      if (errBox) {
+        errBox.textContent = 'Please enter at least 1 received quantity to confirm receipt.';
+        errBox.classList.remove('hidden');
+      }
+      return;
+    }
+
+    if (totalFaultyNow > 0 && !defectReason) {
+      if (errBox) {
+        errBox.textContent = 'You entered faulty quantities. Please specify the defect reason / damage description.';
+        errBox.classList.remove('hidden');
+      }
+      return;
+    }
+
+    if (errBox) errBox.classList.add('hidden');
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Processing Receipt...';
+    }
+
+    try {
+      const payload = {
+        pu_id: this.currentPU ? this.currentPU.id : '',
+        operator: operator,
+        received_items: receivedItems
+      };
+
+      await ProcurementAPI.receiveOrder(po.id || po.po_number, payload);
+      showToast(`Receipt confirmed for ${po.po_number}! Received ${totalRecNow} item(s).`, 'success');
+      this.closeModals();
+      await this.refreshAll();
+    } catch (err) {
+      if (errBox) {
+        errBox.textContent = err.message || 'Failed to process receipt.';
+        errBox.classList.remove('hidden');
+      }
+      showToast('Failed to process receipt: ' + err.message, 'error');
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = `<span>📥</span><span>Confirm Receipt</span>`;
+      }
+    }
+  },
+
+  closeModals: function() {
+    const m1 = document.getElementById('modal-receive-create-po');
+    const m2 = document.getElementById('modal-receive-order-items');
+    const m3 = document.getElementById('modal-add-item-to-order');
+    if (m1) m1.classList.add('hidden');
+    if (m2) m2.classList.add('hidden');
+    if (m3) m3.classList.add('hidden');
+    if (typeof StagePage !== 'undefined' && StagePage.closeModals) {
+      StagePage.closeModals();
+    }
+  }
+};
+
 document.addEventListener('DOMContentLoaded', () => {
   StagePage.init();
 });
+

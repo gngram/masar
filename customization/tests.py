@@ -62,11 +62,11 @@ class CustomizationTests(TestCase):
 
 
     def test_master_bom_component_crud(self):
-        # 1. GET list (seeds defaults)
+        # 1. GET list (clean empty catalog)
         res = self.client.get('/api/v1/settings/bom-components')
         self.assertEqual(res.status_code, 200)
         data = res.json()['data']
-        self.assertGreaterEqual(len(data), 1)
+        self.assertEqual(len(data), 0)
 
         # 2. POST create component
         payload = {

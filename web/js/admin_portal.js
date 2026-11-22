@@ -160,8 +160,14 @@ const AdminPortal = {
       document.querySelectorAll('a[href="settings.html"]').forEach(a => a.style.display = '');
     } else {
       if (userDisplay) {
-        const firstRole = user && user.roles && user.roles.length > 0 ? (typeof user.roles[0] === 'string' ? user.roles[0] : (user.roles[0].role || 'Staff')) : 'Staff';
-        userDisplay.innerHTML = `User: <strong class="text-white">${user ? user.full_name : 'Operator'}</strong> <span class="text-gray-400">(${firstRole})</span>`;
+        let roleDisplay = '';
+        if (user && user.roles && user.roles.length > 0) {
+          const rawRole = typeof user.roles[0] === 'string' ? user.roles[0] : (user.roles[0].role || '');
+          const unit = rawRole.includes(':') ? rawRole.split(':').slice(1).join(':').toLowerCase() : rawRole.toLowerCase();
+          const count = user.roles.length;
+          roleDisplay = count > 1 ? `(${unit} +${count - 1})` : `(${unit})`;
+        }
+        userDisplay.innerHTML = `User: <strong class="text-white">${user ? user.full_name || user.email : 'Operator'}</strong> ${roleDisplay ? `<span class="text-gray-400 font-mono text-[11px]">${roleDisplay}</span>` : ''}`;
       }
       if (authStatusBadge) {
         authStatusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span><span>Tenant Mode: <strong class="text-emerald-300">${user ? user.organization_name || 'TII' : 'Active'}</strong></span>`;
@@ -831,8 +837,22 @@ const AdminPortal = {
     `;
 
     try {
-      const resp = await AuthAPI.listPUUsers(pu.id);
+      const [resp, respStages] = await Promise.all([
+        AuthAPI.listPUUsers(pu.id),
+        AuthAPI.listPipelineStages(pu.id).catch(() => ({ stages: [] }))
+      ]);
       const users = Array.isArray(resp) ? resp : (resp.users || resp.data || []);
+      const stages = respStages.stages || [];
+
+      // Build parent lookup and detect parent stages
+      const stageMap = {};
+      const parentStageKeys = new Set();
+      stages.forEach(s => {
+        stageMap[s.stage_key] = s;
+        if (s.parent_stage_key) {
+          parentStageKeys.add(s.parent_stage_key);
+        }
+      });
 
       // Render Operator Users Table
       let allUsersHtml = '';
@@ -854,51 +874,54 @@ const AdminPortal = {
         const sortedUsers = [...users].sort((a, b) => (a.full_name || '').localeCompare(b.full_name || ''));
 
         allUsersHtml = sortedUsers.map(u => {
-          const roleBadges = (u.roles || []).map(r => {
-            let rawRole = typeof r === 'string' ? r : (r && r.role ? r.role : '');
-            let displayRole = rawRole;
-            let stageScope = '';
+          const unitBadges = [];
+          (u.roles || []).forEach(r => {
+            const rawRole = typeof r === 'string' ? r : (r && r.role ? r.role : '');
+            if (!rawRole) return;
+
+            // System Admin role
+            if (rawRole === 'PU_ADMIN' || rawRole === 'PUAdmin') {
+              unitBadges.push(`
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-purple-100 text-purple-900 border border-purple-300 mr-1.5 mb-1">
+                  <span class="mr-1">🔑</span>
+                  <span>PU Admin</span>
+                  <button onclick="AdminPortal.removeUserRole('${pu.id}', '${u.id}', '${rawRole}')"
+                          class="ml-1.5 text-purple-400 hover:text-rose-600 font-bold transition-colors" title="Remove role">✕</button>
+                </span>
+              `);
+              return;
+            }
+
+            let stageKey = rawRole;
             if (rawRole.includes(':')) {
-              const parts = rawRole.split(':');
-              displayRole = parts[0];
-              stageScope = parts.slice(1).join(':');
+              stageKey = rawRole.split(':').slice(1).join(':');
             }
 
-            let icon = '🏷️';
-            let color = 'bg-slate-100 text-slate-700 border-slate-200';
-            if (displayRole === 'InventoryAdmin') {
-              icon = '📦';
-              color = 'bg-teal-100 text-teal-900 border-teal-300';
-            } else if (displayRole === 'PipelineAdmin') {
-              icon = '⚡';
-              color = 'bg-purple-100 text-purple-900 border-purple-300';
-            } else if (displayRole === 'OpticalEngineer') {
-              icon = '🔬';
-              color = 'bg-indigo-100 text-indigo-900 border-indigo-200';
-            } else if (displayRole === 'QAInspector') {
-              icon = '🛡️';
-              color = 'bg-rose-100 text-rose-900 border-rose-200';
-            } else if (displayRole === 'AssemblyOperator') {
-              icon = '🔧';
-              color = 'bg-blue-100 text-blue-900 border-blue-200';
+            // Exclude parent grouping units (like INVENTORY or BUILD) that have child sub-units
+            if (parentStageKeys.has(stageKey)) {
+              return;
             }
 
-            const stageBadge = stageScope ? `
-              <span class="ml-1 px-1.5 py-0.2 rounded font-mono text-[9px] bg-slate-900 text-amber-300 border border-slate-800">
-                📍 ${stageScope}
-              </span>
-            ` : '';
+            // Format as parent.child in lowercase, e.g. "inventory.receive", "inventory.inspect"
+            const stageObj = stageMap[stageKey];
+            let unitFormatted = stageKey.toLowerCase();
+            if (stageObj && stageObj.parent_stage_key) {
+              unitFormatted = `${stageObj.parent_stage_key.toLowerCase()}.${stageKey.toLowerCase()}`;
+            } else if (stageKey.includes('.')) {
+              unitFormatted = stageKey.toLowerCase();
+            }
 
-            return `
-              <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold ${color} border mr-1 mb-1">
-                <span class="mr-1">${icon}</span>
-                <span>${displayRole}</span>
-                ${stageBadge}
+            unitBadges.push(`
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded text-[11px] font-mono font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 mr-1.5 mb-1 shadow-xs">
+                <span class="mr-1 text-xs">📍</span>
+                <span>${unitFormatted}</span>
                 <button onclick="AdminPortal.removeUserRole('${pu.id}', '${u.id}', '${rawRole}')"
-                        class="ml-1.5 text-gray-400 hover:text-rose-600 font-bold transition-colors" title="Remove role">✕</button>
+                        class="ml-1.5 text-gray-400 hover:text-rose-600 font-bold transition-colors" title="Remove unit access">✕</button>
               </span>
-            `;
-          }).join('') || '<span class="text-gray-400 italic text-[11px]">No roles assigned</span>';
+            `);
+          });
+
+          const unitsHtml = unitBadges.join('') || '<span class="text-gray-400 italic text-[11px]">No units assigned</span>';
 
           const statusBadge = u.is_active
             ? `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">🟢 Active</span>`
@@ -913,12 +936,12 @@ const AdminPortal = {
                 </div>
               </td>
               <td class="py-3 px-4 text-gray-600 font-mono">${u.email}</td>
-              <td class="py-3 px-4">${roleBadges}</td>
+              <td class="py-3 px-4">${unitsHtml}</td>
               <td class="py-3 px-4">${statusBadge}</td>
               <td class="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
                 <button onclick="AdminPortal.openAddUserRoleModal('${u.id}', '${(u.full_name || u.email).replace(/'/g, "\\'")}')"
                         class="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded text-[11px] font-bold transition-all inline-flex items-center space-x-1">
-                  <span>➕</span><span>Assign Role</span>
+                  <span>➕</span><span>Assign Units</span>
                 </button>
                 <button onclick="AdminPortal.removeUserFromPU('${pu.id}', '${u.id}', '${(u.full_name || u.email).replace(/'/g, "\\'")}')"
                         class="px-2.5 py-1 bg-white hover:bg-rose-50 text-rose-600 hover:text-rose-700 border border-rose-200 hover:border-rose-300 rounded text-[11px] font-bold shadow-sm transition-all inline-flex items-center space-x-1">
@@ -939,7 +962,7 @@ const AdminPortal = {
                 <span class="font-mono text-xs font-bold bg-slate-900 text-emerald-300 px-2 py-0.5 rounded">${pu.code}</span>
                 <h1 class="text-base font-bold text-gray-900">${pu.name} — Team Management</h1>
               </div>
-              <p class="text-[11px] text-gray-500 mt-0.5">Facility Team & Member Roles · ${users.length} ${users.length === 1 ? 'Member' : 'Members'}</p>
+              <p class="text-[11px] text-gray-500 mt-0.5">Facility Team & Member Units · ${users.length} ${users.length === 1 ? 'Member' : 'Members'}</p>
             </div>
 
             <div class="flex items-center space-x-2">
@@ -961,7 +984,7 @@ const AdminPortal = {
             <div>
               <strong class="font-bold">Server Administrator Global Governance:</strong>
               <span class="text-indigo-800">
-                As global server administrator, you configure products and their properties, define stage Bill of Materials (BoM), and assign invited cleanroom operators to dedicated units. Products are immutable once created; only properties can be modified.
+                As global server administrator, you configure products and their properties, define stage Bill of Materials (BoM), and assign cleanroom personnel to authorized operational units.
               </span>
             </div>
           </div>
@@ -969,8 +992,8 @@ const AdminPortal = {
           <div class="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
             <div class="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
               <div>
-                <h3 class="text-xs font-extrabold uppercase tracking-wider text-gray-700">Team Members & Role Assignments</h3>
-                <p class="text-[11px] text-gray-400">Invite new team members, manage assignments, and define operational unit scopes</p>
+                <h3 class="text-xs font-extrabold uppercase tracking-wider text-gray-700">Team Members & Assigned Units</h3>
+                <p class="text-[11px] text-gray-400">Invite new team members and manage assigned operational pipeline units</p>
               </div>
               <div class="flex items-center space-x-2">
                 <span class="text-xs font-semibold text-gray-600 bg-gray-100 px-2.5 py-1 rounded-full">
@@ -988,7 +1011,7 @@ const AdminPortal = {
                   <tr class="bg-gray-50 border-b border-gray-200 text-[10px] uppercase tracking-wider font-extrabold text-gray-500">
                     <th class="py-3 px-4">Full Name</th>
                     <th class="py-3 px-4">Email Address</th>
-                    <th class="py-3 px-4">Assigned Roles</th>
+                    <th class="py-3 px-4">Assigned Units</th>
                     <th class="py-3 px-4">Status</th>
                     <th class="py-3 px-4 text-right">Actions</th>
                   </tr>
@@ -1175,6 +1198,254 @@ const AdminPortal = {
     }
   },
 
+  /* -------------------------------------------------------------
+   * PIPELINE STAGES TREE BUILDER & RENDERER
+   * ------------------------------------------------------------- */
+  buildStagesHierarchy: function(stages) {
+    const stageMap = {};
+    const rootStages = [];
+
+    // Index all stages
+    stages.forEach(st => {
+      stageMap[st.stage_key] = { ...st, children: [] };
+    });
+
+    // Partition into roots and children based on parent_stage_key
+    stages.forEach(st => {
+      const node = stageMap[st.stage_key];
+      if (st.parent_stage_key && stageMap[st.parent_stage_key] && st.parent_stage_key !== st.stage_key) {
+        stageMap[st.parent_stage_key].children.push(node);
+      } else {
+        rootStages.push(node);
+      }
+    });
+
+    // Sort roots by sequence_num
+    rootStages.sort((a, b) => (a.sequence_num || 0) - (b.sequence_num || 0));
+
+    // Sort children within each root
+    rootStages.forEach(root => {
+      root.children.sort((a, b) => (a.sequence_num || 0) - (b.sequence_num || 0));
+    });
+
+    return rootStages;
+  },
+
+  renderStagesTree: function(containerId, stages, cbName, countBadgeId) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+
+    if (!stages || stages.length === 0) {
+      container.innerHTML = `<div class="p-4 text-center text-xs text-gray-400 italic">No pipeline stages defined for this production unit.</div>`;
+      return;
+    }
+
+    const tree = this.buildStagesHierarchy(stages);
+
+    const getIcon = (key, isSub, asmType) => {
+      const k = (key || '').toUpperCase();
+      if (k.includes('RECEIVE')) return '📥';
+      if (k.includes('INSPECT')) return '🔍';
+      if (k.includes('STORE')) return '📦';
+      if (asmType === 'SOURCE' || k.startsWith('SRC_')) return '📡';
+      if (asmType === 'RECEIVER' || k.startsWith('RCV_')) return '🛰️';
+      if (isSub || k.startsWith('BUILD_')) return '⚙️';
+      if (k.includes('BUILD')) return '🏭';
+      if (k.includes('TEST')) return '🧪';
+      if (k.includes('PACK')) return '📦';
+      if (k.includes('RELEASE')) return '🚀';
+      return '🏷️';
+    };
+
+    const getTypeBadge = (st) => {
+      if (st.asm_type === 'SOURCE' || st.assembly_type === 'SOURCE' || st.stage_key.startsWith('SRC_')) {
+        return `<span class="px-1.5 py-0.2 rounded text-[9px] font-mono bg-purple-100 text-purple-800 border border-purple-200">Sender (Alice)</span>`;
+      }
+      if (st.asm_type === 'RECEIVER' || st.assembly_type === 'RECEIVER' || st.stage_key.startsWith('RCV_')) {
+        return `<span class="px-1.5 py-0.2 rounded text-[9px] font-mono bg-blue-100 text-blue-800 border border-blue-200">Receiver (Bob)</span>`;
+      }
+      if (st.is_subassembly || st.stage_key.startsWith('BUILD_')) {
+        return `<span class="px-1.5 py-0.2 rounded text-[9px] font-mono bg-amber-100 text-amber-800 border border-amber-200">Sub-Assembly</span>`;
+      }
+      return `<span class="px-1.5 py-0.2 rounded text-[9px] font-mono bg-slate-100 text-slate-700 border border-slate-200">Seq ${st.sequence_num || 0}</span>`;
+    };
+
+    let html = '';
+
+    tree.forEach((root, idx) => {
+      const hasChildren = root.children && root.children.length > 0;
+      const rootId = `tree-branch-${idx}-${root.stage_key}`;
+      const rootIcon = getIcon(root.stage_key, root.is_subassembly, root.assembly_type);
+
+      if (!hasChildren) {
+        // Leaf root stage (e.g. Test, Package, Release)
+        const unitDisplay = root.stage_key.toLowerCase();
+        html += `
+          <div class="stage-tree-item bg-white border border-gray-200 rounded-lg p-2.5 hover:border-indigo-300 transition-all shadow-xs flex items-center justify-between">
+            <label class="flex items-center space-x-2.5 cursor-pointer flex-1">
+              <input type="checkbox" name="${cbName}" value="${root.stage_key}" id="cb_${root.stage_key}"
+                     onchange="AdminPortal.onStageTreeCheckboxChange('${cbName}', '${countBadgeId}')"
+                     class="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4">
+              <span class="text-base">${rootIcon}</span>
+              <div>
+                <div class="font-bold text-gray-900 text-xs flex items-center space-x-1.5">
+                  <span>${root.name}</span>
+                  <span class="text-[10px] text-gray-400 font-mono font-normal">(${unitDisplay})</span>
+                </div>
+                ${root.description ? `<p class="text-[10px] text-gray-500 line-clamp-1">${root.description}</p>` : ''}
+              </div>
+            </label>
+            ${getTypeBadge(root)}
+          </div>
+        `;
+      } else {
+        // Branch parent stage with sub-units (e.g. Inventory, Build)
+        html += `
+          <div class="stage-tree-branch border border-gray-200 rounded-lg overflow-hidden bg-white shadow-xs" id="${rootId}">
+            <!-- Parent Branch Header -->
+            <div class="flex items-center justify-between p-2.5 bg-gray-50/90 border-b border-gray-200 hover:bg-gray-100/80 transition-colors">
+              <div class="flex items-center space-x-2 flex-1">
+                <button type="button" onclick="AdminPortal.toggleStageTreeBranch('${rootId}')"
+                        class="tree-branch-toggle text-gray-500 hover:text-indigo-600 w-5 h-5 rounded flex items-center justify-center font-bold text-xs hover:bg-gray-200 transition-colors"
+                        title="Expand / Collapse">
+                  ▼
+                </button>
+                <input type="checkbox" id="cb_${root.stage_key}"
+                       data-is-parent="true" data-stage-key="${root.stage_key}"
+                       onchange="AdminPortal.onStageTreeParentToggle('${root.stage_key}', '${cbName}', '${countBadgeId}')"
+                       class="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4">
+                <label for="cb_${root.stage_key}" class="cursor-pointer font-bold text-gray-900 text-xs flex items-center space-x-1.5">
+                  <span class="text-base">${rootIcon}</span>
+                  <span>Stage ${root.sequence_num || 0}: ${root.name}</span>
+                  <span class="text-[10px] text-gray-400 font-mono font-normal">(${root.stage_key.toLowerCase()})</span>
+                </label>
+              </div>
+              <div class="flex items-center space-x-2">
+                <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                  ${root.children.length} Units
+                </span>
+              </div>
+            </div>
+
+            <!-- Children Sub-Units List -->
+            <div class="tree-branch-children p-2 pl-7 space-y-1.5 bg-gray-50/20 border-t border-gray-100">
+              ${root.children.map(child => {
+                const childIcon = getIcon(child.stage_key, child.is_subassembly, child.assembly_type);
+                const childUnitDisplay = `${root.stage_key.toLowerCase()}.${child.stage_key.toLowerCase()}`;
+                return `
+                  <div class="flex items-center justify-between p-1.5 rounded hover:bg-white border border-transparent hover:border-gray-200 transition-colors">
+                    <label class="flex items-center space-x-2 cursor-pointer flex-1">
+                      <input type="checkbox" name="${cbName}" value="${child.stage_key}" id="cb_${child.stage_key}"
+                             data-parent-key="${root.stage_key}"
+                             onchange="AdminPortal.onStageTreeCheckboxChange('${cbName}', '${countBadgeId}')"
+                             class="rounded text-indigo-600 focus:ring-indigo-500 w-3.5 h-3.5">
+                      <span class="text-xs">${childIcon}</span>
+                      <span class="text-xs font-semibold text-gray-800">${child.name}</span>
+                      <span class="text-[10px] text-gray-400 font-mono">(${childUnitDisplay})</span>
+                    </label>
+                    ${getTypeBadge(child)}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      }
+    });
+
+    container.innerHTML = html;
+    this.updateStageTreeCount(cbName, countBadgeId);
+  },
+
+  onStageTreeParentToggle: function(parentKey, cbName, countBadgeId) {
+    const parentCb = document.querySelector(`input[data-stage-key="${parentKey}"][data-is-parent="true"]`);
+    if (!parentCb) return;
+    const isChecked = parentCb.checked;
+    const childCbs = document.querySelectorAll(`input[name="${cbName}"][data-parent-key="${parentKey}"]`);
+    childCbs.forEach(cb => { cb.checked = isChecked; });
+    this.updateStageTreeCount(cbName, countBadgeId);
+  },
+
+  onStageTreeCheckboxChange: function(cbName, countBadgeId) {
+    const parentCbs = document.querySelectorAll(`input[data-is-parent="true"]`);
+    parentCbs.forEach(parentCb => {
+      const parentKey = parentCb.dataset.stageKey;
+      const childCbs = Array.from(document.querySelectorAll(`input[name="${cbName}"][data-parent-key="${parentKey}"]`));
+      if (childCbs.length > 0) {
+        const checkedCount = childCbs.filter(cb => cb.checked).length;
+        if (checkedCount === childCbs.length && checkedCount > 0) {
+          parentCb.checked = true;
+          parentCb.indeterminate = false;
+        } else if (checkedCount > 0) {
+          parentCb.checked = false;
+          parentCb.indeterminate = true;
+        } else {
+          parentCb.checked = false;
+          parentCb.indeterminate = false;
+        }
+      }
+    });
+    this.updateStageTreeCount(cbName, countBadgeId);
+  },
+
+  updateStageTreeCount: function(cbName, countBadgeId) {
+    const badge = document.getElementById(countBadgeId);
+    if (!badge) return;
+    const checked = document.querySelectorAll(`input[name="${cbName}"]:checked:not([data-is-parent="true"])`);
+    badge.textContent = `${checked.length} ${checked.length === 1 ? 'Unit' : 'Units'} Selected`;
+    if (checked.length > 0) {
+      badge.classList.remove('bg-gray-100', 'text-gray-600', 'border-gray-200');
+      badge.classList.add('bg-emerald-50', 'text-emerald-700', 'border-emerald-200');
+    } else {
+      badge.classList.remove('bg-emerald-50', 'text-emerald-700', 'border-emerald-200');
+      badge.classList.add('bg-gray-100', 'text-gray-600', 'border-gray-200');
+    }
+  },
+
+  toggleStageTreeBranch: function(branchId) {
+    const branch = document.getElementById(branchId);
+    if (!branch) return;
+    const childrenContainer = branch.querySelector('.tree-branch-children');
+    const toggleBtn = branch.querySelector('.tree-branch-toggle');
+    if (!childrenContainer) return;
+    const isHidden = childrenContainer.classList.contains('hidden');
+    if (isHidden) {
+      childrenContainer.classList.remove('hidden');
+      if (toggleBtn) toggleBtn.textContent = '▼';
+    } else {
+      childrenContainer.classList.add('hidden');
+      if (toggleBtn) toggleBtn.textContent = '▶';
+    }
+  },
+
+  expandAllStageTreeBranches: function(containerId, expand) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    const childrenContainers = container.querySelectorAll('.tree-branch-children');
+    const toggleBtns = container.querySelectorAll('.tree-branch-toggle');
+    childrenContainers.forEach(c => {
+      if (expand) c.classList.remove('hidden');
+      else c.classList.add('hidden');
+    });
+    toggleBtns.forEach(btn => {
+      btn.textContent = expand ? '▼' : '▶';
+    });
+  },
+
+  toggleAllStageTreeCheckboxes: function(cbName, countBadgeId, selectAll) {
+    const cbs = document.querySelectorAll(`input[name="${cbName}"]`);
+    cbs.forEach(cb => {
+      cb.checked = selectAll;
+      cb.indeterminate = false;
+    });
+    const parentCbs = document.querySelectorAll(`input[data-is-parent="true"]`);
+    parentCbs.forEach(cb => {
+      cb.checked = selectAll;
+      cb.indeterminate = false;
+    });
+    this.updateStageTreeCount(cbName, countBadgeId);
+  },
+
   openInvitePUUserModal: async function() {
     const pu = this.getCurrentPU();
     if (!pu) {
@@ -1193,22 +1464,12 @@ const AdminPortal = {
 
     this.generateRandomOTP('invite-user-otp');
 
-    const rolesContainer = document.getElementById('invite-roles-checkboxes');
-    if (rolesContainer) {
-      rolesContainer.innerHTML = `
-        <div class="flex items-center space-x-2 text-gray-400 p-2 text-xs">
+    const treeContainer = document.getElementById('invite-stages-tree');
+    if (treeContainer) {
+      treeContainer.innerHTML = `
+        <div class="flex items-center space-x-2 text-gray-400 p-4 text-xs">
           <div class="animate-spin rounded-full h-4 w-4 border-b-2 border-indigo-600"></div>
-          <span>Loading available roles...</span>
-        </div>
-      `;
-    }
-
-    const stagesContainer = document.getElementById('invite-stages-checkboxes');
-    if (stagesContainer) {
-      stagesContainer.innerHTML = `
-        <div class="flex items-center space-x-2 text-gray-400 p-2 text-xs">
-          <div class="animate-spin rounded-full h-4 w-4 border-b-2 border-indigo-600"></div>
-          <span>Loading pipeline stages...</span>
+          <span>Loading pipeline stages tree...</span>
         </div>
       `;
     }
@@ -1217,83 +1478,14 @@ const AdminPortal = {
     if (modal) modal.classList.remove('hidden');
 
     try {
-      const [respRoles, respStages] = await Promise.all([
-        AuthAPI.listRoles(pu.id),
-        AuthAPI.listPipelineStages(pu.id).catch(() => ({ stages: [] }))
-      ]);
-
-      const roles = (respRoles.roles || []).filter(r => r.role_key !== 'PUAdmin' && r.role_key !== 'puadmin' && r.role_key !== 'BUAdmin');
+      const respStages = await AuthAPI.listPipelineStages(pu.id).catch(() => ({ stages: [] }));
       const stages = respStages.stages || [];
-
-      if (rolesContainer) {
-        if (roles.length === 0) {
-          rolesContainer.innerHTML = `<p class="text-xs text-gray-400 italic">No roles configured for this PU.</p>`;
-        } else {
-          rolesContainer.innerHTML = roles.map(r => {
-            const roleName = r.role_key;
-            let icon = '🏷️';
-            if (roleName === 'PUAdmin') icon = '👑';
-            else if (roleName === 'InventoryAdmin') icon = '📦';
-            else if (roleName === 'PipelineAdmin') icon = '⚡';
-            else if (roleName === 'OpticalEngineer') icon = '🔬';
-            else if (roleName === 'QAInspector') icon = '🛡️';
-            else if (roleName === 'AssemblyOperator') icon = '🔧';
-
-            const isChecked = roleName === 'AssemblyOperator' || roleName === 'OpticalEngineer';
-
-            return `
-              <label class="flex items-start space-x-2.5 p-2 rounded-lg hover:bg-white transition-colors cursor-pointer border border-transparent hover:border-gray-200">
-                <input type="checkbox" name="invite-pu-role-checkbox" value="${r.role_key}" ${isChecked ? 'checked' : ''}
-                       class="mt-0.5 rounded text-indigo-600 focus:ring-indigo-500">
-                <div class="flex-1 text-xs">
-                  <div class="flex items-center space-x-1.5 font-bold text-gray-800">
-                    <span>${icon}</span>
-                    <span>${r.name}</span>
-                    <span class="text-[10px] text-gray-400 font-mono">(${r.role_key})</span>
-                    ${r.is_custom ? '<span class="text-[9px] bg-slate-200 text-slate-700 px-1 py-0.2 rounded font-semibold">Custom</span>' : ''}
-                  </div>
-                  <div class="text-[11px] text-gray-500 mt-0.5">${r.description || 'Standard line operation responsibility'}</div>
-                </div>
-              </label>
-            `;
-          }).join('');
-        }
-      }
-
-      if (stagesContainer) {
-        if (stages.length === 0) {
-          stagesContainer.innerHTML = `<p class="text-xs text-rose-500 italic">No pipeline stages found. Configure stages first.</p>`;
-        } else {
-          stagesContainer.innerHTML = stages.map((st, idx) => {
-            let label = `Stage ${st.sequence_num || 0}: ${st.name} (${st.stage_key})`;
-            if (st.is_subassembly) label = `2.${st.sequence_num || 'x'} Sub-Assembly: ${st.name} (${st.stage_key})`;
-            return `
-              <label class="flex items-center space-x-2 p-1.5 rounded hover:bg-white cursor-pointer border border-transparent hover:border-gray-200">
-                <input type="checkbox" name="invite-pu-stage-checkbox" value="${st.stage_key}" ${idx === 0 ? 'checked' : ''}
-                       class="rounded text-indigo-600 focus:ring-indigo-500">
-                <span class="text-xs font-semibold text-gray-800">${label}</span>
-              </label>
-            `;
-          }).join('');
-        }
-      }
+      this.renderStagesTree('invite-stages-tree', stages, 'invite-stage-cb', 'invite-selected-stages-count');
     } catch (err) {
-      if (rolesContainer) {
-        rolesContainer.innerHTML = `<p class="text-xs text-rose-500">Failed to load roles: ${err.message}</p>`;
+      if (treeContainer) {
+        treeContainer.innerHTML = `<p class="text-xs text-rose-500 p-2">Failed to load stages: ${err.message}</p>`;
       }
     }
-  },
-
-  toggleAllInviteStages: function() {
-    const cbs = document.querySelectorAll('input[name="invite-pu-stage-checkbox"]');
-    const allChecked = Array.from(cbs).every(cb => cb.checked);
-    cbs.forEach(cb => cb.checked = !allChecked);
-  },
-
-  toggleAllAddRoleStages: function() {
-    const cbs = document.querySelectorAll('input[name="add-role-stage-checkbox"]');
-    const allChecked = Array.from(cbs).every(cb => cb.checked);
-    cbs.forEach(cb => cb.checked = !allChecked);
   },
 
   submitInvitePUUser: async function(event) {
@@ -1306,9 +1498,7 @@ const AdminPortal = {
 
     const email = (document.getElementById('invite-user-email')?.value || '').trim();
     const otp = (document.getElementById('invite-user-otp')?.value || '').trim();
-    const checkedBoxes = Array.from(document.querySelectorAll('input[name="invite-pu-role-checkbox"]:checked'));
-    const selectedRoles = checkedBoxes.map(cb => cb.value);
-    const checkedStages = Array.from(document.querySelectorAll('input[name="invite-pu-stage-checkbox"]:checked')).map(cb => cb.value);
+    const checkedStages = Array.from(document.querySelectorAll('input[name="invite-stage-cb"]:checked:not([data-is-parent="true"])')).map(cb => cb.value);
 
     const errEl = document.getElementById('invite-pu-error');
     if (errEl) errEl.classList.add('hidden');
@@ -1327,27 +1517,15 @@ const AdminPortal = {
       }
       return;
     }
-    if (selectedRoles.length === 0) {
-      if (errEl) {
-        errEl.textContent = 'Please assign at least one initial role to the user.';
-        errEl.classList.remove('hidden');
-      }
-      return;
-    }
     if (checkedStages.length === 0) {
       if (errEl) {
-        errEl.textContent = 'Please assign at least one workstation stage to the user.';
+        errEl.textContent = 'Please assign access to at least one unit in the production pipeline.';
         errEl.classList.remove('hidden');
       }
       return;
     }
 
-    const finalRoles = [];
-    selectedRoles.forEach(r => {
-      checkedStages.forEach(st => {
-        finalRoles.push(`${r}:${st}`);
-      });
-    });
+    const finalRoles = checkedStages.map(st => `Operator:${st}`);
 
     const submitBtn = event?.target?.querySelector('button[type="submit"]');
     if (submitBtn) {
@@ -1356,8 +1534,8 @@ const AdminPortal = {
     }
 
     try {
-      await AuthAPI.inviteUser(pu.id, email, otp, finalRoles);
-      showToast(`Invited ${email} with ${checkedStages.length} assigned stage(s). Share OTP: ${otp}`, 'success');
+      await AuthAPI.inviteUser(pu.id, email, otp, finalRoles, checkedStages);
+      showToast(`Invited ${email} with access to ${checkedStages.length} stage workstation(s). OTP: ${otp}`, 'success');
       this.closeAllModals();
       await this.refreshCurrentViews();
     } catch (err) {
@@ -1383,59 +1561,32 @@ const AdminPortal = {
 
     const targetUserIdInput = document.getElementById('target-user-role-id');
     const targetUserNameEl = document.getElementById('target-user-role-name');
-    const roleSelect = document.getElementById('select-role-to-add');
-    const stagesContainer = document.getElementById('add-role-stages-checkboxes');
+    const treeContainer = document.getElementById('add-role-stages-tree');
     const errEl = document.getElementById('add-role-error');
 
     if (targetUserIdInput) targetUserIdInput.value = userId;
-    if (targetUserNameEl) targetUserNameEl.textContent = userName || 'User';
+    if (targetUserNameEl) targetUserNameEl.textContent = userName || 'Member';
     if (errEl) errEl.classList.add('hidden');
 
-    if (roleSelect) {
-      roleSelect.innerHTML = `<option value="">Loading available roles...</option>`;
-    }
-    if (stagesContainer) {
-      stagesContainer.innerHTML = `<div class="p-2 text-xs text-gray-400">Loading pipeline stages...</div>`;
+    if (treeContainer) {
+      treeContainer.innerHTML = `
+        <div class="flex items-center space-x-2 text-gray-400 p-4 text-xs">
+          <div class="animate-spin rounded-full h-4 w-4 border-b-2 border-indigo-600"></div>
+          <span>Loading pipeline units...</span>
+        </div>
+      `;
     }
 
     const modal = document.getElementById('modal-add-user-role');
     if (modal) modal.classList.remove('hidden');
 
     try {
-      const [respRoles, respStages] = await Promise.all([
-        AuthAPI.listRoles(pu.id),
-        AuthAPI.listPipelineStages(pu.id).catch(() => ({ stages: [] }))
-      ]);
-
-      const roles = (respRoles.roles || []).filter(r => r.role_key !== 'PUAdmin' && r.role_key !== 'puadmin' && r.role_key !== 'BUAdmin');
+      const respStages = await AuthAPI.listPipelineStages(pu.id).catch(() => ({ stages: [] }));
       const stages = respStages.stages || [];
-
-      if (roleSelect) {
-        roleSelect.innerHTML = roles.map(r => `
-          <option value="${r.role_key}">${r.name} (${r.role_key}) ${r.is_custom ? '— Custom' : ''}</option>
-        `).join('');
-      }
-
-      if (stagesContainer) {
-        if (stages.length === 0) {
-          stagesContainer.innerHTML = `<p class="text-xs text-rose-500 italic">No pipeline stages found.</p>`;
-        } else {
-          stagesContainer.innerHTML = stages.map((st, idx) => {
-            let label = `Stage ${st.sequence_num || 0}: ${st.name} (${st.stage_key})`;
-            if (st.is_subassembly) label = `2.${st.sequence_num || 'x'} Sub-Assembly: ${st.name} (${st.stage_key})`;
-            return `
-              <label class="flex items-center space-x-2 p-1.5 rounded hover:bg-white cursor-pointer border border-transparent hover:border-gray-200">
-                <input type="checkbox" name="add-role-stage-checkbox" value="${st.stage_key}" ${idx === 0 ? 'checked' : ''}
-                       class="rounded text-indigo-600 focus:ring-indigo-500">
-                <span class="text-xs font-semibold text-gray-800">${label}</span>
-              </label>
-            `;
-          }).join('');
-        }
-      }
+      this.renderStagesTree('add-role-stages-tree', stages, 'add-unit-cb', 'add-role-selected-count');
     } catch (err) {
-      if (roleSelect) {
-        roleSelect.innerHTML = `<option value="">Failed to load roles</option>`;
+      if (treeContainer) {
+        treeContainer.innerHTML = `<p class="text-xs text-rose-500 p-2">Failed to load units: ${err.message}</p>`;
       }
     }
   },
@@ -1449,21 +1600,20 @@ const AdminPortal = {
     }
 
     const userId = document.getElementById('target-user-role-id')?.value;
-    const role = document.getElementById('select-role-to-add')?.value;
-    const checkedStages = Array.from(document.querySelectorAll('input[name="add-role-stage-checkbox"]:checked')).map(cb => cb.value);
+    const checkedStages = Array.from(document.querySelectorAll('input[name="add-unit-cb"]:checked:not([data-is-parent="true"])')).map(cb => cb.value);
     const errEl = document.getElementById('add-role-error');
     if (errEl) errEl.classList.add('hidden');
 
-    if (!userId || !role) {
+    if (!userId) {
       if (errEl) {
-        errEl.textContent = 'Please select a role to assign.';
+        errEl.textContent = 'Invalid member selected.';
         errEl.classList.remove('hidden');
       }
       return;
     }
     if (checkedStages.length === 0) {
       if (errEl) {
-        errEl.textContent = 'Please assign at least one stage to this user.';
+        errEl.textContent = 'Please select at least one unit to assign.';
         errEl.classList.remove('hidden');
       }
       return;
@@ -1472,14 +1622,14 @@ const AdminPortal = {
     const submitBtn = event?.target?.querySelector('button[type="submit"]');
     if (submitBtn) {
       submitBtn.disabled = true;
-      submitBtn.textContent = 'Granting...';
+      submitBtn.textContent = 'Saving...';
     }
 
     try {
       for (const st of checkedStages) {
-        await AuthAPI.addUserRole(pu.id, userId, `${role}:${st}`);
+        await AuthAPI.addUserRole(pu.id, userId, `Operator:${st}`);
       }
-      showToast(`Assigned role '${role}' for ${checkedStages.length} stage(s).`, 'success');
+      showToast(`Assigned ${checkedStages.length} unit(s) to member.`, 'success');
       this.closeAllModals();
       await this.refreshCurrentViews();
     } catch (err) {
@@ -1487,11 +1637,11 @@ const AdminPortal = {
         errEl.textContent = err.message;
         errEl.classList.remove('hidden');
       }
-      showToast('Failed to assign role: ' + err.message, 'error');
+      showToast('Failed to assign units: ' + err.message, 'error');
     } finally {
       if (submitBtn) {
         submitBtn.disabled = false;
-        submitBtn.textContent = 'Grant Role';
+        submitBtn.textContent = 'Save Unit Assignments';
       }
     }
   },
@@ -1506,16 +1656,17 @@ const AdminPortal = {
       return;
     }
 
-    if (!confirm(`Are you sure you want to remove role '${role}' from this user in this Production Unit?`)) {
+    const unitDisplay = role.includes(':') ? role.split(':').slice(1).join(':') : role;
+    if (!confirm(`Are you sure you want to remove access to unit '${unitDisplay}' for this member?`)) {
       return;
     }
 
     try {
       await AuthAPI.removeUserRole(puId, userId, role);
-      showToast(`Role '${role}' removed successfully.`, 'success');
+      showToast(`Unit '${unitDisplay}' access removed successfully.`, 'success');
       await this.refreshCurrentViews();
     } catch (err) {
-      showToast('Failed to remove role: ' + err.message, 'error');
+      showToast('Failed to remove unit: ' + err.message, 'error');
     }
   },
 
