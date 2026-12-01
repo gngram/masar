@@ -23,6 +23,16 @@
 
 ## Quickstart
 
+### With Ubuntu (Recommended):
+See [SETUP_UBUNTU.md](SETUP_UBUNTU.md) for full instructions, or run:
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+source scripts/dev_env.sh
+migrate
+run          # Starts Django on 0.0.0.0:8080
+```
+
 ### With Nix Shell:
 ```bash
 nix-shell
@@ -31,14 +41,14 @@ run          # Starts Django on 0.0.0.0:8080
 
 ### Direct Python:
 ```bash
-python3 manage.py migrate
-python3 manage.py runserver 0.0.0.0:8080
+.venv/bin/python manage.py migrate
+.venv/bin/python manage.py runserver 0.0.0.0:8080
 ```
 
 Access the portal at `http://localhost:8080/`.
 
 ### Run Test Suite:
 ```bash
-python3 manage.py test
-python3 scripts/verify_system.py
+.venv/bin/python manage.py test
+.venv/bin/python scripts/verify_system.py
 ```

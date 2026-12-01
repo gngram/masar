@@ -1,0 +1,6 @@
+# Runtime dependencies for Masar (Python 3.12+ / Ubuntu 24.04+ & 26.04)
+# Translated from shell.nix; Django >=5.2.9 supports Python 3.14.
+Django>=5.2.9,<6.0
+djangorestframework>=3.15.2,<4.0
+django-cors-headers>=4.6.0,<5.0
+bcrypt>=4.2.0,<6.0

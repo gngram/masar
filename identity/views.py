@@ -1,6 +1,6 @@
 import uuid
 from django.utils import timezone
-from django.db import models
+from django.db import models, transaction
 from django.http import JsonResponse
 from rest_framework.views import APIView
 from rest_framework import status
@@ -218,6 +218,72 @@ class DedicatedProductionUnitsView(APIView):
         }, status=status.HTTP_201_CREATED)
 
 class ProductionUnitDetailView(APIView):
+    def get(self, request, pu_id):
+        pu = ProductionUnit.objects.filter(id=pu_id).first()
+        if not pu:
+            return JsonResponse({"error": "Production unit not found"}, status=status.HTTP_404_NOT_FOUND)
+        return JsonResponse({
+            "id": str(pu.id),
+            "code": pu.code,
+            "name": pu.name,
+            "description": pu.description,
+            "created_at": pu.created_at.isoformat(),
+        })
+
+    def _update_pu(self, request, pu_id, partial=False):
+        pu = ProductionUnit.objects.filter(id=pu_id).first()
+        if not pu:
+            return JsonResponse({"error": "Production unit not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        has_code = 'code' in request.data
+        has_name = 'name' in request.data
+        has_desc = 'description' in request.data
+
+        if not partial:
+            new_code = str(request.data.get('code', '')).strip()
+            new_name = str(request.data.get('name', '')).strip()
+            if not new_code or not new_name:
+                return JsonResponse({"error": "Code and name are required"}, status=status.HTTP_400_BAD_REQUEST)
+        else:
+            new_code = str(request.data.get('code', '')).strip() if has_code else pu.code
+            new_name = str(request.data.get('name', '')).strip() if has_name else pu.name
+            if has_code and not new_code:
+                return JsonResponse({"error": "Code cannot be empty"}, status=status.HTTP_400_BAD_REQUEST)
+            if has_name and not new_name:
+                return JsonResponse({"error": "Name cannot be empty"}, status=status.HTTP_400_BAD_REQUEST)
+
+        if len(new_code) > 64:
+            return JsonResponse({"error": "Production unit code cannot exceed 64 characters"}, status=status.HTTP_400_BAD_REQUEST)
+        if len(new_name) > 255:
+            return JsonResponse({"error": "Production unit name cannot exceed 255 characters"}, status=status.HTTP_400_BAD_REQUEST)
+
+        if ProductionUnit.objects.filter(code__iexact=new_code).exclude(id=pu.id).exists():
+            return JsonResponse(
+                {"error": f"Production unit code '{new_code}' is already in use"},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        with transaction.atomic():
+            pu.code = new_code
+            pu.name = new_name
+            if has_desc:
+                pu.description = str(request.data.get('description', '')).strip()
+            pu.save(update_fields=['code', 'name', 'description'])
+
+        return JsonResponse({
+            "id": str(pu.id),
+            "code": pu.code,
+            "name": pu.name,
+            "description": pu.description,
+            "created_at": pu.created_at.isoformat(),
+        })
+
+    def put(self, request, pu_id):
+        return self._update_pu(request, pu_id, partial=False)
+
+    def patch(self, request, pu_id):
+        return self._update_pu(request, pu_id, partial=True)
+
     def delete(self, request, pu_id):
         ProductionUnit.objects.filter(id=pu_id).delete()
         return JsonResponse({"message": "Production unit deleted successfully"})

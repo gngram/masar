@@ -39,7 +39,7 @@ const AdminPortal = {
     });
   },
 
-  render: function() {
+  render: async function() {
     const token = AuthState.getToken();
     const isServerAdmin = AuthState.isServerAdmin();
     const currentPath = window.location.pathname.split('/').pop() || 'index.html';
@@ -728,11 +728,17 @@ const AdminPortal = {
                   <span class="font-mono text-xs font-bold px-2.5 py-1 rounded bg-slate-900 text-emerald-300 tracking-wider">
                     ${pu.code}
                   </span>
-                  <!-- User Count Badge and Delete Button -->
+                  <!-- User Count Badge, Edit and Delete Buttons -->
                   <div class="flex items-center space-x-1.5">
                     <span class="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                       👥 ${pu.user_count || 0} ${pu.user_count === 1 ? 'User' : 'Users'}
                     </span>
+                    <button type="button"
+                            onclick="event.stopPropagation(); AdminPortal.openEditPUModal('${pu.id}')"
+                            class="p-1 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors"
+                            title="Edit Production Unit (Rename / Change ID)">
+                      ✏️
+                    </button>
                     <button type="button"
                             onclick="event.stopPropagation(); AdminPortal.openDeletePUModal('${pu.id}')"
                             class="p-1 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
@@ -995,6 +1001,9 @@ const AdminPortal = {
             </div>
 
             <div class="flex items-center space-x-2">
+              <button type="button" onclick="AdminPortal.openEditPUModal('${pu.id}')" class="px-3 py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded text-xs font-bold flex items-center space-x-1 shadow-sm transition-all" title="Edit Production Unit Name or ID">
+                <span>✏️</span><span>Edit Unit</span>
+              </button>
               <a href="settings.html?pu=${encodeURIComponent(pu.id)}" class="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded text-xs font-bold flex items-center space-x-1.5 shadow-sm transition-all" title="Customize BoM components and units">
                 <span>⚙️</span><span>Customize BoM & Units</span>
               </a>
@@ -1152,10 +1161,104 @@ const AdminPortal = {
       showToast(`Production unit '${name}' created successfully!`, 'success');
       this.closeAllModals();
       this.loadProductionUnits();
+      if (window.MasarLayout && typeof MasarLayout.loadProductionUnits === 'function') {
+        MasarLayout.loadProductionUnits();
+      }
     } catch (err) {
       if (errEl) {
         errEl.textContent = err.message;
         errEl.classList.remove('hidden');
+      }
+    }
+  },
+
+  openEditPUModal: function(id) {
+    const pu = (this.productionUnits || []).find(b => b.id === id)
+      || (this.selectedPU && this.selectedPU.id === id ? this.selectedPU : null)
+      || (this.myProductionUnits || []).find(b => b.id === id);
+    if (!pu) {
+      showToast('Production unit not found', 'error');
+      return;
+    }
+
+    const modal = document.getElementById('modal-edit-pu');
+    const idEl = document.getElementById('edit-pu-id');
+    const codeEl = document.getElementById('edit-pu-code');
+    const nameEl = document.getElementById('edit-pu-name');
+    const descEl = document.getElementById('edit-pu-desc');
+    const errEl = document.getElementById('edit-pu-error');
+
+    if (idEl) idEl.value = pu.id;
+    if (codeEl) codeEl.value = pu.code || '';
+    if (nameEl) nameEl.value = pu.name || '';
+    if (descEl) descEl.value = pu.description || '';
+    if (errEl) errEl.classList.add('hidden');
+    if (modal) modal.classList.remove('hidden');
+    if (codeEl) codeEl.focus();
+  },
+
+  submitEditPU: async function(e) {
+    if (e) e.preventDefault();
+    const idEl = document.getElementById('edit-pu-id');
+    const codeEl = document.getElementById('edit-pu-code');
+    const nameEl = document.getElementById('edit-pu-name');
+    const descEl = document.getElementById('edit-pu-desc');
+    const errEl = document.getElementById('edit-pu-error');
+    const submitBtn = document.getElementById('edit-pu-submit-btn');
+
+    const puId = idEl ? idEl.value.trim() : '';
+    const code = codeEl ? codeEl.value.trim() : '';
+    const name = nameEl ? nameEl.value.trim() : '';
+    const desc = descEl ? descEl.value.trim() : '';
+
+    if (!puId || !code || !name) {
+      if (errEl) {
+        errEl.textContent = 'Please specify both production unit ID / code and name.';
+        errEl.classList.remove('hidden');
+      }
+      return;
+    }
+
+    if (errEl) errEl.classList.add('hidden');
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Saving...';
+    }
+
+    try {
+      const updated = await AuthAPI.updateProductionUnit(puId, code, name, desc);
+      showToast(`Production unit updated to '${updated.code} - ${updated.name}'.`, 'success');
+      this.closeAllModals();
+
+      // Keep local caches and sessionStorage in sync
+      if (Array.isArray(this.productionUnits)) {
+        this.productionUnits = this.productionUnits.map(p => (p.id === puId ? { ...p, ...updated } : p));
+      }
+      if (Array.isArray(this.myProductionUnits)) {
+        this.myProductionUnits = this.myProductionUnits.map(p => (p.id === puId ? { ...p, ...updated } : p));
+      }
+
+      if (this.selectedPU && this.selectedPU.id === puId) {
+        this.selectedPU = { ...this.selectedPU, ...updated };
+        this._setStoredPU(this.selectedPU);
+        await this.loadPUUsers(this.selectedPU);
+      } else {
+        await this.loadProductionUnits();
+      }
+
+      if (window.MasarLayout && typeof MasarLayout.loadProductionUnits === 'function') {
+        MasarLayout.loadProductionUnits();
+      }
+    } catch (err) {
+      if (errEl) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
+      }
+      showToast('Update failed: ' + err.message, 'error');
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Save Changes';
       }
     }
   },
@@ -1760,7 +1863,7 @@ const AdminPortal = {
 
   closeAllModals: function() {
     [
-      'modal-add-org', 'modal-add-pu', 'modal-add-bu', 'modal-add-pu-admin', 'modal-add-bu-admin',
+      'modal-add-org', 'modal-add-pu', 'modal-edit-pu', 'modal-add-bu', 'modal-add-pu-admin', 'modal-add-bu-admin',
       'modal-confirm-delete', 'modal-invite-pu-user', 'modal-add-user-role'
     ].forEach(id => {
       const el = document.getElementById(id);
@@ -1769,7 +1872,7 @@ const AdminPortal = {
 
     // Reset error messages and fields
     [
-      'new-org-error', 'new-pu-error', 'new-bu-error', 'new-admin-error', 'confirm-delete-error',
+      'new-org-error', 'new-pu-error', 'edit-pu-error', 'new-bu-error', 'new-admin-error', 'confirm-delete-error',
       'invite-pu-error', 'add-role-error'
     ].forEach(id => {
       const el = document.getElementById(id);

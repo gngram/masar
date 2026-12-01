@@ -239,6 +239,10 @@ const AuthAPI = {
     method: 'POST',
     body: { code, name, description }
   }),
+  updateProductionUnit: (puId, code, name, description) => apiFetch(`/auth/production-units/${puId}`, {
+    method: 'PUT',
+    body: { code, name, description }
+  }),
   deleteProductionUnit: (puId) => apiFetch(`/auth/production-units/${puId}`, {
     method: 'DELETE'
   }),

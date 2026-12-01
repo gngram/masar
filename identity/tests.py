@@ -440,5 +440,88 @@ class IdentityTests(TestCase):
         keys = [r['role_key'] for r in res.json()['roles']]
         self.assertNotIn('FIBER_TECHNICIAN', keys)
 
+    def test_production_unit_update_rename_and_change_code(self):
+        # Create linked traceability & stage records to confirm they stay linked after edit
+        stage = PipelineStage.objects.create(
+            production_unit=self.pu,
+            stage_key='RECEIVE',
+            name='Receive',
+            sequence_num=1,
+        )
+        prod = StageFinishedProduct.objects.create(
+            production_unit=self.pu,
+            stage_key='RECEIVE',
+            serial_number='SN-PU-EDIT-001',
+            product_code='OPT-01',
+            product_name='Laser Module',
+            created_by='tester',
+        )
+
+        # GET detail
+        res_get = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}')
+        self.assertEqual(res_get.status_code, 200)
+        self.assertEqual(res_get.json()['code'], 'PU_01')
+
+        # PUT rename + change code + description
+        res_put = self.client.put(
+            f'/api/v1/auth/production-units/{self.pu.id}',
+            {'code': 'PU_QKD_NEW', 'name': 'QKD Renamed', 'description': 'Updated QKD line'},
+            content_type='application/json',
+        )
+        self.assertEqual(res_put.status_code, 200)
+        data = res_put.json()
+        self.assertEqual(data['id'], str(self.pu.id))
+        self.assertEqual(data['code'], 'PU_QKD_NEW')
+        self.assertEqual(data['name'], 'QKD Renamed')
+        self.assertEqual(data['description'], 'Updated QKD line')
+
+        # Verify persisted & linked records intact
+        self.pu.refresh_from_db()
+        self.assertEqual(self.pu.code, 'PU_QKD_NEW')
+        self.assertEqual(self.pu.name, 'QKD Renamed')
+        self.assertEqual(PipelineStage.objects.get(id=stage.id).production_unit_id, self.pu.id)
+        self.assertEqual(StageFinishedProduct.objects.get(id=prod.id).production_unit_id, self.pu.id)
+        self.assertTrue(UserRole.objects.filter(user=self.user, production_unit=self.pu).exists())
+
+        # PATCH partial update (name only)
+        res_patch = self.client.patch(
+            f'/api/v1/auth/production-units/{self.pu.id}',
+            {'name': 'QKD Patched'},
+            content_type='application/json',
+        )
+        self.assertEqual(res_patch.status_code, 200)
+        self.assertEqual(res_patch.json()['code'], 'PU_QKD_NEW')
+        self.assertEqual(res_patch.json()['name'], 'QKD Patched')
+
+    def test_production_unit_update_validation_and_conflict(self):
+        other_pu = ProductionUnit.objects.create(code='PU_OTHER', name='Other Unit')
+
+        # Empty code/name rejected (400)
+        res_empty = self.client.put(
+            f'/api/v1/auth/production-units/{self.pu.id}',
+            {'code': '   ', 'name': 'Valid Name'},
+            content_type='application/json',
+        )
+        self.assertEqual(res_empty.status_code, 400)
+
+        # Duplicate code (case-insensitive) rejected (409)
+        res_dup = self.client.put(
+            f'/api/v1/auth/production-units/{self.pu.id}',
+            {'code': 'pu_other', 'name': 'Conflict Unit'},
+            content_type='application/json',
+        )
+        self.assertEqual(res_dup.status_code, 409)
+        self.assertEqual(other_pu.code, 'PU_OTHER')
+
+        # Unknown PU returns 404
+        import uuid
+        res_404 = self.client.put(
+            f'/api/v1/auth/production-units/{uuid.uuid4()}',
+            {'code': 'PU_X', 'name': 'Missing'},
+            content_type='application/json',
+        )
+        self.assertEqual(res_404.status_code, 404)
+
+
 
 
