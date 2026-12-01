@@ -1,5 +1,5 @@
 from django.test import TestCase, Client
-from stock.models import StockItem, StockLocation
+from stock.models import StockItem
 
 class StockTests(TestCase):
     def setUp(self):

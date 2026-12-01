@@ -12,18 +12,21 @@ ALLOWED_HOSTS = ['*']
 DATA_DIR = os.environ.get('DATA_DIR', os.path.join(BASE_DIR, 'data'))
 os.makedirs(DATA_DIR, exist_ok=True)
 
+# Ensure default SQLite database is copied to data directory if not present
+default_db_source = os.path.join(BASE_DIR, 'customization', 'defaults', 'masar_default.db')
+target_db_path = os.path.join(DATA_DIR, 'masar.db')
+if not os.path.exists(target_db_path) and os.path.exists(default_db_source):
+    import shutil
+    shutil.copyfile(default_db_source, target_db_path)
+
 INSTALLED_APPS = [
     'django.contrib.contenttypes',
-    'django.contrib.auth',
-    'django.contrib.sessions',
-    'django.contrib.messages',
-    'django.contrib.staticfiles',
     
     # Third-party apps
     'corsheaders',
     'rest_framework',
 
-    # Masar & InvenTree Core Apps
+    # Masar Core Apps
     'identity',
     'part',
     'stock',
@@ -36,25 +39,12 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
-    'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'masar_backend.middleware.MasarAuthMiddleware',
 ]
 
 ROOT_URLCONF = 'masar_backend.urls'
 
-TEMPLATES = [
-    {
-        'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [os.path.join(BASE_DIR, 'web')],
-        'APP_DIRS': True,
-        'OPTIONS': {
-            'context_processors': [
-                'django.template.context_processors.request',
-            ],
-        },
-    },
-]
 
 WSGI_APPLICATION = 'masar_backend.wsgi.application'
 
@@ -70,10 +60,6 @@ TIME_ZONE = 'UTC'
 USE_I18N = True
 USE_TZ = True
 
-STATIC_URL = '/static/'
-STATICFILES_DIRS = [
-    os.path.join(BASE_DIR, 'web'),
-]
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 

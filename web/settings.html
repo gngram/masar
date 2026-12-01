@@ -46,44 +46,60 @@
     <div class="text-xs text-gray-500 mb-4 flex items-center space-x-2">
       <a href="index.html" class="hover:text-indigo-600 font-medium">Masar Hub</a>
       <span>/</span>
-      <span class="font-semibold text-gray-800 uppercase tracking-wider text-[11px]">
-        MASAR CUSTOMIZATION
+      <span id="breadcrumb-pu-name" class="font-semibold text-gray-800 uppercase tracking-wider text-[11px]">
+        Production Unit Customization
       </span>
     </div>
 
-    <!-- Title & Controls Header -->
+    <!-- Title & Controls Header with Production Unit Selector -->
     <div class="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm mb-6 flex flex-wrap justify-between items-center gap-4">
       <div>
-        <h1 class="text-lg font-bold text-gray-900 flex items-center space-x-2">
-          <span>⚙️</span>
-          <span>Masar Customization</span>
-        </h1>
-        <p class="text-xs text-gray-500 mt-1 max-w-2xl">
-          Manage the global Bill of Materials (BoM) components superset and component properties superset, and customize input materials, output products, and tracked properties for every pipeline stage and build sub-assembly unit.
+        <div class="flex items-center space-x-2.5 mb-1">
+          <span class="text-2xl">🏭</span>
+          <h1 id="pu-customization-title" class="text-lg font-bold text-gray-900">
+            Production Unit Customization
+          </h1>
+          <span id="pu-customization-badge" class="font-mono text-xs font-bold px-2.5 py-0.5 rounded bg-slate-900 text-emerald-300">
+            Loading Line...
+          </span>
+        </div>
+        <p id="pu-customization-desc" class="text-xs text-gray-500 max-w-2xl">
+          Customize the Bill of Materials (BoM) components and stage/sub-assembly units for this production facility.
         </p>
       </div>
       <div class="flex items-center space-x-3 text-xs">
-        <span class="font-mono bg-slate-100 text-slate-700 px-3 py-1 rounded-lg border border-slate-200 font-bold">
-          Engine: Python Django 5.2
-        </span>
+        <div class="flex items-center space-x-1.5 bg-slate-50 border border-gray-200 rounded-xl px-3 py-1.5">
+          <label for="pu-switcher-select" class="font-bold text-gray-600 text-[11px] uppercase">Active Line:</label>
+          <select id="pu-switcher-select" onchange="onSwitchProductionUnit(this.value)" class="bg-transparent font-bold text-indigo-700 text-xs focus:outline-none">
+            <option value="">Loading production lines...</option>
+          </select>
+        </div>
         <button onclick="loadSettings()" class="px-3.5 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg font-semibold transition-colors flex items-center space-x-1">
           <span>↻</span><span>Refresh</span>
         </button>
       </div>
     </div>
 
-    <!-- Customization Tabs -->
-    <div class="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden mb-6">
-      <div class="inventree-tabs border-b border-gray-200 bg-gray-50/50">
-        <button id="tab-btn-bom" onclick="switchSettingsTab('bom')" class="inventree-tab-btn active">
-          <span>📦</span><span>Master BoM & Component Properties</span>
+    <!-- Customization Vertical Tabs -->
+    <div class="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden mb-6 flex flex-col md:flex-row">
+      <!-- Left Vertical Tab Navigation Column -->
+      <aside class="w-full md:w-64 border-b md:border-b-0 md:border-r border-gray-200 bg-slate-50/80 p-4 space-y-2 flex-shrink-0">
+        <div class="text-[10px] uppercase font-bold text-gray-400 tracking-wider px-3 py-1">
+          Customization Units
+        </div>
+        <button id="tab-btn-bom" onclick="switchSettingsTab('bom')"
+                class="masar-tab-btn-v active w-full px-4 py-3 rounded-xl text-xs font-bold text-left flex items-center space-x-2 transition-all">
+          <span class="text-base">🧩</span>
+          <span class="flex-1">BoM Components & Properties</span>
         </button>
-        <button id="tab-btn-stages" onclick="switchSettingsTab('stages')" class="inventree-tab-btn">
-          <span>🏭</span><span>Stage & Sub-Assembly Customization</span>
+        <button id="tab-btn-stages" onclick="switchSettingsTab('stages')"
+                class="masar-tab-btn-v w-full px-4 py-3 rounded-xl text-xs font-bold text-left flex items-center space-x-2 transition-all">
+          <span class="text-base">🏭</span>
+          <span class="flex-1">Stages & Sub-Assembly Units</span>
         </button>
-      </div>
+      </aside>
 
-      <div class="p-6">
+      <div class="flex-1 p-6 min-w-0">
         <!-- 1. Master BoM & Component Properties Tab -->
         <div id="tab-pane-bom" class="space-y-8">
           <!-- Section 1: Master Bill of Materials (BoM Components Superset) -->
@@ -92,10 +108,10 @@
               <div>
                 <h3 class="text-sm font-bold text-gray-900 flex items-center space-x-2">
                   <span>🧩</span>
-                  <span>Master Bill of Materials (Components Superset)</span>
+                  <span id="bom-section-title">Production Unit BoM Components</span>
                 </h3>
                 <p class="text-xs text-gray-500 mt-0.5">
-                  Universal catalog of trackable components common across all manufacturing stages.
+                  Trackable input materials and components configured for this manufacturing unit.
                 </p>
               </div>
               <div class="flex items-center space-x-3 text-xs">
@@ -246,7 +262,7 @@
                   <span>←</span><span>High-Level Stages</span>
                 </button>
                 <span>/</span>
-                <span class="font-bold text-gray-800 uppercase tracking-wider text-[11px]">
+                <span id="build-view-breadcrumb-title" class="font-bold text-gray-800 uppercase tracking-wider text-[11px]">
                   Build Unit (Level 1: Sub-Assemblies &amp; Assemblies)
                 </span>
               </div>
@@ -255,15 +271,20 @@
                 <div>
                   <h3 class="text-sm font-bold text-gray-900 flex items-center space-x-2">
                     <span>⚙️</span>
-                    <span>Build Stage: Sub-Assemblies &amp; Assemblies</span>
+                    <span id="build-view-header-title">Build Stage: Sub-Assemblies &amp; Assemblies</span>
                   </h3>
-                  <p class="text-xs text-gray-500 mt-0.5">
+                  <p class="text-xs text-gray-500 mt-0.5" id="build-view-header-subtitle">
                     Sub-assembly and assembly units operating under Build. Click any card to customize its individual inputs, output product, and tracked properties.
                   </p>
                 </div>
-                <button onclick="openAddStagePage('subassembly')" class="px-3.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-lg text-xs flex items-center space-x-1.5 shadow-sm transition-colors">
-                  <span>+</span><span>Define Sub-Assembly Unit</span>
-                </button>
+                <div class="flex items-center space-x-2">
+                  <button id="btn-customize-top-build" type="button" onclick="customizeTopLevelBuildUnit()" class="px-3.5 py-1.5 bg-slate-700 hover:bg-slate-800 text-white font-bold rounded-lg text-xs flex items-center space-x-1.5 shadow-sm transition-colors" title="Customize Top-Level Build Stage (Naming, Coding, Order, Properties)">
+                    <span>✏️</span><span>Customize Top-Level Build Unit</span>
+                  </button>
+                  <button type="button" onclick="openAddStagePage('subassembly')" class="px-3.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-lg text-xs flex items-center space-x-1.5 shadow-sm transition-colors">
+                    <span>+</span><span>Define Sub-Assembly Unit</span>
+                  </button>
+                </div>
               </div>
 
               <!-- Build Sub-Assemblies 3-Column Grid -->
@@ -321,20 +342,22 @@
 
                   <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
                     <div>
-                      <label class="block font-semibold text-gray-700 mb-1">Stage Type</label>
-                      <select id="stage-type-input" onchange="toggleStageTypeUI(this.value)" class="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none font-semibold">
-                        <option value="pipeline">High-Level Pipeline Stage</option>
-                        <option value="subassembly">Build Sub-Assembly Unit</option>
+                      <label class="block font-semibold text-gray-700 mb-1">
+                        Classification <span class="text-rose-500">*</span>
+                      </label>
+                      <select id="unit-category-input" onchange="handleUnitCategoryChange(this.value)" class="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none font-bold text-gray-800">
+                        <option value="GROUP">🏛️ Group</option>
+                        <option value="UNIT">⚙️ Unit</option>
                       </select>
                     </div>
                     <div>
                       <label class="block font-semibold text-gray-700 mb-1">Sequence Order</label>
-                      <input type="number" id="stage-sequence-input" min="1" max="999" value="10" required class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                      <input type="number" id="stage-sequence-input" min="1" max="999" value="10" required class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none font-mono">
                     </div>
-                    <div>
-                      <label class="block font-semibold text-gray-700 mb-1">Parent Stage</label>
-                      <select id="stage-parent-input" class="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none">
-                        <option value="">(None / Root High-Level Stage)</option>
+                    <div id="stage-parent-container" class="hidden">
+                      <label class="block font-semibold text-gray-700 mb-1">Parent Group <span class="text-gray-400 font-normal">(Optional)</span></label>
+                      <select id="stage-parent-input" onchange="handleParentGroupChange(this.value)" class="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                        <option value="">-- None (Standalone Unit) --</option>
                       </select>
                     </div>
                   </div>
@@ -345,8 +368,39 @@
                   </div>
                 </div>
 
+                <!-- Notice: High-Level Group Unit Constraint (No inputs, outputs, or properties) -->
+                <div id="parent-unit-notice" class="hidden bg-amber-50 border-2 border-amber-300 rounded-xl p-4 text-xs text-amber-900 space-y-1.5 shadow-xs">
+                  <div class="flex items-center space-x-2 font-bold text-amber-900 text-sm">
+                    <span class="text-lg">🏛️</span>
+                    <span>High-Level Group Unit Notice:</span>
+                  </div>
+                  <p class="text-[11px] text-amber-800 leading-relaxed">
+                    This unit is configured as a <strong>High-Level Group Unit</strong>—a group of units grouped together (e.g. <strong>Inventory</strong> grouping multiple intake and storage units; or <strong>Sub-Assemblies</strong> grouping multiple modular sub-assemblies).
+                    <strong>The group will not have any spec to track inputs, outputs, or properties. It is purely units grouped together.</strong>
+                    All manufacturing work, BoM inputs, outputs, property tracking specifications, and operational tools are defined directly in the constituent units.
+                  </p>
+                </div>
+
+                <!-- Constituent Units in this Group (Group Members) -->
+                <div id="group-members-section" class="hidden bg-white border-2 border-amber-200 rounded-xl p-5 space-y-3 shadow-xs text-xs">
+                  <div class="flex items-center justify-between border-b border-amber-100 pb-2.5">
+                    <div>
+                      <h4 class="font-bold text-gray-900 text-xs flex items-center space-x-1.5">
+                        <span>🧩</span><span>Constituent Units in this Group</span>
+                      </h4>
+                      <p class="text-[11px] text-gray-500 mt-0.5">The operational units grouped together inside this high-level group container.</p>
+                    </div>
+                    <button type="button" onclick="handleAddUnitIntoCurrentGroup()" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold shadow-xs transition-colors flex items-center space-x-1">
+                      <span>➕</span><span>Add Unit into this Group</span>
+                    </button>
+                  </div>
+                  <div id="group-members-list" class="space-y-2">
+                    <!-- Populated dynamically -->
+                  </div>
+                </div>
+
                 <!-- Section: Input Materials (from BoM Superset) -->
-                <div class="bg-white border border-gray-200 rounded-xl p-5 space-y-4 shadow-sm text-xs">
+                <div class="bg-white border border-gray-200 rounded-xl p-5 space-y-4 shadow-sm text-xs" id="stage-inputs-section">
                   <div class="flex items-center justify-between border-b border-gray-100 pb-3">
                     <div>
                       <h4 class="font-bold text-gray-900 text-xs flex items-center space-x-1.5">
@@ -359,15 +413,77 @@
                     </span>
                   </div>
 
-                  <div class="flex flex-wrap md:flex-nowrap gap-2 items-center bg-slate-50 p-3 rounded-xl border border-slate-200">
-                    <select id="stage-new-input-comp" class="flex-1 px-3 py-2 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none text-xs">
-                      <option value="">-- Select Master BoM Component --</option>
-                    </select>
-                    <input type="number" id="stage-new-input-qty" min="0.01" step="any" value="1" placeholder="Qty" class="w-24 px-3 py-2 border border-gray-300 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none">
-                    <input type="text" id="stage-new-input-unit" value="pcs" placeholder="Unit" class="w-24 px-3 py-2 border border-gray-300 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none">
-                    <button type="button" onclick="addStageInputMaterial()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-xs transition-colors shrink-0 shadow-sm flex items-center space-x-1">
-                      <span>+</span><span>Add Material</span>
-                    </button>
+                  <!-- Searchable Multi-Select Input Materials Bar -->
+                  <div class="flex flex-wrap md:flex-nowrap gap-2 items-start bg-slate-50 p-3 rounded-xl border border-slate-200 relative">
+                    <!-- Searchable Multi-Select Dropdown Container -->
+                    <div class="relative flex-1 min-w-[280px]" id="stage-input-multiselect-container">
+                      <button type="button" id="stage-input-multiselect-trigger" onclick="toggleInputDropdown(event)"
+                              class="w-full flex items-center justify-between px-3 py-2 border border-gray-300 rounded-lg bg-white hover:bg-slate-50 focus:ring-2 focus:ring-indigo-500 focus:outline-none text-xs font-medium text-left shadow-2xs transition-colors">
+                        <div class="flex items-center space-x-2 truncate min-w-0">
+                          <span class="text-indigo-600 shrink-0">📥</span>
+                          <span id="stage-input-trigger-label" class="text-gray-700 truncate font-semibold">Select Input Components from BoM...</span>
+                        </div>
+                        <div class="flex items-center space-x-1.5 ml-2 shrink-0">
+                          <span id="stage-input-selected-count-badge" class="hidden px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700">0</span>
+                          <span id="stage-input-chevron" class="text-gray-400 text-[10px] transition-transform">▼</span>
+                        </div>
+                      </button>
+
+                      <!-- Dropdown Popover Panel -->
+                      <div id="stage-input-dropdown-panel" class="hidden absolute left-0 right-0 top-full mt-1 bg-white border border-gray-300 rounded-xl shadow-2xl z-50 p-3 space-y-2.5 text-xs max-w-full">
+                        <!-- Search / Filter Input -->
+                        <div class="relative">
+                          <span class="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-gray-400">🔍</span>
+                          <input type="text" id="stage-input-search-box" oninput="handleInputSearch(this.value)"
+                                 placeholder="Type to filter components by code or name..."
+                                 class="w-full pl-8 pr-7 py-1.5 border border-gray-300 rounded-lg text-xs bg-slate-50 focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                          <button type="button" onclick="clearInputSearch()" id="stage-input-clear-search-btn" class="hidden absolute inset-y-0 right-0 pr-2 flex items-center text-gray-400 hover:text-gray-600 font-bold text-xs" title="Clear filter">✕</button>
+                        </div>
+
+                        <!-- Toolbar: Select All / Clear / Counter -->
+                        <div class="flex items-center justify-between text-[11px] text-gray-500 border-b border-gray-100 pb-1.5">
+                          <div class="flex items-center space-x-2">
+                            <button type="button" onclick="selectAllFilteredInputs()" class="text-indigo-600 hover:text-indigo-800 font-semibold hover:underline">Select All Filtered</button>
+                            <span>•</span>
+                            <button type="button" onclick="clearAllSelectedInputs()" class="text-rose-600 hover:text-rose-800 font-semibold hover:underline">Deselect All</button>
+                          </div>
+                          <span id="stage-input-selection-summary" class="font-mono text-[10px] text-gray-400">0 of 0 selected</span>
+                        </div>
+
+                        <!-- Scrollable options list -->
+                        <div id="stage-input-options-list" class="max-h-56 overflow-y-auto space-y-1 divide-y divide-gray-50">
+                          <!-- Populated dynamically with checkboxes -->
+                        </div>
+
+                        <!-- Dropdown Footer Action -->
+                        <div class="pt-2 border-t border-gray-100 flex items-center justify-between">
+                          <span class="text-[11px] text-gray-400 italic">Select multiple to add together</span>
+                          <div class="flex items-center space-x-2">
+                            <button type="button" onclick="toggleInputDropdown(false)" class="px-2.5 py-1 text-gray-600 hover:text-gray-800 hover:bg-gray-100 rounded text-xs font-semibold">Done</button>
+                            <button type="button" onclick="addSelectedStageInputMaterials()" id="stage-input-add-btn" class="px-3 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-xs">
+                              + Add Selected (0)
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <!-- Hidden fallback select for backward compatibility -->
+                      <select id="stage-new-input-comp" class="hidden">
+                        <option value="">-- Select Master BoM Component --</option>
+                      </select>
+                    </div>
+
+                    <div class="flex items-center space-x-2 shrink-0">
+                      <div title="Default quantity for selected items">
+                        <input type="number" id="stage-new-input-qty" min="0.01" step="any" value="1" placeholder="Qty" class="w-20 px-3 py-2 border border-gray-300 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                      </div>
+                      <div title="Default unit">
+                        <input type="text" id="stage-new-input-unit" value="pcs" placeholder="Unit" class="w-20 px-3 py-2 border border-gray-300 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                      </div>
+                      <button type="button" onclick="addSelectedStageInputMaterials()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-xs transition-colors shrink-0 shadow-sm flex items-center space-x-1" title="Add Selected Materials">
+                        <span>+</span><span id="stage-input-main-add-btn-label">Add Material(s)</span>
+                      </button>
+                    </div>
                   </div>
 
                   <div id="stage-inputs-container" class="space-y-2 pt-1">
@@ -388,26 +504,197 @@
                   </p>
                 </div>
 
-                <!-- Section: Output Product (from BoM Superset) -->
+                <!-- Section: Yielded Output Products (Multiple outputs support) -->
                 <div class="bg-white border border-gray-200 rounded-xl p-5 space-y-3 shadow-sm text-xs" id="stage-output-section">
                   <div class="flex items-center justify-between border-b border-gray-100 pb-3">
                     <div>
                       <h4 class="font-bold text-gray-900 text-xs flex items-center space-x-1.5">
-                        <span>📤</span><span>Yielded Output Product (Selected from BoM Superset)</span>
+                        <span>📤</span><span>Yielded Output Products (Multiple Outputs Supported)</span>
                       </h4>
-                      <p class="text-[11px] text-gray-500 mt-0.5">Define the finished product or subassembly produced when completing this unit.</p>
+                      <p class="text-[11px] text-gray-500 mt-0.5">Define one or more finished products or subassemblies produced by this unit.</p>
                     </div>
-                    <span class="text-[11px] font-semibold text-purple-700 bg-purple-50 px-2 py-0.5 rounded border border-purple-200">
-                      Build Sub-Assembly Yield
+                    <span class="text-[11px] font-semibold text-purple-700 bg-purple-50 px-2 py-0.5 rounded border border-purple-200" id="stage-outputs-count-badge">
+                      0 Outputs Defined
                     </span>
                   </div>
-                  <select id="stage-output-comp" class="w-full px-3 py-2.5 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none text-xs font-medium">
-                    <option value="">-- (None / Intermediary stage without output component) --</option>
-                  </select>
+
+                  <!-- Add Output Form -->
+                  <div class="p-3 bg-purple-50/50 rounded-xl border border-purple-100 space-y-2">
+                    <label class="block text-[11px] font-bold text-gray-700 uppercase tracking-wider">+ Add Output Product</label>
+                    <div class="flex flex-wrap md:flex-nowrap gap-2 items-start relative">
+                      <!-- Searchable Multi-Select Dropdown Container -->
+                      <div class="relative flex-1 min-w-[280px]" id="stage-output-multiselect-container">
+                        <button type="button" id="stage-output-multiselect-trigger" onclick="toggleOutputDropdown(event)"
+                                class="w-full flex items-center justify-between px-3 py-2 border border-gray-300 rounded-lg bg-white hover:bg-slate-50 focus:ring-2 focus:ring-purple-500 focus:outline-none text-xs font-medium text-left shadow-2xs transition-colors">
+                          <div class="flex items-center space-x-2 truncate min-w-0">
+                            <span class="text-purple-600 shrink-0">📤</span>
+                            <span id="stage-output-trigger-label" class="text-gray-700 truncate font-semibold">Select Output Products from Master BoM...</span>
+                          </div>
+                          <div class="flex items-center space-x-1.5 ml-2 shrink-0">
+                            <span id="stage-output-selected-count-badge" class="hidden px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-700">0</span>
+                            <span id="stage-output-chevron" class="text-gray-400 text-[10px] transition-transform">▼</span>
+                          </div>
+                        </button>
+
+                        <!-- Dropdown Popover Panel -->
+                        <div id="stage-output-dropdown-panel" class="hidden absolute left-0 right-0 top-full mt-1 bg-white border border-gray-300 rounded-xl shadow-2xl z-50 p-3 space-y-2.5 text-xs max-w-full">
+                          <!-- Search Box -->
+                          <div class="relative">
+                            <span class="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-gray-400">🔍</span>
+                            <input type="text" id="stage-output-search-box" oninput="handleOutputSearch(this.value)"
+                                   placeholder="Type to filter output products by code or name..."
+                                   class="w-full pl-8 pr-7 py-1.5 border border-gray-300 rounded-lg text-xs bg-slate-50 focus:bg-white focus:ring-2 focus:ring-purple-500 focus:outline-none">
+                            <button type="button" onclick="clearOutputSearch()" id="stage-output-clear-search-btn" class="hidden absolute inset-y-0 right-0 pr-2 flex items-center text-gray-400 hover:text-gray-600 font-bold text-xs" title="Clear filter">✕</button>
+                          </div>
+
+                          <!-- Actions bar -->
+                          <div class="flex items-center justify-between text-[11px] text-gray-500 border-b border-gray-100 pb-1.5">
+                            <div class="flex items-center space-x-2">
+                              <button type="button" onclick="selectAllFilteredOutputs()" class="text-purple-600 hover:text-purple-800 font-semibold hover:underline">Select All Filtered</button>
+                              <span>•</span>
+                              <button type="button" onclick="clearAllSelectedOutputs()" class="text-rose-600 hover:text-rose-800 font-semibold hover:underline">Deselect All</button>
+                            </div>
+                            <span id="stage-output-selection-summary" class="font-mono text-[10px] text-gray-400">0 of 0 selected</span>
+                          </div>
+
+                          <!-- Scrollable options list -->
+                          <div id="stage-output-options-list" class="max-h-56 overflow-y-auto space-y-1 divide-y divide-gray-50">
+                            <!-- Populated dynamically with checkboxes -->
+                          </div>
+
+                          <!-- Dropdown Footer Action -->
+                          <div class="pt-2 border-t border-gray-100 flex items-center justify-between">
+                            <span class="text-[11px] text-gray-400 italic">Select multiple to add together</span>
+                            <div class="flex items-center space-x-2">
+                              <button type="button" onclick="toggleOutputDropdown(false)" class="px-2.5 py-1 text-gray-600 hover:text-gray-800 hover:bg-gray-100 rounded text-xs font-semibold">Done</button>
+                              <button type="button" onclick="addSelectedStageOutputItems()" id="stage-output-add-btn" class="px-3 py-1 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-bold shadow-xs">
+                                + Add Selected (0)
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <!-- Hidden fallback select for backward compatibility -->
+                        <select id="stage-output-comp" class="hidden">
+                          <option value="">-- Select Output Product from Master BoM --</option>
+                        </select>
+                      </div>
+
+                      <button type="button" onclick="addSelectedStageOutputItems()" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-lg text-xs shadow-xs transition-colors shrink-0 flex items-center space-x-1" title="Add Output Product">
+                        <span>+</span><span id="stage-output-main-add-btn-label">Add Output(s)</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Outputs List Table -->
+                  <div class="overflow-x-auto border border-gray-200 rounded-xl bg-white">
+                    <table class="w-full text-left border-collapse text-xs">
+                      <thead class="bg-gray-50 text-[10px] font-bold text-gray-600 uppercase border-b border-gray-200">
+                        <tr>
+                          <th class="py-2.5 px-3">Item Code</th>
+                          <th class="py-2.5 px-3">Product Name</th>
+                          <th class="py-2.5 px-3">Unit</th>
+                          <th class="py-2.5 px-3 text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody id="stage-output-items-tbody">
+                        <!-- Defined outputs rendered dynamically -->
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <!-- Section: Unit Operational Widgets -->
+                <div id="stage-widgets-section" class="bg-white border border-gray-200 rounded-xl p-5 space-y-4 shadow-sm text-xs">
+                  <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+                    <div>
+                      <h4 class="font-bold text-gray-900 text-xs flex items-center space-x-1.5">
+                        <span>🎛️</span><span>Unit Operational Widgets Deck</span>
+                      </h4>
+                      <p class="text-[11px] text-gray-500 mt-0.5">Enable and configure operational execution tools for operators on this workstation.</p>
+                    </div>
+                    <span class="text-[11px] font-mono text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200 font-bold" id="stage-widgets-count-badge">
+                      3 Widgets Active
+                    </span>
+                  </div>
+
+                  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <!-- Widget 1: Print Tag / Label Printer -->
+                    <div class="p-4 rounded-xl border border-indigo-100 bg-indigo-50/30 space-y-3">
+                      <div class="flex items-center justify-between">
+                        <label class="font-bold text-gray-900 flex items-center space-x-2 cursor-pointer">
+                          <input type="checkbox" id="widget-printer-enable" checked class="w-4 h-4 text-indigo-600 rounded cursor-pointer" onchange="updateWidgetsBadge()">
+                          <span class="text-xs">🖨️ Print Tag / Label</span>
+                        </label>
+                        <span class="text-[10px] bg-indigo-100 text-indigo-800 font-bold px-1.5 py-0.5 rounded">Thermal / QR</span>
+                      </div>
+                      <p class="text-[11px] text-gray-500 leading-snug">Generate printable thermal stickers and QR/barcode tags for finished parts.</p>
+                      <div class="space-y-2 pt-1 border-t border-indigo-100/60">
+                        <div>
+                          <label class="block text-[10px] font-bold text-gray-600 uppercase mb-0.5">Label Format</label>
+                          <select id="widget-printer-size" class="w-full px-2 py-1 text-xs border border-gray-300 rounded bg-white font-medium">
+                            <option value="standard_sticker">Standard Sticker (50x30mm QR + Barcode)</option>
+                            <option value="compact_qr">Compact Micro-Tag (30x20mm QR)</option>
+                            <option value="shipping_label">Cleanroom Shipping Label (100x50mm Detailed)</option>
+                          </select>
+                        </div>
+                        <div class="flex items-center space-x-2 pt-1">
+                          <input type="checkbox" id="widget-printer-qr" checked class="w-3.5 h-3.5 text-indigo-600 rounded">
+                          <span class="text-[11px] text-gray-700">Include High-Density QR Code</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Widget 2: Automatic Unique Tag Generation -->
+                    <div class="p-4 rounded-xl border border-purple-100 bg-purple-50/30 space-y-3">
+                      <div class="flex items-center justify-between">
+                        <label class="font-bold text-gray-900 flex items-center space-x-2 cursor-pointer">
+                          <input type="checkbox" id="widget-autotag-enable" checked class="w-4 h-4 text-purple-600 rounded cursor-pointer" onchange="updateWidgetsBadge()">
+                          <span class="text-xs">🏷️ Auto Unique Tag Gen</span>
+                        </label>
+                        <span class="text-[10px] bg-purple-100 text-purple-800 font-bold px-1.5 py-0.5 rounded">Sequential</span>
+                      </div>
+                      <p class="text-[11px] text-gray-500 leading-snug">Automatically issue unique sequential serials with custom prefixes.</p>
+                      <div class="space-y-2 pt-1 border-t border-purple-100/60">
+                        <div class="grid grid-cols-2 gap-2">
+                          <div>
+                            <label class="block text-[10px] font-bold text-gray-600 uppercase mb-0.5">Prefix</label>
+                            <input type="text" id="widget-autotag-prefix" placeholder="e.g. SN-OPT-" class="w-full px-2 py-1 text-xs font-mono uppercase border border-gray-300 rounded bg-white">
+                          </div>
+                          <div>
+                            <label class="block text-[10px] font-bold text-gray-600 uppercase mb-0.5">Digits</label>
+                            <input type="number" id="widget-autotag-digits" min="3" max="10" value="5" class="w-full px-2 py-1 text-xs font-mono border border-gray-300 rounded bg-white">
+                          </div>
+                        </div>
+                        <div class="flex items-center space-x-2 pt-1">
+                          <input type="checkbox" id="widget-autotag-date" checked class="w-3.5 h-3.5 text-purple-600 rounded">
+                          <span class="text-[11px] text-gray-700">Embed Date Code (YYYYMM)</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Widget 3: Tag Scanner -->
+                    <div class="p-4 rounded-xl border border-emerald-100 bg-emerald-50/30 space-y-3">
+                      <div class="flex items-center justify-between">
+                        <label class="font-bold text-gray-900 flex items-center space-x-2 cursor-pointer">
+                          <input type="checkbox" id="widget-scanner-enable" checked class="w-4 h-4 text-emerald-600 rounded cursor-pointer" onchange="updateWidgetsBadge()">
+                          <span class="text-xs">📷 Tag / Barcode Scanner</span>
+                        </label>
+                        <span class="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-1.5 py-0.5 rounded">USB / Cam</span>
+                      </div>
+                      <p class="text-[11px] text-gray-500 leading-snug">Instant barcode & QR scanner verifying tags against input BoM parts.</p>
+                      <div class="space-y-2 pt-1 border-t border-emerald-100/60">
+                        <div class="flex items-center space-x-2 pt-1">
+                          <input type="checkbox" id="widget-scanner-verify-bom" checked class="w-3.5 h-3.5 text-emerald-600 rounded">
+                          <span class="text-[11px] text-gray-700">Auto-verify tags against Input BoM</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 <!-- Section: Tracked Stage Properties (from Properties Superset) -->
-                <div class="bg-white border border-gray-200 rounded-xl p-5 space-y-4 shadow-sm text-xs">
+                <div class="bg-white border border-gray-200 rounded-xl p-5 space-y-4 shadow-sm text-xs" id="stage-properties-section">
                   <div class="flex items-center justify-between border-b border-gray-100 pb-3">
                     <div>
                       <h4 class="font-bold text-gray-900 text-xs flex items-center space-x-1.5">
@@ -570,7 +857,7 @@
   <script src="js/app.js"></script>
   <script src="js/settings.js"></script>
   <script>
-    function switchSettingsTab(tab) {
+    function switchSettingsTab(tab, preserveSubView = false) {
       ['bom', 'stages'].forEach(t => {
         const btn = document.getElementById(`tab-btn-${t}`);
         const pane = document.getElementById(`tab-pane-${t}`);
@@ -588,10 +875,12 @@
         loadMasterBomComponents();
         loadComponentProperties();
       } else if (tab === 'stages') {
-        if (typeof showStagesOverviewView === 'function') {
+        if (!preserveSubView && typeof showStagesOverviewView === 'function') {
           showStagesOverviewView();
         }
-        loadCustomizationStages();
+        if (typeof stagesList === 'undefined' || !stagesList || stagesList.length === 0) {
+          loadCustomizationStages();
+        }
       }
     }
   </script>

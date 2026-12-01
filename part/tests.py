@@ -6,8 +6,8 @@ class PartTests(TestCase):
         self.client = Client()
         self.cat = PartCategory.objects.create(name="Optics", path="Optics")
         self.part_assembly = Part.objects.create(
-            ipn="QKD-TX-ALICE",
-            name="Alice Transmitter",
+            ipn="TX-ALICE-CORE",
+            name="Optical Transmitter",
             is_assembly=True,
             is_component=False,
             category=self.cat
@@ -48,3 +48,22 @@ class PartTests(TestCase):
         }, content_type='application/json')
         self.assertEqual(res.status_code, 200)
         self.assertTrue(res.json()['data']['matched'])
+
+    def test_part_parameters(self):
+        # Update parameters via PUT
+        res = self.client.put(f'/api/v1/parts/{self.part_assembly.id}', {
+            'parameters': [
+                {'name': 'Operating Temp', 'value': '25C', 'units': 'degC'},
+                {'name': 'Wavelength', 'value': '1550', 'units': 'nm'}
+            ]
+        }, content_type='application/json')
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()['data']['message'], 'Updated successfully')
+
+        # Retrieve parameters via GET
+        res = self.client.get(f'/api/v1/parts/{self.part_assembly.id}')
+        self.assertEqual(res.status_code, 200)
+        params = res.json()['data']['parameters']
+        self.assertEqual(len(params), 2)
+        self.assertEqual(params[0]['name'], 'Operating Temp')
+        self.assertEqual(params[1]['value'], '1550')

@@ -7,9 +7,29 @@ async function renderAssignedWorkstations() {
   const container = document.getElementById('section-my-assigned-workstations');
   if (!container) return;
 
-  const user = typeof AuthState !== 'undefined' ? AuthState.getUser() : null;
+  let user = typeof AuthState !== 'undefined' ? AuthState.getUser() : null;
   const isServerAdmin = typeof AuthState !== 'undefined' && AuthState.isServerAdmin && AuthState.isServerAdmin();
-  const activePUId = sessionStorage.getItem('masar_active_tenant_pu_id') || '';
+
+  // Always refresh user profile from backend to ensure live stage assignments
+  if (!isServerAdmin && typeof AuthState !== 'undefined' && AuthState.refreshUser) {
+    user = (await AuthState.refreshUser()) || user;
+  }
+
+  let activePUId = sessionStorage.getItem('masar_active_tenant_pu_id') || '';
+  if (!activePUId && user && user.roles && user.roles.length > 0) {
+    const puFromRole = user.roles.find(r => r && r.production_unit_id)?.production_unit_id;
+    if (puFromRole) {
+      activePUId = String(puFromRole);
+      sessionStorage.setItem('masar_active_tenant_pu_id', activePUId);
+    }
+  }
+  if (!activePUId && typeof AdminPortal !== 'undefined' && AdminPortal.getActiveTenantPU) {
+    const pu = AdminPortal.getActiveTenantPU();
+    if (pu && pu.id) {
+      activePUId = String(pu.id);
+      sessionStorage.setItem('masar_active_tenant_pu_id', activePUId);
+    }
+  }
 
   try {
     // 1. Fetch dashboard metrics (which includes stages_status accumulator)
@@ -17,21 +37,24 @@ async function renderAssignedWorkstations() {
     let stages = (dashRes && dashRes.data && dashRes.data.stages_status) || [];
 
     // Fallback: If stages_status is empty, fetch stages directly from pipeline stages API
-    if (stages.length === 0 && activePUId && typeof AuthAPI !== 'undefined' && AuthAPI.listPipelineStages) {
-      const stageResp = await AuthAPI.listPipelineStages(activePUId).catch(() => ({ stages: [] }));
-      if (stageResp && stageResp.stages) {
-        stages = stageResp.stages.map(s => ({
-          stage_key: s.stage_key,
-          name: s.name,
-          sequence_num: s.sequence_num,
-          parent_stage_key: s.parent_stage_key || '',
-          is_subassembly: !!s.is_subassembly,
-          wip_units_count: 0,
-          completed_units_count: 0,
-          faulty_count: 0,
-          health_status: 'NOMINAL',
-          active_operators_count: 1
-        }));
+    if (stages.length === 0 && typeof AuthAPI !== 'undefined' && AuthAPI.listPipelineStages) {
+      const puToFetch = activePUId || (user && user.roles && user.roles[0] && user.roles[0].production_unit_id);
+      if (puToFetch) {
+        const stageResp = await AuthAPI.listPipelineStages(puToFetch).catch(() => ({ stages: [] }));
+        if (stageResp && stageResp.stages && stageResp.stages.length > 0) {
+          stages = stageResp.stages.map(s => ({
+            stage_key: s.stage_key,
+            name: s.name,
+            sequence_num: s.sequence_num,
+            parent_stage_key: s.parent_stage_key || '',
+            is_subassembly: !!s.is_subassembly,
+            wip_units_count: 0,
+            completed_units_count: 0,
+            faulty_count: 0,
+            health_status: 'NOMINAL',
+            active_operators_count: 1
+          }));
+        }
       }
     }
 
@@ -43,9 +66,18 @@ async function renderAssignedWorkstations() {
 
     container.classList.remove('hidden');
 
-    // 2. Extract user roles
+    // 2. Extract user roles (filtered by active PU if specified)
     const rawRoles = (user && user.roles) || [];
-    const roleStrings = rawRoles.map(r => (typeof r === 'string' ? r : (r.role || '')));
+    const activePUIdNorm = String(activePUId || '').toLowerCase().trim();
+    let relevantRoles = rawRoles.filter(r => {
+      if (!r) return false;
+      const rPuId = typeof r === 'object' ? String(r.production_unit_id || '').toLowerCase().trim() : '';
+      return !rPuId || !activePUIdNorm || rPuId === activePUIdNorm;
+    });
+    if (relevantRoles.length === 0 && rawRoles.length > 0) {
+      relevantRoles = rawRoles;
+    }
+    const roleStrings = relevantRoles.map(r => (typeof r === 'string' ? r : (r.role || '')));
 
     function evaluateStageAssignment(stage) {
       if (isServerAdmin) {
@@ -54,23 +86,34 @@ async function renderAssignedWorkstations() {
 
       const stageKeyUpper = (stage.stage_key || '').toUpperCase();
       const parentKeyUpper = (stage.parent_stage_key || '').toUpperCase();
+      const normStageKey = stageKeyUpper.replace(/_/g, '-');
+      const normParentKey = parentKeyUpper.replace(/_/g, '-');
 
       for (const r of roleStrings) {
         if (!r) continue;
         const rUpper = r.toUpperCase();
         const rolePart = r.includes(':') ? (r.split(':')[0] || 'Operator') : 'Operator';
         const unitPart = r.includes(':') ? r.split(':').slice(1).join(':').toUpperCase() : rUpper;
+        const normUnitPart = unitPart.replace(/_/g, '-');
 
-        // Direct match: e.g. "Operator:RECEIVE", "Operator:inventory.receive", "RECEIVE", "inventory.receive"
-        if (unitPart === stageKeyUpper || unitPart.endsWith('.' + stageKeyUpper) || (parentKeyUpper && unitPart === `${parentKeyUpper}.${stageKeyUpper}`)) {
+        // Direct match: e.g. "Operator:ITP-01", "ITP-01", "Operator:RECEIVE", "RECEIVE"
+        if (unitPart === stageKeyUpper || normUnitPart === normStageKey || 
+            unitPart.endsWith('.' + stageKeyUpper) || normUnitPart.endsWith('.' + normStageKey) || 
+            (parentKeyUpper && (unitPart === `${parentKeyUpper}.${stageKeyUpper}` || normUnitPart === `${normParentKey}.${normStageKey}`))) {
           return { assigned: true, roleLabel: rolePart, isDirect: true };
         }
-        // Inherited match: e.g. role "Operator:INVENTORY" covers child stage "RECEIVE"
-        if (parentKeyUpper && (unitPart === parentKeyUpper || unitPart.endsWith('.' + parentKeyUpper))) {
+        // Match inventory.verify&store or VERIFY_STORE aliases
+        if (stageKeyUpper === 'VERIFY_STORE' && (unitPart.includes('VERIFY') || unitPart.includes('STORE') || unitPart.includes('INSPECT'))) {
+          return { assigned: true, roleLabel: rolePart, isDirect: true };
+        }
+        // Inherited match: e.g. role "Operator:INCOMING_INSPECTION" covers child stage "ITP-01"
+        if (parentKeyUpper && (unitPart === parentKeyUpper || normUnitPart === normParentKey || 
+            unitPart.endsWith('.' + parentKeyUpper) || normUnitPart.endsWith('.' + normParentKey))) {
           return { assigned: true, roleLabel: rolePart, isDirect: true };
         }
         // Substring / suffix match
-        if (rUpper.includes(`:${stageKeyUpper}`) || (parentKeyUpper && rUpper.includes(`:${parentKeyUpper}`))) {
+        if (rUpper.includes(`:${stageKeyUpper}`) || rUpper.replace(/_/g, '-').includes(`:${normStageKey}`) || 
+            (parentKeyUpper && (rUpper.includes(`:${parentKeyUpper}`) || rUpper.replace(/_/g, '-').includes(`:${normParentKey}`)))) {
           return { assigned: true, roleLabel: rolePart, isDirect: true };
         }
         // If role is scoped to a specific stage (contains ':'), do not leak into other stages via loose string matching
@@ -85,7 +128,7 @@ async function renderAssignedWorkstations() {
         if ((rLower.includes('qa') || rLower.includes('inspect')) && (kLower.includes('inspect') || kLower.includes('test') || kLower.includes('qa'))) {
           return { assigned: true, roleLabel: 'QA Inspector', isDirect: true };
         }
-        if ((rLower.includes('assembly') || rLower.includes('build') || rLower.includes('operator')) && (kLower.includes('build') || stage.is_subassembly || kLower.includes('assemble'))) {
+        if ((rLower.includes('assembly') || rLower.includes('build')) && (kLower.includes('build') || stage.is_subassembly || kLower.includes('assemble'))) {
           return { assigned: true, roleLabel: 'Assembly Operator', isDirect: true };
         }
         if ((rLower.includes('inventory') || rLower.includes('store') || rLower.includes('cleanroom')) && (kLower.includes('receive') || kLower.includes('store') || kLower.includes('stock') || kLower.includes('inventory'))) {
@@ -93,6 +136,9 @@ async function renderAssignedWorkstations() {
         }
         if (rLower.includes('pack') && (kLower.includes('pack') || kLower.includes('ship') || kLower.includes('release'))) {
           return { assigned: true, roleLabel: 'Packaging Specialist', isDirect: true };
+        }
+        if (rLower === 'operator' || rLower === 'cleanroom operator' || rLower === 'line operator') {
+          return { assigned: true, roleLabel: 'Operator', isDirect: false };
         }
       }
 
@@ -150,7 +196,7 @@ async function renderAssignedWorkstations() {
     function getStageIcon(key) {
       const k = (key || '').toUpperCase();
       if (k.includes('RECEIVE')) return '📥';
-      if (k.includes('INSPECT')) return '🔍';
+      if (k.includes('VERIFY') || k.includes('INSPECT')) return '🔍';
       if (k.includes('STORE')) return '📦';
       if (k.includes('BUILD') || k.includes('SRC_') || k.includes('RCV_')) return '⚙️';
       if (k.includes('TEST')) return '🧪';

@@ -1,6 +1,6 @@
 /*
  * Masar Admin
- * Handles Login Gate, 3-Tier Drilldown (Orgs -> PUs -> PU Users), and PU Admin Provisioning
+ * Handles Login Gate, Production Units Management, and PU Admin Provisioning
  */
 
 const AdminPortal = {
@@ -12,7 +12,7 @@ const AdminPortal = {
       return JSON.parse(
         sessionStorage.getItem('masar_selected_pu') || 
         sessionStorage.getItem('masar_selected_bu') || 
-        sessionStorage.getItem('qtrace_selected_bu')
+        null
       );
     } catch (e) { return null; }
   },
@@ -23,7 +23,6 @@ const AdminPortal = {
       sessionStorage.removeItem('masar_selected_pu');
       sessionStorage.removeItem('masar_selected_bu');
     }
-    sessionStorage.removeItem('qtrace_selected_bu');
   },
 
   pendingDelete: null,
@@ -81,7 +80,7 @@ const AdminPortal = {
       MasarLayout.injectSidebar();
       MasarLayout.injectCustomizerModal();
       MasarLayout.loadCustomization();
-      MasarLayout.loadTrees();
+      MasarLayout.loadProductionUnits();
     }
 
     if (tenantNavBar) {
@@ -109,6 +108,12 @@ const AdminPortal = {
         this.loadPUUsers(this.selectedPU);
       }
     } else {
+      if (!isServerAdmin && typeof AuthState !== 'undefined' && AuthState.refreshUser) {
+        const u = AuthState.getUser();
+        if (!u || !u.roles || u.roles.length === 0) {
+          await AuthState.refreshUser();
+        }
+      }
       if (adminSection) adminSection.classList.add('hidden');
       this.updateHeaderAuthStatus(isServerAdmin ? 'admin-hub' : 'tenant');
       this.loadTenantPUsAndGovernance();
@@ -170,7 +175,7 @@ const AdminPortal = {
         userDisplay.innerHTML = `User: <strong class="text-white">${user ? user.full_name || user.email : 'Operator'}</strong> ${roleDisplay ? `<span class="text-gray-400 font-mono text-[11px]">${roleDisplay}</span>` : ''}`;
       }
       if (authStatusBadge) {
-        authStatusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span><span>Tenant Mode: <strong class="text-emerald-300">${user ? user.organization_name || 'TII' : 'Active'}</strong></span>`;
+        authStatusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span><span>Operator Mode: <strong class="text-emerald-300">Active</strong></span>`;
       }
       // Hide Masar Customization Card & Customize View Button for non-admin
       const customizationCard = document.getElementById('hub-customization-card');
@@ -194,27 +199,15 @@ const AdminPortal = {
     if (successEl) successEl.classList.add('hidden');
 
     if (tab === 'register') {
-      if (tabSignin) {
-        tabSignin.classList.remove('border-indigo-600', 'text-indigo-600');
-        tabSignin.classList.add('border-transparent', 'text-gray-400');
-      }
-      if (tabRegister) {
-        tabRegister.classList.remove('border-transparent', 'text-gray-400');
-        tabRegister.classList.add('border-indigo-600', 'text-indigo-600');
-      }
+      if (tabSignin) tabSignin.classList.remove('active');
+      if (tabRegister) tabRegister.classList.add('active');
       if (formSignin) formSignin.classList.add('hidden');
       if (formRegister) formRegister.classList.remove('hidden');
       const emailInput = document.getElementById('invite-reg-email');
       if (emailInput) emailInput.focus();
     } else {
-      if (tabRegister) {
-        tabRegister.classList.remove('border-indigo-600', 'text-indigo-600');
-        tabRegister.classList.add('border-transparent', 'text-gray-400');
-      }
-      if (tabSignin) {
-        tabSignin.classList.remove('border-transparent', 'text-gray-400');
-        tabSignin.classList.add('border-indigo-600', 'text-indigo-600');
-      }
+      if (tabRegister) tabRegister.classList.remove('active');
+      if (tabSignin) tabSignin.classList.add('active');
       if (formRegister) formRegister.classList.add('hidden');
       if (formSignin) formSignin.classList.remove('hidden');
       const emailInput = document.getElementById('login-email');
@@ -323,7 +316,14 @@ const AdminPortal = {
       const userObj = isServerAdmin ? resp.admin : resp.user;
 
       AuthState.setSession(resp.token, userObj, isServerAdmin);
-      sessionStorage.removeItem('masar_active_tenant_pu_id');
+      const puFromRoles = (userObj && userObj.roles && userObj.roles.length > 0)
+        ? (userObj.roles.find(r => r && r.production_unit_id)?.production_unit_id || null)
+        : null;
+      if (puFromRoles) {
+        sessionStorage.setItem('masar_active_tenant_pu_id', puFromRoles);
+      } else {
+        sessionStorage.removeItem('masar_active_tenant_pu_id');
+      }
       document.documentElement.classList.remove('auth-guest');
       showToast(`Welcome back, ${userObj.full_name || userObj.email}!`, 'success');
 
@@ -405,6 +405,16 @@ const AdminPortal = {
 
         // Check if user has already selected a specific PU in this active view session
         let activePUId = sessionStorage.getItem('masar_active_tenant_pu_id');
+        if (!activePUId) {
+          const user = AuthState.getUser();
+          const userPUs = user && user.roles
+            ? Array.from(new Set(user.roles.map(r => r.production_unit_id).filter(Boolean)))
+            : [];
+          if (userPUs.length === 1 && this.myProductionUnits.some(p => p.id === userPUs[0])) {
+            activePUId = userPUs[0];
+            sessionStorage.setItem('masar_active_tenant_pu_id', activePUId);
+          }
+        }
         const exists = this.myProductionUnits.find(p => p.id === activePUId);
 
         if (!exists) {
@@ -547,12 +557,17 @@ const AdminPortal = {
             </div>
           </div>
 
-          <div class="mt-6 pt-4 border-t border-gray-100">
+          <div class="mt-6 pt-4 border-t border-gray-100 flex items-center gap-2">
             <button onclick="AdminPortal.openProductionUnitWorkspace('${pu.id}')"
-                    class="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all flex items-center justify-center space-x-2 group-hover:shadow">
-              <span>Open Production Line Workspace</span>
+                    class="flex-1 py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all flex items-center justify-center space-x-1.5 group-hover:shadow">
+              <span>Open Workspace</span>
               <span class="transform group-hover:translate-x-1 transition-transform">→</span>
             </button>
+            <a href="settings.html?pu=${encodeURIComponent(pu.id)}"
+               class="py-2.5 px-3.5 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition-all flex items-center justify-center space-x-1 shadow-sm"
+               title="Customize BoM components and units for ${pu.name}">
+              <span>⚙️</span><span>Customize</span>
+            </a>
           </div>
         </div>
       `;
@@ -644,6 +659,11 @@ const AdminPortal = {
       };
     }
 
+    const custBtn = document.getElementById('hub-customize-pu-btn');
+    if (custBtn && activePU) {
+      custBtn.href = `settings.html?pu=${encodeURIComponent(activePU.id)}`;
+    }
+
     try {
       const [usersResp, stagesResp] = await Promise.all([
         AuthAPI.listPUUsers(activePU.id).catch(() => ({ users: [] })),
@@ -731,14 +751,21 @@ const AdminPortal = {
               </div>
 
               <!-- Actions on Card -->
-              <div class="mt-6 pt-4 border-t border-gray-100 flex items-center justify-between gap-2">
+              <div class="mt-6 pt-4 border-t border-gray-100 flex items-center justify-between gap-1.5 text-xs">
                 <a href="pipeline.html?pu=${encodeURIComponent(pu.id)}" 
-                   class="flex-1 py-2 px-3 bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white rounded-lg text-xs font-bold transition-all text-center flex items-center justify-center space-x-1">
-                  <span>⚡</span><span>Traceability Chain</span>
+                   class="flex-1 py-2 px-2 bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white rounded-lg font-bold transition-all text-center flex items-center justify-center space-x-1"
+                   title="View Traceability Chain">
+                  <span>⚡</span><span>Trace</span>
+                </a>
+                <a href="settings.html?pu=${encodeURIComponent(pu.id)}"
+                   class="flex-1 py-2 px-2 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 text-slate-700 border border-slate-200 rounded-lg font-bold transition-all text-center flex items-center justify-center space-x-1"
+                   title="Customize BoM components and units">
+                  <span>⚙️</span><span>Customize</span>
                 </a>
                 <button onclick="AdminPortal.selectPU('${pu.id}')"
-                        class="flex-1 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-all flex items-center justify-center space-x-1">
-                  <span>👥</span><span>Manage Team</span>
+                        class="flex-1 py-2 px-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold transition-all flex items-center justify-center space-x-1"
+                        title="Manage Team">
+                  <span>👥</span><span>Team</span>
                 </button>
               </div>
             </div>
@@ -902,10 +929,12 @@ const AdminPortal = {
               return;
             }
 
-            // Format as parent.child in lowercase, e.g. "inventory.receive", "inventory.inspect"
+            // Format as parent.child in lowercase, e.g. "inventory.receive", "inventory.verify&store"
             const stageObj = stageMap[stageKey];
             let unitFormatted = stageKey.toLowerCase();
-            if (stageObj && stageObj.parent_stage_key) {
+            if (stageKey === 'VERIFY_STORE' || stageKey === 'inventory.verify&store') {
+              unitFormatted = 'inventory.verify&store';
+            } else if (stageObj && stageObj.parent_stage_key) {
               unitFormatted = `${stageObj.parent_stage_key.toLowerCase()}.${stageKey.toLowerCase()}`;
             } else if (stageKey.includes('.')) {
               unitFormatted = stageKey.toLowerCase();
@@ -966,6 +995,9 @@ const AdminPortal = {
             </div>
 
             <div class="flex items-center space-x-2">
+              <a href="settings.html?pu=${encodeURIComponent(pu.id)}" class="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded text-xs font-bold flex items-center space-x-1.5 shadow-sm transition-all" title="Customize BoM components and units">
+                <span>⚙️</span><span>Customize BoM & Units</span>
+              </a>
               <button onclick="AdminPortal.openInvitePUUserModal()" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold flex items-center space-x-1.5 shadow-sm transition-all">
                 <span>+</span><span>Invite Team Member</span>
               </button>
@@ -986,6 +1018,34 @@ const AdminPortal = {
               <span class="text-indigo-800">
                 As global server administrator, you configure products and their properties, define stage Bill of Materials (BoM), and assign cleanroom personnel to authorized operational units.
               </span>
+            </div>
+          </div>
+
+          <!-- Production Unit BoM Components, Properties & Units Configuration Hub -->
+          <div class="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border border-slate-800 rounded-2xl p-5 text-white shadow-md">
+            <div class="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div class="flex items-center space-x-2.5">
+                  <span class="text-xl">⚙️</span>
+                  <h3 class="text-sm font-extrabold text-white">Production Unit Customization &amp; Bill of Materials</h3>
+                  <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-500/30 text-indigo-200 border border-indigo-400/30 font-mono">${pu.name}</span>
+                </div>
+                <p class="text-xs text-slate-300 mt-1.5 max-w-2xl leading-relaxed">
+                  Define BoM components and trackable properties for this facility. Customize the 7 default operational units (<span class="text-emerald-300 font-semibold">Receive, Verify, Scan, Build, Test, Package, Release</span>) with custom inputs, outputs, and parameters.
+                </p>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2">
+                <a href="settings.html?pu=${encodeURIComponent(pu.id)}&tab=bom" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-sm transition-all" title="Define BoM Components for ${pu.name}">
+                  <span>🧩</span><span>Define BoM Components</span>
+                </a>
+                <a href="settings.html?pu=${encodeURIComponent(pu.id)}&tab=bom" class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-indigo-200 border border-indigo-400/30 rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-sm transition-all" title="Define Component Properties for ${pu.name}">
+                  <span>🏷️</span><span>Define Properties</span>
+                </a>
+                <a href="settings.html?pu=${encodeURIComponent(pu.id)}&tab=stages" class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-sm transition-all" title="Customize Operational Units">
+                  <span>🏭</span><span>Customize Units</span>
+                </a>
+              </div>
             </div>
           </div>
 
@@ -1245,7 +1305,7 @@ const AdminPortal = {
     const getIcon = (key, isSub, asmType) => {
       const k = (key || '').toUpperCase();
       if (k.includes('RECEIVE')) return '📥';
-      if (k.includes('INSPECT')) return '🔍';
+      if (k.includes('VERIFY') || k.includes('INSPECT')) return '🔍';
       if (k.includes('STORE')) return '📦';
       if (asmType === 'SOURCE' || k.startsWith('SRC_')) return '📡';
       if (asmType === 'RECEIVER' || k.startsWith('RCV_')) return '🛰️';
@@ -1331,7 +1391,7 @@ const AdminPortal = {
             <div class="tree-branch-children p-2 pl-7 space-y-1.5 bg-gray-50/20 border-t border-gray-100">
               ${root.children.map(child => {
                 const childIcon = getIcon(child.stage_key, child.is_subassembly, child.assembly_type);
-                const childUnitDisplay = `${root.stage_key.toLowerCase()}.${child.stage_key.toLowerCase()}`;
+                const childUnitDisplay = child.stage_key === 'VERIFY_STORE' ? 'inventory.verify&store' : `${root.stage_key.toLowerCase()}.${child.stage_key.toLowerCase()}`;
                 return `
                   <div class="flex items-center justify-between p-1.5 rounded hover:bg-white border border-transparent hover:border-gray-200 transition-colors">
                     <label class="flex items-center space-x-2 cursor-pointer flex-1">
@@ -1698,416 +1758,10 @@ const AdminPortal = {
     }
   },
 
-  openManageStagesModal: async function() {
-    const pu = this.getCurrentPU();
-    if (!pu) {
-      showToast('No active Production Unit selected.', 'error');
-      return;
-    }
-
-    const titleEl = document.getElementById('stages-pu-name-modal');
-    if (titleEl) titleEl.textContent = `${pu.code} - ${pu.name}`;
-
-    const errEl = document.getElementById('stages-error');
-    if (errEl) errEl.classList.add('hidden');
-
-    const keyInp = document.getElementById('new-stage-key');
-    const nameInp = document.getElementById('new-stage-name');
-    const seqInp = document.getElementById('new-stage-seq');
-    const descInp = document.getElementById('new-stage-desc');
-    if (keyInp) keyInp.value = '';
-    if (nameInp) nameInp.value = '';
-    if (seqInp) seqInp.value = '10';
-    if (descInp) descInp.value = '';
-
-    const modal = document.getElementById('modal-manage-stages');
-    if (modal) modal.classList.remove('hidden');
-
-    await this.refreshStagesList(pu.id);
-  },
-
-  refreshStagesList: async function(puId) {
-    const listContainer = document.getElementById('stages-list-container');
-    if (!listContainer) return;
-
-    listContainer.innerHTML = `
-      <div class="flex items-center space-x-2 text-gray-400 p-3 text-xs">
-        <div class="animate-spin rounded-full h-4 w-4 border-b-2 border-indigo-600"></div>
-        <span>Loading pipeline stages...</span>
-      </div>
-    `;
-
-    try {
-      const resp = await AuthAPI.listPipelineStages(puId);
-      const stages = Array.isArray(resp) ? resp : (resp.stages || resp.data || []);
-
-      if (stages.length === 0) {
-        listContainer.innerHTML = `
-          <div class="p-3 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-500 text-center">
-            No pipeline stages defined. Add a stage using the form below.
-          </div>
-        `;
-        return;
-      }
-
-      listContainer.innerHTML = stages.map(st => `
-        <div class="flex items-center justify-between p-2.5 bg-white border border-gray-200 rounded-lg shadow-sm hover:border-gray-300 transition-colors">
-          <div class="flex items-center space-x-3">
-            <span class="w-6 h-6 rounded-full bg-slate-900 text-emerald-400 font-mono text-xs font-bold flex items-center justify-center">
-              ${st.sequence_num}
-            </span>
-            <div>
-              <div class="flex items-center space-x-2 font-bold text-gray-800 text-xs">
-                <span>${st.name}</span>
-                <span class="text-[10px] text-gray-400 font-mono bg-gray-100 px-1.5 py-0.5 rounded">${st.stage_key}</span>
-              </div>
-              <div class="text-[11px] text-gray-500">${st.description || 'Quality gate sequence stage'}</div>
-            </div>
-          </div>
-          <div class="flex items-center space-x-1">
-            <button onclick="AdminPortal.openEditStageModal('${st.id}', '${(st.stage_key || '').replace(/'/g, "\\'")}', '${(st.name || '').replace(/'/g, "\\'")}', ${st.sequence_num || 1}, '${(st.description || '').replace(/'/g, "\\'")}')"
-                    class="px-2 py-1 text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 rounded text-xs font-semibold transition-colors flex items-center space-x-1" title="Modify Stage">
-              <span>✏️</span><span>Edit</span>
-            </button>
-            <button onclick="AdminPortal.deletePipelineStage('${st.id}')"
-                    class="px-2 py-1 text-rose-600 hover:text-rose-800 hover:bg-rose-50 rounded text-xs font-semibold transition-colors flex items-center space-x-1" title="Delete Stage">
-              <span>🗑️</span><span>Delete</span>
-            </button>
-          </div>
-        </div>
-      `).join('');
-    } catch (err) {
-      listContainer.innerHTML = `
-        <div class="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-600">
-          Failed to load pipeline stages: ${err.message}
-        </div>
-      `;
-    }
-  },
-
-  openEditStageModal: function(stageId, stageKey, name, seq, desc) {
-    const idInput = document.getElementById('edit-stage-id');
-    const keyBadge = document.getElementById('edit-stage-key-badge');
-    const nameInput = document.getElementById('edit-stage-name');
-    const seqInput = document.getElementById('edit-stage-seq');
-    const descInput = document.getElementById('edit-stage-desc');
-    const errEl = document.getElementById('edit-stage-error');
-
-    if (idInput) idInput.value = stageId;
-    if (keyBadge) keyBadge.textContent = stageKey;
-    if (nameInput) nameInput.value = name || '';
-    if (seqInput) seqInput.value = seq || 10;
-    if (descInput) descInput.value = desc || '';
-    if (errEl) errEl.classList.add('hidden');
-
-    const modal = document.getElementById('modal-edit-stage');
-    if (modal) modal.classList.remove('hidden');
-  },
-
-  submitUpdatePipelineStage: async function(event) {
-    if (event) event.preventDefault();
-    const pu = this.getCurrentPU();
-    if (!pu) {
-      showToast('No active Production Unit selected.', 'error');
-      return;
-    }
-
-    const stageId = document.getElementById('edit-stage-id')?.value;
-    const name = (document.getElementById('edit-stage-name')?.value || '').trim();
-    const seq = parseInt(document.getElementById('edit-stage-seq')?.value || '1', 10);
-    const desc = (document.getElementById('edit-stage-desc')?.value || '').trim();
-
-    const errEl = document.getElementById('edit-stage-error');
-    if (errEl) errEl.classList.add('hidden');
-
-    if (!stageId || !name) {
-      if (errEl) {
-        errEl.textContent = 'Please provide a valid stage display name.';
-        errEl.classList.remove('hidden');
-      }
-      return;
-    }
-
-    const submitBtn = event?.target?.querySelector('button[type="submit"]');
-    if (submitBtn) {
-      submitBtn.disabled = true;
-      submitBtn.textContent = 'Saving...';
-    }
-
-    try {
-      await AuthAPI.updatePipelineStage(pu.id, stageId, {
-        name: name,
-        sequence_num: seq,
-        description: desc
-      });
-      showToast(`Pipeline stage '${name}' updated successfully.`, 'success');
-
-      const editModal = document.getElementById('modal-edit-stage');
-      if (editModal) editModal.classList.add('hidden');
-
-      await this.refreshStagesList(pu.id);
-      await this.refreshCurrentViews();
-    } catch (err) {
-      if (errEl) {
-        errEl.textContent = err.message;
-        errEl.classList.remove('hidden');
-      }
-      showToast('Failed to update stage: ' + err.message, 'error');
-    } finally {
-      if (submitBtn) {
-        submitBtn.disabled = false;
-        submitBtn.textContent = 'Save Changes';
-      }
-    }
-  },
-
-  scrollToGovernance: function() {
-    const target = document.getElementById('tenant-pu-governance-container') || document.getElementById('section-tenant-hub');
-    if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      target.classList.add('ring-4', 'ring-amber-400', 'ring-opacity-70', 'transition-all', 'duration-500');
-      setTimeout(() => {
-        target.classList.remove('ring-4', 'ring-amber-400', 'ring-opacity-70');
-      }, 1500);
-    }
-  },
-
-  submitCreatePipelineStage: async function(event) {
-    if (event) event.preventDefault();
-    const pu = this.getCurrentPU();
-    if (!pu) {
-      showToast('No active Production Unit selected.', 'error');
-      return;
-    }
-
-    const key = (document.getElementById('new-stage-key')?.value || '').trim();
-    const name = (document.getElementById('new-stage-name')?.value || '').trim();
-    const seq = parseInt(document.getElementById('new-stage-seq')?.value || '1', 10);
-    const desc = (document.getElementById('new-stage-desc')?.value || '').trim();
-
-    const errEl = document.getElementById('stages-error');
-    if (errEl) errEl.classList.add('hidden');
-
-    if (!key || !name) {
-      if (errEl) {
-        errEl.textContent = 'Please specify both Stage Key and Display Name.';
-        errEl.classList.remove('hidden');
-      }
-      return;
-    }
-
-    const submitBtn = event?.target?.querySelector('button[type="submit"]');
-    if (submitBtn) {
-      submitBtn.disabled = true;
-      submitBtn.textContent = 'Adding...';
-    }
-
-    try {
-      await AuthAPI.createPipelineStage(pu.id, {
-        stage_key: key,
-        name: name,
-        sequence_num: seq,
-        description: desc
-      });
-      showToast(`Pipeline stage '${name}' defined successfully.`, 'success');
-
-      document.getElementById('new-stage-key').value = '';
-      document.getElementById('new-stage-name').value = '';
-      document.getElementById('new-stage-desc').value = '';
-      document.getElementById('new-stage-seq').value = (seq + 10).toString();
-
-      await this.refreshStagesList(pu.id);
-      await this.refreshCurrentViews();
-    } catch (err) {
-      if (errEl) {
-        errEl.textContent = err.message;
-        errEl.classList.remove('hidden');
-      }
-      showToast('Failed to define stage: ' + err.message, 'error');
-    } finally {
-      if (submitBtn) {
-        submitBtn.disabled = false;
-        submitBtn.textContent = '+ Add Pipeline Stage';
-      }
-    }
-  },
-
-  deletePipelineStage: async function(stageId) {
-    const pu = this.getCurrentPU();
-    if (!pu) {
-      showToast('No active Production Unit selected.', 'error');
-      return;
-    }
-
-    if (!confirm('Are you sure you want to remove this pipeline stage?')) {
-      return;
-    }
-
-    try {
-      await AuthAPI.deletePipelineStage(pu.id, stageId);
-      showToast('Pipeline stage removed.', 'success');
-      await this.refreshStagesList(pu.id);
-      await this.refreshCurrentViews();
-    } catch (err) {
-      showToast('Failed to delete stage: ' + err.message, 'error');
-    }
-  },
-
-  openManageCustomRolesModal: async function() {
-    const pu = this.getCurrentPU();
-    if (!pu) {
-      showToast('No active Production Unit selected.', 'error');
-      return;
-    }
-
-    const titleEl = document.getElementById('custom-roles-pu-name-modal');
-    if (titleEl) titleEl.textContent = `${pu.code} - ${pu.name}`;
-
-    const errEl = document.getElementById('custom-roles-error');
-    if (errEl) errEl.classList.add('hidden');
-
-    const keyInp = document.getElementById('new-role-key');
-    const nameInp = document.getElementById('new-role-name');
-    const descInp = document.getElementById('new-role-desc');
-    if (keyInp) keyInp.value = '';
-    if (nameInp) nameInp.value = '';
-    if (descInp) descInp.value = '';
-
-    const modal = document.getElementById('modal-manage-custom-roles');
-    if (modal) modal.classList.remove('hidden');
-
-    await this.refreshCustomRolesList(pu.id);
-  },
-
-  refreshCustomRolesList: async function(puId) {
-    const listContainer = document.getElementById('custom-roles-list-container');
-    if (!listContainer) return;
-
-    listContainer.innerHTML = `
-      <div class="flex items-center space-x-2 text-gray-400 p-3 text-xs">
-        <div class="animate-spin rounded-full h-4 w-4 border-b-2 border-indigo-600"></div>
-        <span>Loading custom roles...</span>
-      </div>
-    `;
-
-    try {
-      const resp = await AuthAPI.listRoles(puId);
-      const roles = (resp.roles || []).filter(r => r.is_custom);
-
-      if (roles.length === 0) {
-        listContainer.innerHTML = `
-          <div class="p-3 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-500 text-center">
-            No custom roles created yet. Built-in roles (PUAdmin, InventoryAdmin, PipelineAdmin, OpticalEngineer, QAInspector, AssemblyOperator) are active by default.
-          </div>
-        `;
-        return;
-      }
-
-      listContainer.innerHTML = roles.map(r => `
-        <div class="flex items-center justify-between p-2.5 bg-white border border-gray-200 rounded-lg shadow-sm hover:border-gray-300 transition-colors">
-          <div class="flex items-center space-x-3">
-            <span class="text-base">🏷️</span>
-            <div>
-              <div class="flex items-center space-x-2 font-bold text-gray-800 text-xs">
-                <span>${r.name}</span>
-                <span class="text-[10px] text-gray-400 font-mono bg-gray-100 px-1.5 py-0.5 rounded">${r.role_key}</span>
-              </div>
-              <div class="text-[11px] text-gray-500">${r.description || 'Specialized line role'}</div>
-            </div>
-          </div>
-          <button onclick="AdminPortal.deleteCustomRole('${r.role_key}')"
-                  class="px-2 py-1 text-rose-600 hover:text-rose-800 hover:bg-rose-50 rounded text-xs font-semibold transition-colors flex items-center space-x-1">
-            <span>🗑️</span><span>Delete</span>
-          </button>
-        </div>
-      `).join('');
-    } catch (err) {
-      listContainer.innerHTML = `
-        <div class="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-600">
-          Failed to load custom roles: ${err.message}
-        </div>
-      `;
-    }
-  },
-
-  submitCreateCustomRole: async function(event) {
-    if (event) event.preventDefault();
-    const pu = this.getCurrentPU();
-    if (!pu) {
-      showToast('No active Production Unit selected.', 'error');
-      return;
-    }
-
-    const key = (document.getElementById('new-role-key')?.value || '').trim();
-    const name = (document.getElementById('new-role-name')?.value || '').trim();
-    const desc = (document.getElementById('new-role-desc')?.value || '').trim();
-
-    const errEl = document.getElementById('custom-roles-error');
-    if (errEl) errEl.classList.add('hidden');
-
-    if (!key || !name) {
-      if (errEl) {
-        errEl.textContent = 'Please specify both Role Key and Role Display Name.';
-        errEl.classList.remove('hidden');
-      }
-      return;
-    }
-
-    const submitBtn = event?.target?.querySelector('button[type="submit"]');
-    if (submitBtn) {
-      submitBtn.disabled = true;
-      submitBtn.textContent = 'Defining...';
-    }
-
-    try {
-      await AuthAPI.createCustomRole(pu.id, key, name, desc);
-      showToast(`Custom role '${name}' defined successfully.`, 'success');
-
-      document.getElementById('new-role-key').value = '';
-      document.getElementById('new-role-name').value = '';
-      document.getElementById('new-role-desc').value = '';
-
-      await this.refreshCustomRolesList(pu.id);
-      await this.refreshCurrentViews();
-    } catch (err) {
-      if (errEl) {
-        errEl.textContent = err.message;
-        errEl.classList.remove('hidden');
-      }
-      showToast('Failed to create role: ' + err.message, 'error');
-    } finally {
-      if (submitBtn) {
-        submitBtn.disabled = false;
-        submitBtn.textContent = '+ Define Custom Role';
-      }
-    }
-  },
-
-  deleteCustomRole: async function(roleKey) {
-    const pu = this.getCurrentPU();
-    if (!pu) {
-      showToast('No active Production Unit selected.', 'error');
-      return;
-    }
-
-    if (!confirm(`Are you sure you want to delete custom role '${roleKey}'?`)) {
-      return;
-    }
-
-    try {
-      await AuthAPI.deleteCustomRole(pu.id, roleKey);
-      showToast(`Custom role '${roleKey}' deleted.`, 'success');
-      await this.refreshCustomRolesList(pu.id);
-      await this.refreshCurrentViews();
-    } catch (err) {
-      showToast('Failed to delete role: ' + err.message, 'error');
-    }
-  },
-
   closeAllModals: function() {
     [
       'modal-add-org', 'modal-add-pu', 'modal-add-bu', 'modal-add-pu-admin', 'modal-add-bu-admin',
-      'modal-confirm-delete', 'modal-invite-pu-user', 'modal-add-user-role', 'modal-manage-stages', 'modal-edit-stage', 'modal-manage-custom-roles'
+      'modal-confirm-delete', 'modal-invite-pu-user', 'modal-add-user-role'
     ].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.classList.add('hidden');
@@ -2116,7 +1770,7 @@ const AdminPortal = {
     // Reset error messages and fields
     [
       'new-org-error', 'new-pu-error', 'new-bu-error', 'new-admin-error', 'confirm-delete-error',
-      'invite-pu-error', 'add-role-error', 'stages-error', 'edit-stage-error', 'custom-roles-error'
+      'invite-pu-error', 'add-role-error'
     ].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.classList.add('hidden');

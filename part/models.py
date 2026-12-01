@@ -3,7 +3,7 @@ from django.db import models
 from django.utils import timezone
 
 class PartCategory(models.Model):
-    """InvenTree-style hierarchical part categories."""
+    """Masar hierarchical part categories."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     parent = models.ForeignKey('self', on_delete=models.CASCADE, null=True, blank=True, related_name='children')
     name = models.CharField(max_length=128)
@@ -35,6 +35,7 @@ class Part(models.Model):
     minimum_stock = models.FloatField(default=0.0)
     default_location = models.CharField(max_length=255, blank=True, default='')
     default_supplier = models.CharField(max_length=255, blank=True, default='')
+    parameters = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -45,7 +46,7 @@ class Part(models.Model):
         return f"{self.ipn} - {self.name}"
 
 class BomItem(models.Model):
-    """InvenTree & Masar BoM Item connecting parent assemblies to child components."""
+    """Masar BoM Item connecting parent assemblies to child components."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     part = models.ForeignKey(Part, on_delete=models.CASCADE, related_name='bom_items')
     sub_part = models.ForeignKey(Part, on_delete=models.CASCADE, null=True, blank=True, related_name='used_in_boms')
@@ -68,14 +69,3 @@ class BomItem(models.Model):
     class Meta:
         db_table = 'bom_items'
         unique_together = ('part', 'item_code')
-
-class PartParameter(models.Model):
-    """Technical parameters and optical specifications for a part."""
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    part = models.ForeignKey(Part, on_delete=models.CASCADE, related_name='parameters')
-    name = models.CharField(max_length=128)
-    value = models.CharField(max_length=255)
-    unit = models.CharField(max_length=32, blank=True, default='')
-
-    class Meta:
-        db_table = 'part_parameters'

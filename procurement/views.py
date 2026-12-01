@@ -188,57 +188,85 @@ class PurchaseOrderReceiveView(APIView):
                 })
 
             conforming_qty = max(0.0, received_qty - faulty_qty)
+            unit_str = rec.get('unit', 'pcs') or 'pcs'
+            serial_numbers = rec.get('serial_numbers') or []
+            faulty_serial_numbers = rec.get('faulty_serial_numbers') or []
 
-            # Create StageFinishedProduct for conforming items (flows into INSPECT stage)
+            # Create StageFinishedProduct for each conforming item unit (each traceable with unique ID)
             if pu and conforming_qty > 0:
-                intake_serial = f"INTAKE-{item_code}-{uuid.uuid4().hex[:6].upper()}"
-                prod = StageFinishedProduct.objects.create(
-                    production_unit=pu,
-                    stage_key='RECEIVE',
-                    serial_number=intake_serial,
-                    product_code=item_code,
-                    product_name=item_name,
-                    status='AVAILABLE',
-                    inspection_status='PENDING',
-                    component_origin='PROCURED',
-                    immutable_fields={
-                        "po_number": po.po_number,
-                        "supplier": po.supplier_name,
-                        "quantity": conforming_qty,
-                        "unit": rec.get('unit', 'pcs') or 'pcs',
-                        "received_date": timezone.now().isoformat(),
-                        "storage_location": storage_location
-                    },
-                    created_by=operator
-                )
-                receipts_created.append(intake_serial)
+                conf_count = int(conforming_qty)
+                for idx in range(conf_count):
+                    if idx < len(serial_numbers) and str(serial_numbers[idx]).strip():
+                        unit_sn = str(serial_numbers[idx]).strip()
+                    else:
+                        unit_sn = f"SN-{item_code}-{uuid.uuid4().hex[:6].upper()}-{str(idx + 1).zfill(2)}"
+                    
+                    while StageFinishedProduct.objects.filter(serial_number=unit_sn).exists():
+                        unit_sn = f"SN-{item_code}-{uuid.uuid4().hex[:6].upper()}-{str(idx + 1).zfill(2)}"
 
-            # Create StageFinishedProduct for faulty / damaged items
+                    prod = StageFinishedProduct.objects.create(
+                        production_unit=pu,
+                        stage_key='RECEIVE',
+                        serial_number=unit_sn,
+                        product_code=item_code,
+                        product_name=item_name,
+                        status='AVAILABLE',
+                        inspection_status='PENDING',
+                        component_origin='PROCURED',
+                        immutable_fields={
+                            "po_number": po.po_number,
+                            "supplier": po.supplier_name,
+                            "quantity": 1.0,
+                            "Quantity": "1",
+                            "unit": unit_str,
+                            "received_date": timezone.now().isoformat(),
+                            "storage_location": storage_location,
+                            "is_traceable": True,
+                            "unit_index": idx + 1,
+                            "total_batch_qty": conf_count
+                        },
+                        created_by=operator
+                    )
+                    receipts_created.append(unit_sn)
+
+            # Create StageFinishedProduct for each faulty / damaged item unit (each traceable with unique ID)
             if pu and faulty_qty > 0:
-                faulty_serial = f"FAULTY-{item_code}-{uuid.uuid4().hex[:6].upper()}"
+                fault_count = int(faulty_qty)
                 defect_desc = defect_reason or "Damaged upon receipt / non-conforming packaging"
-                StageFinishedProduct.objects.create(
-                    production_unit=pu,
-                    stage_key='RECEIVE',
-                    serial_number=faulty_serial,
-                    product_code=item_code,
-                    product_name=item_name,
-                    status='FAULTY',
-                    inspection_status='FAULTY',
-                    defect_reason=defect_desc,
-                    component_origin='PROCURED',
-                    immutable_fields={
-                        "po_number": po.po_number,
-                        "supplier": po.supplier_name,
-                        "quantity": faulty_qty,
-                        "unit": rec.get('unit', 'pcs') or 'pcs',
-                        "received_date": timezone.now().isoformat(),
-                        "quarantine_location": storage_location,
-                        "defect_reason": defect_desc
-                    },
-                    created_by=operator
-                )
-                receipts_created.append(faulty_serial)
+                for f_idx in range(fault_count):
+                    if f_idx < len(faulty_serial_numbers) and str(faulty_serial_numbers[f_idx]).strip():
+                        faulty_sn = str(faulty_serial_numbers[f_idx]).strip()
+                    else:
+                        faulty_sn = f"FAULTY-{item_code}-{uuid.uuid4().hex[:6].upper()}-{str(f_idx + 1).zfill(2)}"
+
+                    while StageFinishedProduct.objects.filter(serial_number=faulty_sn).exists():
+                        faulty_sn = f"FAULTY-{item_code}-{uuid.uuid4().hex[:6].upper()}-{str(f_idx + 1).zfill(2)}"
+
+                    StageFinishedProduct.objects.create(
+                        production_unit=pu,
+                        stage_key='RECEIVE',
+                        serial_number=faulty_sn,
+                        product_code=item_code,
+                        product_name=item_name,
+                        status='FAULTY',
+                        inspection_status='FAULTY',
+                        defect_reason=defect_desc,
+                        component_origin='PROCURED',
+                        immutable_fields={
+                            "po_number": po.po_number,
+                            "supplier": po.supplier_name,
+                            "quantity": 1.0,
+                            "Quantity": "1",
+                            "unit": unit_str,
+                            "received_date": timezone.now().isoformat(),
+                            "quarantine_location": storage_location,
+                            "defect_reason": defect_desc,
+                            "is_traceable": True,
+                            "unit_index": f_idx + 1
+                        },
+                        created_by=operator
+                    )
+                    receipts_created.append(faulty_sn)
 
         po.items = current_items
         

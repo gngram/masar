@@ -23,13 +23,14 @@ function showToast(message, type = 'info') {
 
 const BuildPage = {
   currentPU: null,
+  topBuildStage: null,
   subAssemblies: [],
   parameters: [],
   procuredComponents: [],
   activeSubAssembly: null,
 
   init: async function() {
-    const token = localStorage.getItem('masar_token') || localStorage.getItem('masar_auth_token') || localStorage.getItem('qtrace_token');
+    const token = localStorage.getItem('masar_token');
     if (!token) {
       window.location.href = 'index.html';
       return;
@@ -70,8 +71,13 @@ const BuildPage = {
 
   toggleAdminControls: function() {
     const isAdmin = this.isAdmin();
+    const btnCust = document.getElementById('btn-admin-customize-build');
     const btnAdd = document.getElementById('btn-admin-add-sub');
     const btnParams = document.getElementById('btn-admin-params-catalog');
+    if (btnCust) {
+      if (isAdmin) btnCust.classList.remove('hidden');
+      else btnCust.classList.add('hidden');
+    }
     if (btnAdd) {
       if (isAdmin) btnAdd.classList.remove('hidden');
       else btnAdd.classList.add('hidden');
@@ -82,9 +88,13 @@ const BuildPage = {
     }
   },
 
+  openCustomizeBuildStage: function() {
+    const editTarget = (this.topBuildStage && (this.topBuildStage.id || this.topBuildStage.stage_key)) || 'BUILD';
+    window.location.href = `settings.html?tab=stages&edit=${encodeURIComponent(editTarget)}`;
+  },
+
   signOut: function() {
     AuthState.clearSession();
-    localStorage.removeItem('masar_auth_token');
     localStorage.removeItem('masar_user_email');
     localStorage.removeItem('masar_user_full_name');
     localStorage.removeItem('masar_user_roles');
@@ -122,15 +132,34 @@ const BuildPage = {
 
   loadData: async function() {
     try {
-      const [subResp, paramsResp, procResp] = await Promise.all([
+      const [subResp, paramsResp, procResp, stagesResp] = await Promise.all([
         AuthAPI.listSubAssemblies(this.currentPU.id),
         AuthAPI.listTrackingParameters(this.currentPU.id),
-        AuthAPI.listProcuredComponents(this.currentPU.id)
+        AuthAPI.listProcuredComponents(this.currentPU.id),
+        SettingsAPI.listCustomizationStages(this.currentPU.id).catch(() => ({ data: [] }))
       ]);
 
       this.subAssemblies = (subResp.sub_assemblies || []).sort((a, b) => (a.sequence_num || 0) - (b.sequence_num || 0));
       this.parameters = paramsResp.parameters || [];
       this.procuredComponents = procResp.components || [];
+
+      // Resolve top-level build unit to update header & badge dynamically
+      const stages = (stagesResp && stagesResp.data) ? stagesResp.data : [];
+      const topBuild = stages.find(s => !s.parent_stage_key && !s.is_subassembly && (s.stage_key === 'BUILD' || s.assembly_type === 'BUILD_UNIT' || s.stage_key.includes('BUILD') || (s.name && s.name.toLowerCase().includes('build'))));
+      if (topBuild) {
+        this.topBuildStage = topBuild;
+        const breadcrumbEl = document.getElementById('breadcrumb-build-stage');
+        const numEl = document.getElementById('hero-build-step-number');
+        const titleEl = document.getElementById('hero-build-title');
+        const codeEl = document.getElementById('hero-build-code-badge');
+        const descEl = document.getElementById('hero-build-description');
+
+        if (breadcrumbEl) breadcrumbEl.textContent = `Unit ${topBuild.sequence_num || 4}: ${topBuild.name} (Sub-Assemblies)`;
+        if (numEl) numEl.textContent = topBuild.sequence_num || 4;
+        if (titleEl) titleEl.textContent = `${topBuild.name}: Sub-Assemblies & Integration`;
+        if (codeEl) codeEl.textContent = topBuild.stage_key;
+        if (descEl && topBuild.description) descEl.textContent = topBuild.description;
+      }
 
       this.renderMetrics();
       this.renderSubAssemblies();
@@ -386,13 +415,15 @@ const BuildPage = {
   onBomSourceTypeChange: function() {
     const type = document.getElementById('bom-source-type').value;
     const select = document.getElementById('bom-component-select');
+    const filterBox = document.getElementById('bom-search-filter');
+    if (filterBox) filterBox.value = '';
     if (!select) return;
 
     if (type === 'procured') {
       // Externally procured parts (from Receive / Store & Kit)
       select.innerHTML = this.procuredComponents.map(c => `
         <option value="${c.item_code}" data-name="${c.name}" data-unit="${c.unit || 'PCS'}">
-          [Procured] ${c.item_code} - ${c.name} (${c.supplier || 'Vendor'})
+          [Procured] ${c.name} (${c.item_code}) (${c.supplier || 'Vendor'})
         </option>
       `).join('');
     } else {
@@ -407,9 +438,24 @@ const BuildPage = {
       } else {
         select.innerHTML = earlierSubs.map(s => `
           <option value="${s.output_product_code}" data-name="${s.output_product_name}" data-unit="PCS" data-source="${s.stage_key}">
-            [Sub-Assembly Output] ${s.output_product_code} - ${s.output_product_name} (from ${s.name})
+            [Sub-Assembly Output] ${s.output_product_name} (${s.output_product_code}) (from ${s.name})
           </option>
         `).join('');
+      }
+    }
+  },
+
+  filterBomSelect: function(query) {
+    const q = (query || '').toLowerCase().trim();
+    const select = document.getElementById('bom-component-select');
+    if (!select) return;
+    for (let opt of select.options) {
+      const text = (opt.textContent || '').toLowerCase();
+      const val = (opt.value || '').toLowerCase();
+      if (!q || text.includes(q) || val.includes(q)) {
+        opt.style.display = '';
+      } else {
+        opt.style.display = 'none';
       }
     }
   },

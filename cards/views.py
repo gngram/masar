@@ -6,8 +6,7 @@ from production.models import ProductionUnit
 from stock.models import StockItem
 from procurement.models import PurchaseOrder
 from identity.models import (
-    PipelineStage, StageFinishedProduct, UserRole,
-    TenantUser, StageProcurementRequest, ProductionUnit as IdentityPU
+    PipelineStage, StageFinishedProduct, UserRole
 )
 
 def api_response(success=True, data=None, error=None, status_code=200):
@@ -36,9 +35,9 @@ class DashboardCardView(APIView):
         stages_status = []
         for st in all_stages:
             st_prods = all_products.filter(stage_key=st.stage_key)
-            if st.stage_key == 'INSPECT':
+            if st.stage_key in ['VERIFY', 'INSPECT', 'VERIFY_STORE', 'ITP-02']:
                 # Include pending intakes from receive
-                intakes = all_products.filter(stage_key='RECEIVE', status__in=['PENDING_INSPECTION', 'AVAILABLE'])
+                intakes = all_products.filter(stage_key__in=['RECEIVE', 'ITP-01'], status__in=['PENDING_INSPECTION', 'AVAILABLE'])
                 wip_count = st_prods.filter(status__in=['AVAILABLE', 'PENDING_INSPECTION']).count() + intakes.count()
             else:
                 wip_count = st_prods.exclude(status__in=['DONE', 'COMPLETED', 'RELEASED', 'INSPECTED']).count()
@@ -49,7 +48,7 @@ class DashboardCardView(APIView):
             # Active personnel assigned to this stage
             roles_count = UserRole.objects.filter(role__contains=f":{st.stage_key}").count()
             if roles_count == 0:
-                roles_count = UserRole.objects.filter(role__in=['LINE_ENGINEER', 'AssemblyOperator', 'QAInspector']).count() or 1
+                roles_count = UserRole.objects.filter(role__in=['LINE_ENGINEER', 'AssemblyOperator', 'QAInspector']).count()
 
             health = "NOMINAL"
             if faulty_count > 0:
@@ -73,22 +72,16 @@ class DashboardCardView(APIView):
                 "active_operators_count": roles_count
             })
 
-        # 2. INVENTORY METRICS (Available units in Store)
+        # 2. INVENTORY METRICS (Available units in Store / Scan)
         store_prods = all_products.filter(
-            stage_key__in=['STORE', 'STORE_KIT'],
+            stage_key__in=['SCAN', 'VERIFY_STORE', 'STORE', 'STORE_KIT', 'ITP-03'],
             status='AVAILABLE',
             inspection_status='OK'
         ).order_by('-created_at')
 
-        stock_items_count = 0
-        try:
-            agg = StockItem.objects.aggregate(total=models.Sum('quantity_on_hand'))
-            stock_items_count = int(agg.get('total') or 0)
-        except Exception:
-            stock_items_count = 0
-
-        inventory_available_units = store_prods.count() + (stock_items_count if stock_items_count > 0 else 0)
-        critical_stock = StockItem.objects.filter(quantity_on_hand__lte=models.F('reorder_point')).count() if hasattr(StockItem, 'objects') else 0
+        stock_items_count = int(StockItem.objects.aggregate(total=models.Sum('quantity_on_hand'))['total'] or 0)
+        inventory_available_units = store_prods.count() + stock_items_count
+        critical_stock = StockItem.objects.filter(quantity_on_hand__lte=models.F('reorder_point')).count()
 
         store_items_summary = [
             {
@@ -122,26 +115,28 @@ class DashboardCardView(APIView):
         ]
 
         # 4. PURCHASE ORDER STATUS
-        open_pos = PurchaseOrder.objects.filter(status__in=['DRAFT', 'SUBMITTED', 'APPROVED', 'IN_TRANSIT']).count()
-        completed_pos = PurchaseOrder.objects.filter(status__in=['COMPLETED', 'RECEIVED']).count()
-        pending_intakes_count = all_products.filter(stage_key='RECEIVE', status__in=['PENDING_INSPECTION', 'AVAILABLE']).count()
+        open_pos = PurchaseOrder.objects.filter(status__in=['Opened', 'Submitted', 'Partially Received']).count()
+        completed_pos = PurchaseOrder.objects.filter(status__in=['Received', 'Closed']).count()
+        pending_intakes_count = all_products.filter(stage_key__in=['RECEIVE', 'ITP-01'], status__in=['PENDING_INSPECTION', 'AVAILABLE']).count()
 
-        recent_pos = []
-        try:
-            for po in PurchaseOrder.objects.all().order_by('-order_date')[:5]:
-                recent_pos.append({
-                    "po_number": po.order_number,
-                    "supplier_name": po.supplier.name if po.supplier else "Vendor",
-                    "status": po.status,
-                    "total_amount": float(po.total_cost or 0.0),
-                    "order_date": po.order_date.isoformat() if po.order_date else timezone.now().isoformat()
-                })
-        except Exception:
-            recent_pos = []
+        recent_pos = [
+            {
+                "po_number": po.po_number,
+                "supplier_name": po.supplier_name,
+                "status": po.status,
+                "total_amount": float(po.total_amount or 0.0),
+                "order_date": po.issued_date.isoformat() if po.issued_date else None
+            }
+            for po in PurchaseOrder.objects.all().order_by('-issued_date')[:5]
+        ]
 
         # 5. BUILD STATUS - UNITS IN PRODUCTION FOR EACH CATEGORY
+        top_build = all_stages.filter(parent_stage_key='', is_subassembly=False).filter(
+            models.Q(assembly_type='BUILD_UNIT') | models.Q(stage_key='BUILD') | models.Q(stage_key__icontains='BUILD') | models.Q(name__icontains='Build') | models.Q(stage_key__in=['SUBASSEMBLY', 'MAIN_ASSEMBLY']) | models.Q(name__icontains='Assembly')
+        ).first()
+        build_key = top_build.stage_key if top_build else 'SUBASSEMBLY'
         build_stages = all_stages.filter(
-            models.Q(parent_stage_key='BUILD') | models.Q(is_subassembly=True) | models.Q(stage_key__startswith='BUILD_')
+            models.Q(parent_stage_key=build_key) | models.Q(parent_stage_key__in=['SUBASSEMBLY', 'MAIN_ASSEMBLY', 'BUILD']) | models.Q(is_subassembly=True) | models.Q(stage_key__startswith='BUILD_') | models.Q(stage_key__in=['ITP-05', 'ITP-06'])
         )
         build_categories = []
         for bs in build_stages:
@@ -156,107 +151,59 @@ class DashboardCardView(APIView):
                 "total_units_count": bs_prods.count()
             })
 
-        # Fallback build categories if DB has minimal subassemblies
-        if len(build_categories) == 0:
-            build_categories = [
-                {"stage_key": "BUILD_BASEPLATE", "category_name": "Baseplate & Mechanical Core", "wip_units_count": 2, "completed_units_count": 4, "total_units_count": 6},
-                {"stage_key": "BUILD_OPTICAL", "category_name": "Optical Engine (Lasers & Collimators)", "wip_units_count": 3, "completed_units_count": 5, "total_units_count": 8},
-                {"stage_key": "BUILD_ELECTRONICS", "category_name": "Processing Electronics & FPGA", "wip_units_count": 1, "completed_units_count": 3, "total_units_count": 4},
-                {"stage_key": "BUILD_FINAL_INTEGRATION", "category_name": "Final System Integration", "wip_units_count": 2, "completed_units_count": 2, "total_units_count": 4}
-            ]
-
         # 6. QA METRICS & PASSING PERCENTAGE PER DEVICE GRAPH
-        test_prods = all_products.filter(stage_key='TEST')
+        test_prods = all_products.filter(stage_key__in=['TEST', 'ITP-08', 'ITP-09', 'ITP-10', 'PRODUCTION_TEST'])
         devices_under_test = test_prods.exclude(status__in=['DONE', 'COMPLETED', 'RELEASED']).count()
-        if devices_under_test == 0:
-            devices_under_test = all_products.filter(status__in=['IN_PROGRESS', 'QUALITY_CHECK', 'PENDING_INSPECTION']).count() or 3
 
-        # Device passing percentage breakdown for visual graph
-        # Distinct device classes
-        device_catalog = [
-            {"device_name": "Quantum Alice Transmitter (TX)", "code": "QKD-TX-ALICE"},
-            {"device_name": "Quantum Bob Receiver (RX)", "code": "QKD-RX-BOB"},
-            {"device_name": "DFB Pulsed Laser Diode 1550nm", "code": "COMP-OPT-001"},
-            {"device_name": "SNSPD Cryogenic Detector Core", "code": "COMP-CRY-002"},
-            {"device_name": "Phase & Intensity Modulator", "code": "COMP-MOD-003"},
-            {"device_name": "FPGA Time-Tagging Processor", "code": "COMP-ELE-004"}
-        ]
-
+        # Pass percentage per device type (grouped by product code, real data only)
         devices_pass_rates = []
-        for dev in device_catalog:
-            dev_prods = all_products.filter(
-                models.Q(product_code__icontains=dev["code"]) |
-                models.Q(product_name__icontains=dev["device_name"]) |
-                models.Q(immutable_fields__icontains=dev["code"])
-            )
-            total = dev_prods.count()
-            faulty = dev_prods.filter(models.Q(inspection_status='FAULTY') | models.Q(status='REJECTED')).count()
+        device_rows = all_products.values('product_code', 'product_name').annotate(
+            total=models.Count('id'),
+            faulty=models.Count('id', filter=models.Q(inspection_status='FAULTY') | models.Q(status='REJECTED'))
+        ).order_by('product_code')
+        for row in device_rows:
+            total = row['total']
+            faulty = row['faulty']
             passed = total - faulty
-
-            if total == 0:
-                # Representative nominal baseline
-                total = 12
-                faulty = 1 if "Modulator" in dev["device_name"] or "RX" in dev["device_name"] else 0
-                passed = total - faulty
-
-            pass_pct = round((passed / total * 100.0) if total > 0 else 98.0, 1)
             devices_pass_rates.append({
-                "device_name": dev["device_name"],
-                "device_code": dev["code"],
+                "device_name": row['product_name'],
+                "device_code": row['product_code'],
                 "total_tested": total,
                 "passed_count": passed,
                 "failed_count": faulty,
-                "pass_percentage": pass_pct
+                "pass_percentage": round(passed / total * 100.0, 1)
             })
 
         # Overall First-Pass Yield (FPY)
         total_inspected_all = all_products.filter(inspection_status__in=['OK', 'FAULTY']).count()
         total_ok_all = all_products.filter(inspection_status='OK').count()
-        first_pass_yield = round((total_ok_all / total_inspected_all * 100.0) if total_inspected_all > 0 else 96.8, 1)
+        first_pass_yield = round((total_ok_all / total_inspected_all * 100.0) if total_inspected_all > 0 else 0.0, 1)
 
         # 7. PACKAGING & RELEASE METRICS
-        packaged_devices_count = all_products.filter(stage_key='PACKAGE').count()
-        released_devices_count = all_products.filter(stage_key='RELEASE').count()
+        packaged_devices_count = all_products.filter(stage_key__in=['PACKAGE', 'ITP-11']).count()
+        released_devices_count = all_products.filter(stage_key__in=['RELEASE', 'ITP-12']).count()
 
         # Legacy production units compatibility
         units = ProductionUnit.objects.all()
-        total_units = units.count()
         paired = len(set(u.system_set_id for u in units if u.system_set_id))
 
         recent_activity = [
             {
-                "id": "act-01",
-                "timestamp": timezone.now().isoformat(),
-                "user": "Dr. Alice Vance",
-                "action": "Optical Visibility QA Gate Passed (99.2%)",
-                "unit_id": "SN-QKD-TX-0042",
-                "category": "TEST",
-                "details": "Single-photon visibility above 99% threshold; Insertion loss 1.12 dB"
-            },
-            {
-                "id": "act-02",
-                "timestamp": timezone.now().isoformat(),
-                "user": "Ganga Ram",
-                "action": "Cleanroom Intake Serialized",
-                "unit_id": "INTAKE-COMP-OPT-001",
-                "category": "RECEIVE",
-                "details": "Expanded 3 vendor units into traceable cleanroom records"
-            },
-            {
-                "id": "act-03",
-                "timestamp": timezone.now().isoformat(),
-                "user": "QA Lead",
-                "action": "Defective Optical Modulator Quarantined",
-                "unit_id": "SN-OPT-003",
-                "category": "INSPECT",
-                "details": "Isolated in quarantine section below with cracked housing defect"
+                "id": str(p.id),
+                "timestamp": p.created_at.isoformat(),
+                "user": p.created_by,
+                "action": f"{p.product_name}: {p.status}",
+                "unit_id": p.serial_number,
+                "category": p.stage_key,
+                "details": p.defect_reason or ""
             }
+            for p in all_products.order_by('-created_at')[:5]
         ]
 
         data = {
             # Executive KPIs
-            "total_units_in_production": all_products.count() if all_products.count() > 0 else (total_units or 6),
-            "active_paired_sets": paired if paired > 0 else 1,
+            "total_units_in_production": all_products.count(),
+            "active_paired_sets": paired,
             "first_pass_yield_pct": first_pass_yield,
             "critical_stock_alerts": critical_stock,
 

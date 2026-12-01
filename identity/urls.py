@@ -4,44 +4,36 @@ from identity import views
 urlpatterns = [
     # Identity & unified login
     path('identity/login', views.UnifiedLoginView.as_view(), name='identity_login'),
-    path('admin/login', views.AdminLoginView.as_view(), name='admin_login'),
+    path('auth/me', views.CurrentUserView.as_view(), name='current_user_auth'),
+    path('identity/me', views.CurrentUserView.as_view(), name='current_user_identity'),
 
     # Registration & Invite
-    path('auth/login', views.UnifiedLoginView.as_view(), name='auth_login'),
     path('auth/register-invite', views.RegisterInviteView.as_view(), name='register_invite'),
     path('auth/my-production-units', views.MyProductionUnitsView.as_view(), name='my_pus'),
 
     # Dedicated Production Units
     path('auth/production-units', views.DedicatedProductionUnitsView.as_view(), name='dedicated_pus'),
-    path('auth/business-units', views.DedicatedProductionUnitsView.as_view(), name='dedicated_bus'),
     path('auth/production-units/<uuid:pu_id>', views.ProductionUnitDetailView.as_view(), name='pu_detail'),
-    path('auth/business-units/<uuid:pu_id>', views.ProductionUnitDetailView.as_view(), name='bu_detail'),
 
     # Users in PU & Admin creation
     path('auth/production-units/<uuid:pu_id>/users', views.PUUsersView.as_view(), name='pu_users'),
-    path('auth/business-units/<uuid:pu_id>/users', views.PUUsersView.as_view(), name='bu_users'),
     path('auth/production-units/<uuid:pu_id>/admin', views.CreatePUAdminView.as_view(), name='create_pu_admin'),
-    path('auth/business-units/<uuid:pu_id>/admin', views.CreatePUAdminView.as_view(), name='create_bu_admin'),
 
     # User invitation & role management in PU
     path('auth/production-units/<uuid:pu_id>/invite-user', views.InviteUserView.as_view(), name='invite_user'),
     path('auth/production-units/<uuid:pu_id>/users/<uuid:user_id>/roles', views.AddUserRoleView.as_view(), name='add_user_role'),
     path('auth/production-units/<uuid:pu_id>/users/<uuid:user_id>/roles/<str:role>', views.RemoveUserRoleView.as_view(), name='remove_user_role'),
     path('auth/production-units/<uuid:pu_id>/users/<uuid:user_id>', views.RemoveUserFromPUView.as_view(), name='remove_user_from_pu'),
-    path('auth/business-units/<uuid:pu_id>/users/<uuid:user_id>', views.RemoveUserFromPUView.as_view(), name='remove_user_from_bu'),
 
     # Pipeline stages
     path('auth/production-units/<uuid:pu_id>/stages', views.PipelineStagesView.as_view(), name='pipeline_stages'),
     path('auth/production-units/<uuid:pu_id>/stages/<uuid:stage_id>', views.PipelineStageDetailView.as_view(), name='pipeline_stage_detail'),
     path('auth/production-units/<uuid:pu_id>/stages/<uuid:stage_id>/config', views.PipelineStageConfigView.as_view(), name='pipeline_stage_config'),
 
-    # Stage procurement requests
-    path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/requests', views.StageProcurementRequestsView.as_view(), name='stage_proc_requests'),
-    path('auth/production-units/<uuid:pu_id>/requests/<uuid:req_id>/approve', views.ApproveProcurementRequestView.as_view(), name='approve_proc_request'),
-
     # Stage finished products & BOM
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/products', views.StageFinishedProductsView.as_view(), name='stage_products'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/products/<uuid:product_id>', views.FinishedProductDetailView.as_view(), name='stage_product_detail'),
+    path('auth/production-units/<uuid:pu_id>/products/<str:product_id>', views.FinishedProductDetailView.as_view(), name='product_detail_direct'),
     path('auth/production-units/<uuid:pu_id>/products/<uuid:product_id>/properties', views.FinishedProductDetailView.as_view(), name='stage_product_properties'),
     path('auth/production-units/<uuid:pu_id>/products/<uuid:product_id>/bom', views.FinishedProductBoMView.as_view(), name='stage_product_bom'),
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""End-to-End System Verification for Masar Django & InvenTree Architecture."""
+"""End-to-End System Verification for Masar Platform Architecture."""
 import os
 import sys
 import json
@@ -28,7 +28,7 @@ def run_verification():
         # Frontend HTML Pages
         ('/', 200, "Main Hub (index.html)"),
         ('/dashboard', 200, "Dashboard Page"),
-        ('/parts', 200, "InvenTree Parts & BoM Explorer"),
+        ('/parts', 200, "Masar Parts & BoM Explorer"),
         ('/stock', 200, "Cleanroom Stock Page"),
         ('/production', 200, "Production Traceability Page"),
         ('/procurement', 200, "Procurement Page"),
@@ -46,7 +46,7 @@ def run_verification():
         ('/api/v1/cards/procurement', 200, "Procurement Card API"),
         ('/api/v1/cards/settings', 200, "Settings Card API"),
 
-        # InvenTree Parts & Categories
+        # Masar Parts & Categories
         ('/api/v1/parts', 200, "Parts Catalog List API"),
         ('/api/v1/parts/categories', 200, "Part Categories Tree API"),
 

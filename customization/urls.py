@@ -14,6 +14,7 @@ urlpatterns = [
 
     # Stage & Workflow Customization
     path('settings/stages', views.StageCustomizationListView.as_view(), name='stage_customization'),
+    path('settings/stages/reorder', views.StageReorderView.as_view(), name='stage_customization_reorder'),
     path('settings/stages/<uuid:stage_id>', views.StageCustomizationDetailView.as_view(), name='stage_customization_detail'),
 ]
 

@@ -1,13 +1,11 @@
 from django.test import TestCase, Client
-from procurement.models import PurchaseOrder, Company
-from identity.models import Organization, ProductionUnit, StageFinishedProduct
+from procurement.models import PurchaseOrder
+from identity.models import ProductionUnit, StageFinishedProduct
 
 class ProcurementTests(TestCase):
     def setUp(self):
         self.client = Client()
-        self.org = Organization.objects.create(name="TII QKD Org")
         self.pu = ProductionUnit.objects.create(
-            organization=self.org,
             code="PU_TEST",
             name="Test Production Line",
             description="Testing"
@@ -75,16 +73,19 @@ class ProcurementTests(TestCase):
         self.assertEqual(data['total_received_qty'], 3.0)
         self.assertEqual(data['fulfillment_percentage'], 60.0)
 
-        # Check conforming product created
-        conforming = StageFinishedProduct.objects.filter(production_unit=self.pu, stage_key='RECEIVE', product_code='DET-001', inspection_status='PENDING').first()
-        self.assertIsNotNone(conforming)
-        self.assertEqual(conforming.immutable_fields['quantity'], 2.0)
-        self.assertEqual(conforming.immutable_fields['po_number'], 'PO-TEST-002')
+        # Check conforming products created (expanded to 2 individual traceable units)
+        conforming_units = StageFinishedProduct.objects.filter(production_unit=self.pu, stage_key='RECEIVE', product_code='DET-001', inspection_status='PENDING')
+        self.assertEqual(conforming_units.count(), 2)
+        for conf in conforming_units:
+            self.assertEqual(conf.immutable_fields['quantity'], 1.0)
+            self.assertEqual(conf.immutable_fields['po_number'], 'PO-TEST-002')
+            self.assertTrue(conf.serial_number.startswith('SN-DET-001-'))
 
-        # Check faulty product created
+        # Check faulty product created (1 individual quarantined unit)
         faulty = StageFinishedProduct.objects.filter(production_unit=self.pu, stage_key='RECEIVE', product_code='DET-001', inspection_status='FAULTY').first()
         self.assertIsNotNone(faulty)
         self.assertEqual(faulty.immutable_fields['quantity'], 1.0)
+        self.assertTrue(faulty.serial_number.startswith('FAULTY-DET-001-'))
         self.assertIn("Broken SMA connector", faulty.defect_reason)
 
     def test_receive_purchase_order_full_completion(self):

@@ -15,7 +15,7 @@ const StagePage = {
   currentInspectionFilter: 'ALL',
 
   init: async function() {
-    const token = localStorage.getItem('masar_token') || localStorage.getItem('masar_auth_token');
+    const token = localStorage.getItem('masar_token');
     if (!token) {
       window.location.href = 'index.html';
       return;
@@ -55,7 +55,6 @@ const StagePage = {
 
   signOut: function() {
     AuthState.clearSession();
-    localStorage.removeItem('masar_auth_token');
     localStorage.removeItem('masar_user_email');
     localStorage.removeItem('masar_user_full_name');
     localStorage.removeItem('masar_user_roles');
@@ -134,15 +133,33 @@ const StagePage = {
       }
 
       this.renderHero();
-      this.renderProductsRegistry();
 
-      if (this.currentStageKey === 'RECEIVE') {
-        await ReceiveWorkspace.init(this.currentPU, this.currentStage);
-      } else {
-        const wsEl = document.getElementById('section-receive-workspace');
+      const parentSection = document.getElementById('section-parent-stage-view');
+      const widgetsSection = document.getElementById('section-operational-widgets-deck');
+      const regEl = document.getElementById('section-stage-products-registry');
+      const wsEl = document.getElementById('section-receive-workspace');
+
+      if (this.currentStage.unit_category === 'GROUP' || this.currentStage.unit_category === 'PARENT' || this.currentStage.is_group_unit) {
+        if (parentSection) parentSection.classList.remove('hidden');
+        if (widgetsSection) widgetsSection.classList.add('hidden');
+        if (regEl) regEl.classList.add('hidden');
         if (wsEl) wsEl.classList.add('hidden');
-        const regEl = document.getElementById('section-stage-products-registry');
-        if (regEl) regEl.classList.remove('hidden');
+        this.renderParentStageView();
+      } else {
+        if (parentSection) parentSection.classList.add('hidden');
+        if (widgetsSection) {
+          widgetsSection.classList.remove('hidden');
+          this.initWidgetsDeck();
+        }
+
+        if (this.currentStageKey === 'RECEIVE') {
+          if (regEl) regEl.classList.add('hidden');
+          await ReceiveWorkspace.init(this.currentPU, this.currentStage);
+        } else {
+          if (wsEl) wsEl.classList.add('hidden');
+          if (regEl) regEl.classList.remove('hidden');
+          this.renderProductsRegistry();
+        }
       }
 
       const urlParams = new URLSearchParams(window.location.search);
@@ -168,7 +185,19 @@ const StagePage = {
     if (heroSeq) heroSeq.textContent = st.sequence_num || '1';
 
     const heroName = document.getElementById('stage-hero-name');
-    if (heroName) heroName.textContent = st.name;
+    if (heroName) {
+      let badgeHtml = '';
+      if (st.unit_category === 'GROUP' || st.unit_category === 'PARENT' || st.is_group_unit) {
+        badgeHtml = ` <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/40">🏛️ GROUP</span>`;
+      } else if (st.parent_stage_key) {
+        const parentStage = (this.stages || []).find(s => s.stage_key === st.parent_stage_key);
+        const parentLabel = parentStage ? parentStage.name : st.parent_stage_key;
+        badgeHtml = ` <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/20 text-purple-300 border border-purple-400/40">🧩 SUB-UNIT IN ${parentLabel.toUpperCase()}</span>`;
+      } else {
+        badgeHtml = ` <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-500/20 text-blue-300 border border-blue-400/40">⚙️ STANDALONE UNIT</span>`;
+      }
+      heroName.innerHTML = `${st.name}${badgeHtml}`;
+    }
 
     const heroKey = document.getElementById('stage-hero-key');
     if (heroKey) heroKey.textContent = st.stage_key;
@@ -288,6 +317,163 @@ const StagePage = {
     }
   },
 
+  openComponentTraceabilityModal: async function(productIdOrSerial) {
+    if (!this.currentPU || !productIdOrSerial) return;
+    try {
+      const res = await AuthAPI.getProductDetail(this.currentPU.id, productIdOrSerial);
+      const prod = res.product || res.data;
+      if (!prod) {
+        showToast('Component traceability record not found.', 'error');
+        return;
+      }
+
+      const container = document.getElementById('comp-trace-content');
+      if (!container) return;
+
+      const imm = prod.immutable_fields || {};
+      const params = prod.parameter_values || {};
+      const isFaulty = prod.inspection_status === 'FAULTY' || prod.status === 'FAULTY' || prod.status === 'REJECTED';
+      const isPending = prod.status === 'PENDING_INSPECTION' || prod.inspection_status === 'PENDING';
+      const poNum = imm.po_number || '—';
+      const supplier = imm.supplier || imm.Manufacturer || imm.manufacturer || 'Cleanroom Supplier';
+      const createdDate = prod.created_at ? new Date(prod.created_at).toLocaleString() : '—';
+      const stageName = prod.stage_key === 'RECEIVE' ? '1.1 Receive' : (prod.stage_key === 'VERIFY' ? '1.2 Verify' : (prod.stage_key === 'SCAN' ? '1.3 Scan' : (prod.stage_key === 'VERIFY_STORE' ? '1.2 Verify & Store' : prod.stage_key)));
+
+      let statusBadge = `<span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">✅ AVAILABLE / IN STOCK</span>`;
+      if (isFaulty) {
+        statusBadge = `<span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">❌ QUARANTINED / FAULTY</span>`;
+      } else if (isPending) {
+        statusBadge = `<span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">⏳ PENDING VERIFICATION</span>`;
+      }
+
+      const paramEntries = Object.entries(params);
+      let paramsTable = `<p class="text-gray-400 italic">No optical / electrical parameters recorded yet.</p>`;
+      if (paramEntries.length > 0) {
+        paramsTable = `
+          <table class="w-full text-left border border-gray-200 rounded-lg overflow-hidden mt-1.5 text-xs">
+            <thead class="bg-gray-50 text-[10px] font-bold text-gray-500 uppercase border-b border-gray-200">
+              <tr>
+                <th class="py-1.5 px-2">Parameter</th>
+                <th class="py-1.5 px-2">Value & Unit</th>
+                <th class="py-1.5 px-2">Verified At</th>
+                <th class="py-1.5 px-2">Inspector</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              ${paramEntries.map(([k, v]) => `
+                <tr class="hover:bg-gray-50">
+                  <td class="py-1.5 px-2 font-bold text-gray-900">${k}</td>
+                  <td class="py-1.5 px-2 font-mono font-bold text-indigo-700">${v.value || v} ${v.unit || ''}</td>
+                  <td class="py-1.5 px-2 text-gray-500 font-mono text-[10px]">${v.stage_key || stageName}</td>
+                  <td class="py-1.5 px-2 text-gray-600">${v.recorded_by || 'Inspector'}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        `;
+      }
+
+      container.innerHTML = `
+        <!-- Header Banner -->
+        <div class="p-3.5 bg-slate-900 text-white rounded-xl flex items-center justify-between">
+          <div>
+            <div class="text-[10px] uppercase font-bold text-indigo-300">Traceable Component Unit</div>
+            <div class="font-bold text-sm text-white mt-0.5">${prod.product_name || 'Component'}</div>
+            <div class="font-mono text-[11px] text-gray-300">Code: ${prod.product_code}</div>
+          </div>
+          <div class="text-right">
+            <span class="font-mono font-extrabold text-xs px-2.5 py-1 rounded bg-indigo-500/30 border border-indigo-400 text-indigo-200 block">
+              🏷️ ${prod.serial_number}
+            </span>
+            <div class="mt-1">${statusBadge}</div>
+          </div>
+        </div>
+
+        <!-- Lifecycle Milestones -->
+        <div class="space-y-3 pt-1">
+          <!-- Step 1: Procurement & Inbound -->
+          <div class="p-3 bg-white border border-gray-200 rounded-xl">
+            <div class="flex items-center space-x-2 font-bold text-gray-900 text-xs mb-2">
+              <span class="w-5 h-5 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-[10px] font-extrabold">1</span>
+              <span>Inbound Procurement & Receipt</span>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
+              <div>
+                <span class="text-gray-400 block text-[10px] uppercase font-bold">PO Number</span>
+                <span class="font-mono font-bold text-indigo-700">${poNum}</span>
+              </div>
+              <div>
+                <span class="text-gray-400 block text-[10px] uppercase font-bold">Supplier / Vendor</span>
+                <span class="font-medium text-gray-800">${supplier}</span>
+              </div>
+              <div>
+                <span class="text-gray-400 block text-[10px] uppercase font-bold">Received Location</span>
+                <span class="font-medium text-gray-800">${imm.storage_location || imm['Storage Location'] || 'Receiving Bay'}</span>
+              </div>
+              <div>
+                <span class="text-gray-400 block text-[10px] uppercase font-bold">Received By</span>
+                <span class="font-medium text-gray-800">${prod.created_by || 'Operator'}</span>
+              </div>
+              <div class="sm:col-span-2">
+                <span class="text-gray-400 block text-[10px] uppercase font-bold">Received Date</span>
+                <span class="font-mono text-gray-600">${createdDate}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Step 2: Quality Inspection & Verification -->
+          <div class="p-3 bg-white border border-gray-200 rounded-xl">
+            <div class="flex items-center space-x-2 font-bold text-gray-900 text-xs mb-2">
+              <span class="w-5 h-5 rounded-full ${isFaulty ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'} flex items-center justify-center text-[10px] font-extrabold">2</span>
+              <span>QA Verification Gate (Verify & Store)</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2 text-[11px] mb-2">
+              <div>
+                <span class="text-gray-400 block text-[10px] uppercase font-bold">Inspection Verdict</span>
+                <span class="font-bold ${isFaulty ? 'text-rose-700' : (isPending ? 'text-amber-700' : 'text-emerald-700')}">
+                  ${prod.inspection_status || 'OK'}
+                </span>
+              </div>
+              <div>
+                <span class="text-gray-400 block text-[10px] uppercase font-bold">Current Cleanroom Stage</span>
+                <span class="font-mono font-bold text-gray-800">${stageName}</span>
+              </div>
+              ${isFaulty ? `
+                <div class="col-span-2 p-2 bg-rose-50 border border-rose-200 rounded text-rose-900">
+                  <span class="font-bold block text-[10px] uppercase text-rose-700">Quarantine Defect Notes:</span>
+                  ${prod.defect_reason || imm.defect_reason || 'Out of tolerance'}
+                </div>
+              ` : ''}
+            </div>
+            <div>
+              <span class="text-gray-500 font-bold block text-[10px] uppercase mb-1">Carried-Forward Parameters:</span>
+              ${paramsTable}
+            </div>
+          </div>
+
+          <!-- Step 3: Physical Storage & Identification -->
+          <div class="p-3 bg-slate-50 border border-gray-200 rounded-xl">
+            <div class="flex items-center justify-between text-[11px]">
+              <div>
+                <span class="text-gray-500 font-bold">Storage Location:</span>
+                <span class="font-mono text-gray-800 font-bold ml-1">${imm['Storage Location'] || imm.storage_location || 'Cleanroom Storage'}</span>
+              </div>
+              <div class="font-mono text-gray-400 text-[10px]">
+                UID: ${prod.id}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const modal = document.getElementById('modal-component-traceability');
+      if (modal) modal.classList.remove('hidden');
+    } catch (err) {
+      console.error('Failed to open component traceability:', err);
+      showToast('Failed to load traceability record: ' + err.message, 'error');
+    }
+  },
+
   openEditStageModal: function() {
     if (!this.currentStage) return;
     const nameEl = document.getElementById('edit-stage-name');
@@ -337,7 +523,8 @@ const StagePage = {
       'modal-add-procured-part',
       'modal-receive-create-po',
       'modal-receive-order-items',
-      'modal-add-item-to-order'
+      'modal-add-item-to-order',
+      'modal-component-traceability'
     ];
     modals.forEach(id => {
       const el = document.getElementById(id);
@@ -484,7 +671,7 @@ const StagePage = {
 
     // Allow all operators on manufacturing/assembly stages to add finished products
     if (btnAddProd) {
-      if (stageKey !== 'RECEIVE' && stageKey !== 'INSPECT') btnAddProd.classList.remove('hidden');
+      if (stageKey !== 'RECEIVE') btnAddProd.classList.remove('hidden');
       else btnAddProd.classList.add('hidden');
     }
     if (btnAddField) {
@@ -506,33 +693,33 @@ const StagePage = {
       if (titleEl) {
         if (stageKey === 'RECEIVE') {
           titleEl.textContent = 'Receive Unit • Incoming Material & Vendor Lots Registry';
-        } else if (stageKey === 'INSPECT') {
-          titleEl.textContent = 'Inspect Unit • Quality Assurance & Serialization Gate';
-        } else if (stageKey === 'STORE' || stageKey === 'STORE_KIT') {
-          titleEl.textContent = 'Store Unit • Conforming Inventory Cleanroom Stock';
+        } else if (stageKey === 'VERIFY' || stageKey === 'VERIFY_STORE' || stageKey === 'INSPECT') {
+          titleEl.textContent = 'Verify Unit • QA Verification & Inspection Gate';
+        } else if (stageKey === 'SCAN' || stageKey === 'STORE' || stageKey === 'STORE_KIT') {
+          titleEl.textContent = 'Scan Unit • Conforming Inventory Storage & Barcode/Serial Scanning';
         } else {
           titleEl.textContent = `${st.name} • Finished Staged Products & Registry`;
         }
       }
       if (subtitleEl) {
         if (stageKey === 'RECEIVE') {
-          subtitleEl.textContent = 'Intake registry of vendor parts and raw materials from Master BoM. Incoming intakes flow directly into Inspect for serialization and quality validation.';
-        } else if (stageKey === 'INSPECT') {
-          subtitleEl.textContent = 'Quality gate categorization: traceable items expand into unique unit serial numbers; conforming OK items move to Store, and rejected items are isolated below.';
-        } else if (stageKey === 'STORE' || stageKey === 'STORE_KIT') {
-          subtitleEl.textContent = 'Inspected conforming inventory cleared for production build, sub-assembly kitting, and work order allocations.';
+          subtitleEl.textContent = 'Intake registry of vendor parts and purchase orders from Master BoM. Incoming intakes flow directly into Verify for serialization and quality validation.';
+        } else if (stageKey === 'VERIFY' || stageKey === 'VERIFY_STORE' || stageKey === 'INSPECT') {
+          subtitleEl.textContent = 'Quality verification & inspection: verify incoming intakes, record parameters, and route OK items to Scan. Faulty items are quarantined below.';
+        } else if (stageKey === 'SCAN' || stageKey === 'STORE' || stageKey === 'STORE_KIT') {
+          subtitleEl.textContent = 'Conforming inventory stock scanned, serialized, and stored in cleanroom storage bays. Ready for build allocations.';
         } else {
           subtitleEl.textContent = 'Registered product lots with serial numbers, carried-forward tracking parameters, storage locations, and BoM components.';
         }
       }
     }
 
-    // Render Faulty Quarantine Table if in INSPECT
+    // Render Faulty Quarantine Table if in VERIFY, VERIFY_STORE, or INSPECT
     const faultySection = document.getElementById('section-faulty-quarantine');
     const faultyTbody = document.getElementById('faulty-items-tbody');
     const faultyBadge = document.getElementById('faulty-items-count-badge');
 
-    if (stageKey === 'INSPECT') {
+    if (stageKey === 'VERIFY' || stageKey === 'VERIFY_STORE' || stageKey === 'INSPECT') {
       if (faultySection) faultySection.classList.remove('hidden');
       const faultyProducts = products.filter(p => p.inspection_status === 'FAULTY' || p.status === 'REJECTED');
       if (faultyBadge) faultyBadge.textContent = `${faultyProducts.length} Faulty`;
@@ -590,8 +777,8 @@ const StagePage = {
 
     // Determine products to show in Main Table
     let mainTableProducts = products;
-    if (stageKey === 'INSPECT') {
-      // In Inspect, the main table displays incoming intakes awaiting inspection or active items
+    if (stageKey === 'VERIFY' || stageKey === 'VERIFY_STORE' || stageKey === 'INSPECT') {
+      // In Verify, the main table displays incoming intakes awaiting inspection or active items
       mainTableProducts = products.filter(p => p.inspection_status !== 'FAULTY' && p.status !== 'REJECTED');
     }
 
@@ -676,10 +863,10 @@ const StagePage = {
       let emptyMsg = 'No products registered in this stage yet.';
       if (stageKey === 'RECEIVE') {
         emptyMsg = 'No material received yet. Click "📥 Receive Material" above to log vendor parts.';
-      } else if (stageKey === 'INSPECT') {
-        emptyMsg = 'No pending intakes awaiting inspection. Items received in Receive will appear here.';
-      } else if (stageKey === 'STORE' || stageKey === 'STORE_KIT') {
-        emptyMsg = 'No conforming inventory in store yet. Inspected OK items will automatically move here.';
+      } else if (stageKey === 'VERIFY' || stageKey === 'VERIFY_STORE' || stageKey === 'INSPECT') {
+        emptyMsg = 'No pending intakes found. Received items from Receive will appear here for verification.';
+      } else if (stageKey === 'SCAN' || stageKey === 'STORE' || stageKey === 'STORE_KIT') {
+        emptyMsg = 'No conforming inventory in store yet. Verified OK items from Verify will automatically move here.';
       } else if (currentFilter === 'FAULTY') {
         emptyMsg = 'No faulty/rejected products recorded.';
       }
@@ -718,7 +905,7 @@ const StagePage = {
         statusBadge = `<span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">⏳ PENDING INSPECTION</span>`;
       } else if (stageKey === 'RECEIVE') {
         statusBadge = `<span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-blue-100 text-blue-900 border border-blue-300">📥 RECEIVED</span>`;
-      } else if (stageKey === 'STORE' || stageKey === 'STORE_KIT') {
+      } else if (stageKey === 'SCAN' || stageKey === 'VERIFY_STORE' || stageKey === 'STORE' || stageKey === 'STORE_KIT') {
         statusBadge = `<span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">📦 IN STOCK</span>`;
       }
 
@@ -737,9 +924,11 @@ const StagePage = {
         <tr class="hover:bg-slate-50 transition-colors ${isFaulty ? 'bg-rose-50/20' : (isPending ? 'bg-amber-50/20' : '')}">
           <td class="py-2.5 px-3">
             <div class="flex items-center space-x-1.5">
-              <span class="font-mono font-extrabold text-indigo-700 bg-indigo-50/70 px-2 py-0.5 rounded border border-indigo-100 text-[11px]">
-                ${p.serial_number}
-              </span>
+              <button type="button" onclick="StagePage.openComponentTraceabilityModal('${p.id}')"
+                      class="font-mono font-extrabold text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100/90 px-2 py-0.5 rounded border border-indigo-100 text-[11px] transition-colors cursor-pointer text-left"
+                      title="Click to view full component traceability lifecycle">
+                🏷️ ${p.serial_number}
+              </button>
             </div>
           </td>
           <td class="py-2.5 px-3">
@@ -781,7 +970,7 @@ const StagePage = {
             <div class="text-[10px] text-gray-400 mt-0.5">${dateStr}</div>
           </td>
           <td class="py-2.5 px-3 text-right space-x-1 whitespace-nowrap">
-            ${stageKey === 'INSPECT' || isPending ? `
+            ${stageKey === 'VERIFY' || stageKey === 'VERIFY_STORE' || stageKey === 'INSPECT' || isPending ? `
               <button onclick="StagePage.openInspectActionModal('${p.id}')"
                       class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold transition-all inline-flex items-center space-x-1 shadow-sm"
                       title="Perform Quality Inspection & Categorize Traceability">
@@ -839,7 +1028,7 @@ const StagePage = {
                 const unit = c.unit || 'PCS';
                 return `
                   <option value="${code}" data-name="${encodeURIComponent(name)}" data-unit="${encodeURIComponent(unit)}" data-desc="${encodeURIComponent(c.description || '')}">
-                    ${code} - ${name} (${qty} ${unit})
+                    ${name}(${code}) (${qty} ${unit})
                   </option>
                 `;
               }).join('');
@@ -847,8 +1036,8 @@ const StagePage = {
         } else {
           // Server Admin: can pick from defined stage inputs or full Master BoM
           if (submitBtn) submitBtn.disabled = false;
-          select.innerHTML = '<option value="">Loading Master BoM Components...</option>';
-          const resp = await SettingsAPI.listMasterBomComponents();
+          const puId = this.puId || sessionStorage.getItem('masar_active_tenant_pu_id');
+          const resp = await SettingsAPI.listMasterBomComponents('', puId);
           const components = (resp && (resp.components || resp.data)) || [];
           if (components.length === 0) {
             select.innerHTML = '<option value="">No components in Master BoM superset. Define in Settings.</option>';
@@ -856,7 +1045,7 @@ const StagePage = {
             select.innerHTML = '<option value="">-- Select Master BoM Component --</option>' +
               components.map(c => `
                 <option value="${c.component_id}" data-name="${encodeURIComponent(c.component_name)}" data-desc="${encodeURIComponent(c.description || '')}">
-                  ${c.component_id} - ${c.component_name}
+                  ${c.component_name}(${c.component_id})
                 </option>
               `).join('');
           }
@@ -1154,8 +1343,8 @@ const StagePage = {
             properties: {
               'Manufacturer': mfr,
               'manufacturer': mfr,
-              'Storage Location': verdict === 'OK' ? 'Store Cleanroom' : 'Quarantine Inspection Bay',
-              'storage': verdict === 'OK' ? 'Store Cleanroom' : 'Quarantine Inspection Bay',
+              'Storage Location': verdict === 'OK' ? 'Cleanroom Stock (Scan)' : 'Quarantine Inspection Bay',
+              'storage': verdict === 'OK' ? 'Cleanroom Stock (Scan)' : 'Quarantine Inspection Bay',
               'inspected_by': inspector
             }
           });
@@ -1168,7 +1357,7 @@ const StagePage = {
 
         const okCount = serializedUnits.filter(u => u.inspection_status === 'OK').length;
         const faultyCount = serializedUnits.length - okCount;
-        showToast(`Inspection completed! ${okCount} units moved to Store, ${faultyCount} quarantined.`, 'success');
+        showToast(`Inspection completed! ${okCount} units moved to Scan, ${faultyCount} quarantined.`, 'success');
 
       } else {
         // Non-Traceable bulk batch inspection
@@ -1278,6 +1467,47 @@ const StagePage = {
     if (pStorage) pStorage.value = '';
     if (pMfg) pMfg.value = '';
 
+    // Multiple outputs handling
+    const multiSec = document.getElementById('newprod-multi-outputs-section');
+    const multiContainer = document.getElementById('newprod-multi-outputs-container');
+    const singleSec = document.getElementById('newprod-single-output-section');
+
+    const outputItems = (this.currentStage && Array.isArray(this.currentStage.output_items)) ? this.currentStage.output_items : [];
+
+    if (outputItems.length > 0 && multiSec && multiContainer) {
+      multiSec.classList.remove('hidden');
+      if (singleSec) singleSec.classList.add('hidden');
+
+      multiContainer.innerHTML = outputItems.map((item, idx) => `
+        <div class="flex items-center justify-between p-2.5 bg-white rounded-lg border border-gray-200 shadow-2xs gap-3">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center space-x-2">
+              <span class="px-2 py-0.5 rounded font-mono font-bold bg-purple-50 text-purple-800 border border-purple-200 text-[10px]">
+                ${item.item_code}
+              </span>
+              <span class="font-bold text-gray-800 text-xs truncate" title="${item.name}">${item.name}</span>
+            </div>
+            <div class="text-[10px] text-gray-400 font-mono mt-0.5">Unit: ${item.unit || 'pcs'}</div>
+          </div>
+          <div class="flex items-center space-x-2 shrink-0">
+            <div>
+              <input type="number" min="0" step="any" placeholder="Qty"
+                     class="stage-multi-output-qty w-20 px-2 py-1 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-purple-500 font-mono text-center"
+                     data-code="${item.item_code}" data-name="${item.name}" data-unit="${item.unit || 'pcs'}">
+            </div>
+            <div>
+              <input type="text" placeholder="Auto SN"
+                     class="stage-multi-output-serial w-28 px-2 py-1 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-purple-500 font-mono"
+                     data-code="${item.item_code}">
+            </div>
+          </div>
+        </div>
+      `).join('');
+    } else {
+      if (multiSec) multiSec.classList.add('hidden');
+      if (singleSec) singleSec.classList.remove('hidden');
+    }
+
     // Render dynamic custom fields inputs
     const dynSection = document.getElementById('newprod-dynamic-fields-section');
     const dynContainer = document.getElementById('newprod-dynamic-fields-container');
@@ -1308,12 +1538,84 @@ const StagePage = {
   submitAddProduct: async function(event) {
     if (event) event.preventDefault();
 
+    const storage = document.getElementById('newprod-storage')?.value?.trim() || 'Cleanroom Storage Bay';
+    const mfg = document.getElementById('newprod-manufacturer')?.value?.trim() || 'TII In-House Assembly';
+
+    const user = AuthState.getUser();
+    const createdBy = (user && (user.full_name || user.email)) || localStorage.getItem('masar_user_full_name') || localStorage.getItem('masar_user_email') || 'Operator';
+
+    // Gather dynamic custom fields
+    const dynamicFields = {};
+    const dynContainer = document.getElementById('newprod-dynamic-fields-container');
+    if (dynContainer) {
+      const inputs = dynContainer.querySelectorAll('input[data-field-name]');
+      inputs.forEach(inp => {
+        const fName = inp.getAttribute('data-field-name');
+        const fVal = inp.value.trim();
+        if (fName && fVal) {
+          dynamicFields[fName] = fVal;
+        }
+      });
+    }
+
+    const multiSec = document.getElementById('newprod-multi-outputs-section');
+    const isMultiMode = multiSec && !multiSec.classList.contains('hidden');
+
+    if (isMultiMode) {
+      const qtyInputs = document.querySelectorAll('.stage-multi-output-qty');
+      const itemsToProduce = [];
+
+      qtyInputs.forEach(inp => {
+        const q = parseFloat(inp.value);
+        if (!isNaN(q) && q > 0) {
+          const code = inp.getAttribute('data-code');
+          const name = inp.getAttribute('data-name');
+          const unit = inp.getAttribute('data-unit') || 'pcs';
+          const snInp = document.querySelector(`.stage-multi-output-serial[data-code="${code}"]`);
+          const sn = (snInp && snInp.value.trim()) || `SN-${code}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+
+          itemsToProduce.push({
+            product_code: code,
+            product_name: name,
+            serial_number: sn,
+            quantity: q,
+            unit: unit,
+            immutable_fields: {
+              'Quantity': String(q),
+              'Unit': unit,
+              'Storage Location': storage,
+              'Manufacturer': mfg,
+              ...dynamicFields
+            }
+          });
+        }
+      });
+
+      if (itemsToProduce.length === 0) {
+        showToast('Please enter a quantity for at least one output product', 'error');
+        return;
+      }
+
+      try {
+        await AuthAPI.createFinishedProduct(this.currentPU.id, this.currentStageKey, {
+          items: itemsToProduce,
+          created_by: createdBy
+        });
+        this.closeModals();
+        showToast(`Produced ${itemsToProduce.length} output item(s) successfully`, 'success');
+        await this.loadFinishedProducts();
+      } catch (err) {
+        console.error('Failed to add products:', err);
+        showToast('Failed to add products: ' + err.message, 'error');
+      }
+      return;
+    }
+
+    // Single output fallback mode
     const name = document.getElementById('newprod-name').value.trim();
     const code = document.getElementById('newprod-code').value.trim().toUpperCase();
     const serial = document.getElementById('newprod-serial').value.trim();
     const qty = document.getElementById('newprod-quantity').value.trim() || '1';
-    const storage = document.getElementById('newprod-storage').value.trim();
-    const mfg = document.getElementById('newprod-manufacturer').value.trim();
 
     if (!name || !code) {
       showToast('Product name and code are required', 'error');
@@ -1322,25 +1624,10 @@ const StagePage = {
 
     const immutable = {
       'Quantity': qty,
-      'Storage Location': storage || 'Cleanroom Storage Bay',
-      'Manufacturer': mfg || 'TII Certified Supplier'
+      'Storage Location': storage,
+      'Manufacturer': mfg,
+      ...dynamicFields
     };
-
-    // Gather dynamic custom fields
-    const dynContainer = document.getElementById('newprod-dynamic-fields-container');
-    if (dynContainer) {
-      const inputs = dynContainer.querySelectorAll('input[data-field-name]');
-      inputs.forEach(inp => {
-        const fName = inp.getAttribute('data-field-name');
-        const fVal = inp.value.trim();
-        if (fName && fVal) {
-          immutable[fName] = fVal;
-        }
-      });
-    }
-
-    const user = AuthState.getUser();
-    const createdBy = (user && (user.full_name || user.email)) || localStorage.getItem('masar_user_full_name') || localStorage.getItem('masar_user_email') || 'Operator';
 
     try {
       const payload = {
@@ -1554,6 +1841,563 @@ const StagePage = {
     }
   },
 
+  /* =================================================================== */
+  /* PARENT STAGE CONTAINER VIEW                                         */
+  /* =================================================================== */
+  renderParentStageView: function() {
+    const parentViewTitle = document.getElementById('parent-view-title');
+    if (parentViewTitle && this.currentStage) {
+      parentViewTitle.textContent = `${this.currentStage.name} (High-Level Group Unit)`;
+    }
+
+    const grid = document.getElementById('parent-child-units-grid');
+    if (!grid) return;
+
+    const children = (this.stages || []).filter(s => s.parent_stage_key === this.currentStageKey);
+
+    if (children.length === 0) {
+      grid.innerHTML = `
+        <div class="col-span-full p-8 text-center bg-white rounded-xl border border-dashed border-amber-300">
+          <div class="text-3xl mb-2">🧩</div>
+          <h4 class="font-bold text-gray-800 text-sm">No Constituent Units Defined in this Group</h4>
+          <p class="text-xs text-gray-500 mt-1 max-w-md mx-auto">
+            This group unit currently does not have any units assigned to it.
+            Workstations, BoM inputs, outputs, property tracking specifications, and operational tools are configured in the constituent units.
+          </p>
+          <a href="settings.html?tab=stages" class="inline-flex items-center space-x-1.5 mt-4 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs">
+            <span>⚙️</span><span>Configure Group &amp; Units in Settings</span>
+          </a>
+        </div>
+      `;
+      return;
+    }
+
+    grid.innerHTML = children.map(child => {
+      const bomCount = (child.bom_inputs || []).length;
+      const outCount = (child.output_items || []).length || (child.output_product_name ? 1 : 0);
+      const propsCount = (child.assigned_parameters || []).length;
+      const widgets = child.enabled_widgets || {};
+
+      const widgetPills = [];
+      if (widgets.auto_tag_generator && widgets.auto_tag_generator.enabled !== false) {
+        widgetPills.push('<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-100 text-purple-800 border border-purple-200">🏷️ Auto-Tag</span>');
+      }
+      if (widgets.tag_scanner && widgets.tag_scanner.enabled !== false) {
+        widgetPills.push('<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">📷 Scanner</span>');
+      }
+      if (widgets.tag_printer && widgets.tag_printer.enabled !== false) {
+        widgetPills.push('<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">🖨️ Printer</span>');
+      }
+
+      return `
+        <div class="bg-white border-2 border-amber-200 hover:border-amber-400 rounded-xl p-4 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between space-y-3">
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                Step ${child.sequence_num || '--'}: ${child.stage_key}
+              </span>
+              <span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
+                UNIT IN GROUP
+              </span>
+            </div>
+            <h4 class="font-extrabold text-gray-900 text-sm tracking-tight mb-1">${child.name}</h4>
+            <p class="text-xs text-gray-500 line-clamp-2">${child.description || 'Constituent workstation for manufacturing execution.'}</p>
+
+            <div class="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between text-[11px] text-gray-600">
+              <span class="flex items-center space-x-1" title="Input BoM items">
+                <span>📥</span><span><strong>${bomCount}</strong> Inputs</span>
+              </span>
+              <span class="flex items-center space-x-1" title="Output products">
+                <span>📦</span><span><strong>${outCount}</strong> Outputs</span>
+              </span>
+              <span class="flex items-center space-x-1" title="Property tracking specifications">
+                <span>🏷️</span><span><strong>${propsCount}</strong> Specs</span>
+              </span>
+            </div>
+
+            ${widgetPills.length > 0 ? `
+              <div class="mt-2.5 flex flex-wrap gap-1 items-center">
+                <span class="text-[9px] text-gray-400 font-bold uppercase">Widgets:</span>
+                ${widgetPills.join('')}
+              </div>
+            ` : ''}
+          </div>
+
+          <div class="pt-2 border-t border-gray-100">
+            <a href="stage.html?stage=${encodeURIComponent(child.stage_key)}&pu=${encodeURIComponent(this.currentPU.id)}"
+               class="w-full py-2 px-3 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold text-center block shadow-xs transition-colors">
+              Launch Workstation Console →
+            </a>
+          </div>
+        </div>
+      `;
+    }).join('');
+  },
+
+  /* =================================================================== */
+  /* OPERATIONAL WIDGETS DECK (Auto Tag Gen, Scanner, Label Printer)     */
+  /* =================================================================== */
+  initWidgetsDeck: function() {
+    const st = this.currentStage;
+    if (!st) return;
+
+    const widgets = st.enabled_widgets || {};
+
+    // Auto Tag Generator Card
+    const autotagCard = document.getElementById('widget-card-autotag');
+    if (autotagCard) {
+      if (widgets.auto_tag_generator && widgets.auto_tag_generator.enabled === false) {
+        autotagCard.classList.add('hidden');
+      } else {
+        autotagCard.classList.remove('hidden');
+      }
+    }
+
+    // Tag Scanner Card
+    const scannerCard = document.getElementById('widget-card-scanner');
+    if (scannerCard) {
+      if (widgets.tag_scanner && widgets.tag_scanner.enabled === false) {
+        scannerCard.classList.add('hidden');
+      } else {
+        scannerCard.classList.remove('hidden');
+      }
+    }
+
+    // Tag Printer Card
+    const printerCard = document.getElementById('widget-card-printer');
+    if (printerCard) {
+      if (widgets.tag_printer && widgets.tag_printer.enabled === false) {
+        printerCard.classList.add('hidden');
+      } else {
+        printerCard.classList.remove('hidden');
+      }
+    }
+
+    // Generate initial unique tag & update sticker preview
+    this.generateNextUniqueTag();
+  },
+
+  generateNextUniqueTag: function() {
+    const st = this.currentStage || {};
+    const widgets = st.enabled_widgets || {};
+    const cfg = widgets.auto_tag_generator || {};
+
+    const prefix = (cfg.prefix !== undefined && cfg.prefix !== null && cfg.prefix !== '') 
+      ? cfg.prefix 
+      : ((st.stage_key ? st.stage_key + '-' : 'SN-'));
+    const digits = parseInt(cfg.digits, 10) || 5;
+    const includeDate = cfg.include_date !== false;
+
+    const now = new Date();
+    const datePart = includeDate ? `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-` : '';
+    const randomSeq = Math.floor(Math.random() * Math.pow(10, digits)).toString().padStart(digits, '0');
+    
+    const cleanPrefix = prefix.endsWith('-') ? prefix : `${prefix}-`;
+    const uniqueTag = `${cleanPrefix}${datePart}${randomSeq}`;
+
+    // Update autotag display
+    const displayEl = document.getElementById('widget-autotag-display');
+    if (displayEl) {
+      displayEl.textContent = uniqueTag;
+    }
+
+    // Update printer preview
+    const printSn = document.getElementById('widget-print-preview-sn');
+    if (printSn) {
+      printSn.textContent = uniqueTag;
+    }
+
+    const printCode = document.getElementById('widget-print-preview-code');
+    if (printCode) {
+      const code = st.output_product_code || (st.output_items && st.output_items[0] && st.output_items[0].item_code) || `PROD-${st.stage_key || 'UNIT'}`;
+      printCode.textContent = code;
+    }
+
+    const printDate = document.getElementById('widget-print-preview-date');
+    if (printDate) {
+      printDate.textContent = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    }
+
+    // Render QR Code SVG
+    this.renderLiveQrSvg(uniqueTag);
+
+    return uniqueTag;
+  },
+
+  copyGeneratedTag: function() {
+    const displayEl = document.getElementById('widget-autotag-display');
+    const tag = displayEl ? displayEl.textContent.trim() : '';
+    if (!tag || tag === '--') {
+      showToast('No tag generated yet.', 'info');
+      return;
+    }
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(tag).then(() => {
+        showToast(`Copied tag: ${tag}`, 'success');
+      }).catch(() => {
+        this.fallbackCopyText(tag);
+      });
+    } else {
+      this.fallbackCopyText(tag);
+    }
+  },
+
+  fallbackCopyText: function(text) {
+    const textArea = document.createElement('textarea');
+    textArea.value = text;
+    textArea.style.position = 'fixed';
+    textArea.style.left = '-9999px';
+    document.body.appendChild(textArea);
+    textArea.focus();
+    textArea.select();
+    try {
+      document.execCommand('copy');
+      showToast(`Copied tag: ${text}`, 'success');
+    } catch (err) {
+      showToast('Could not copy tag automatically.', 'error');
+    }
+    document.body.removeChild(textArea);
+  },
+
+  useGeneratedTagInProduct: function() {
+    const displayEl = document.getElementById('widget-autotag-display');
+    let tag = displayEl ? displayEl.textContent.trim() : '';
+    if (!tag || tag === '--') {
+      tag = this.generateNextUniqueTag();
+    }
+
+    this.openAddProductModal();
+
+    const serialInput = document.getElementById('newprod-serial');
+    if (serialInput) {
+      serialInput.value = tag;
+      serialInput.focus();
+    }
+
+    showToast(`Applied generated serial: ${tag}`, 'success');
+  },
+
+  handleScannerInput: function(val) {
+    const inputStr = (val || '').trim();
+    const resultEl = document.getElementById('widget-scanner-result');
+    if (!resultEl) return;
+
+    if (!inputStr) {
+      resultEl.className = 'mt-2 text-[11px] p-2 rounded-lg border bg-slate-50 text-gray-500';
+      resultEl.innerHTML = 'Ready for scanner input. Scan component barcode or enter serial number.';
+      return;
+    }
+
+    const lowerVal = inputStr.toLowerCase();
+
+    // 1. Check BoM inputs of current stage
+    const bomInputs = (this.currentStage && Array.isArray(this.currentStage.bom_inputs)) ? this.currentStage.bom_inputs : [];
+    const matchedBom = bomInputs.find(b => 
+      (b.component_id && b.component_id.toLowerCase() === lowerVal) ||
+      (b.part_number && b.part_number.toLowerCase() === lowerVal) ||
+      (b.name && b.name.toLowerCase().includes(lowerVal))
+    );
+
+    if (matchedBom) {
+      resultEl.className = 'mt-2 text-[11px] p-2.5 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-900';
+      resultEl.innerHTML = `
+        <div class="flex items-center space-x-1.5 font-bold mb-0.5">
+          <span>✅</span><span>BoM Component Verified:</span>
+        </div>
+        <div>
+          <strong>${matchedBom.name}</strong> (${matchedBom.component_id || matchedBom.part_number || 'N/A'})
+          <span class="block text-[10px] text-emerald-700 mt-0.5">Required Quantity: ${matchedBom.quantity_required || 1} | Sub-assembly: ${matchedBom.is_subassembly ? 'Yes' : 'No'}</span>
+        </div>
+      `;
+      const printCode = document.getElementById('widget-print-preview-code');
+      if (printCode) printCode.textContent = matchedBom.component_id || matchedBom.part_number || 'BOM-ITEM';
+      const printSn = document.getElementById('widget-print-preview-sn');
+      if (printSn) printSn.textContent = inputStr;
+      this.renderLiveQrSvg(inputStr);
+      return;
+    }
+
+    // 2. Check finished products
+    const prods = this.finishedProducts || [];
+    const matchedProd = prods.find(p => 
+      (p.serial_number && p.serial_number.toLowerCase() === lowerVal) ||
+      (p.product_code && p.product_code.toLowerCase() === lowerVal) ||
+      (p.id && String(p.id) === lowerVal)
+    );
+
+    if (matchedProd) {
+      resultEl.className = 'mt-2 text-[11px] p-2.5 rounded-lg border border-indigo-300 bg-indigo-50 text-indigo-900';
+      resultEl.innerHTML = `
+        <div class="flex items-center space-x-1.5 font-bold mb-0.5">
+          <span>📦</span><span>Stage Product Match:</span>
+        </div>
+        <div>
+          <strong>${matchedProd.product_name}</strong> (${matchedProd.product_code})
+          <span class="block text-[10px] text-indigo-700 mt-0.5">SN: ${matchedProd.serial_number} | QA: ${matchedProd.qa_status || 'PASSED'} | Qty: ${matchedProd.quantity}</span>
+        </div>
+      `;
+      const printCode = document.getElementById('widget-print-preview-code');
+      if (printCode) printCode.textContent = matchedProd.product_code;
+      const printSn = document.getElementById('widget-print-preview-sn');
+      if (printSn) printSn.textContent = matchedProd.serial_number;
+      this.renderLiveQrSvg(matchedProd.serial_number);
+      return;
+    }
+
+    // 3. Check procured inventory components
+    const procured = this.procuredComponents || [];
+    const matchedProc = procured.find(c => 
+      (c.lot_number && c.lot_number.toLowerCase() === lowerVal) ||
+      (c.item_code && c.item_code.toLowerCase() === lowerVal) ||
+      (c.item_name && c.item_name.toLowerCase().includes(lowerVal))
+    );
+
+    if (matchedProc) {
+      resultEl.className = 'mt-2 text-[11px] p-2.5 rounded-lg border border-teal-300 bg-teal-50 text-teal-900';
+      resultEl.innerHTML = `
+        <div class="flex items-center space-x-1.5 font-bold mb-0.5">
+          <span>📥</span><span>Procured Inventory Match:</span>
+        </div>
+        <div>
+          <strong>${matchedProc.item_name}</strong> (${matchedProc.item_code || 'N/A'})
+          <span class="block text-[10px] text-teal-700 mt-0.5">Lot: ${matchedProc.lot_number || 'N/A'} | Qty: ${matchedProc.received_quantity || matchedProc.quantity || 1}</span>
+        </div>
+      `;
+      return;
+    }
+
+    // 4. No exact match
+    resultEl.className = 'mt-2 text-[11px] p-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-900';
+    resultEl.innerHTML = `
+      <div class="flex items-center space-x-1 font-semibold">
+        <span>⚠️</span><span>Scanned: "<strong>${inputStr}</strong>"</span>
+      </div>
+      <span class="block text-[10px] text-amber-800 mt-0.5">No direct BoM or Inventory match. Tag can be assigned as a new product serial.</span>
+    `;
+    this.renderLiveQrSvg(inputStr);
+  },
+
+  clearScannerInput: function() {
+    const input = document.getElementById('widget-scanner-input');
+    if (input) {
+      input.value = '';
+      input.focus();
+    }
+    this.handleScannerInput('');
+  },
+
+  renderLiveQrSvg: function(text) {
+    const container = document.getElementById('widget-print-qr-svg');
+    if (!container) return;
+
+    const data = String(text || 'MASAR');
+    let hash = 0;
+    for (let i = 0; i < data.length; i++) {
+      hash = ((hash << 5) - hash) + data.charCodeAt(i);
+      hash |= 0;
+    }
+
+    const size = 21;
+    const matrix = Array.from({ length: size }, () => Array(size).fill(false));
+
+    // Finder patterns helper (7x7 at ox, oy)
+    const drawFinder = (ox, oy) => {
+      for (let r = 0; r < 7; r++) {
+        for (let c = 0; c < 7; c++) {
+          const isBorder = (r === 0 || r === 6 || c === 0 || c === 6);
+          const isCenter = (r >= 2 && r <= 4 && c >= 2 && c <= 4);
+          matrix[oy + r][ox + c] = (isBorder || isCenter);
+        }
+      }
+    };
+
+    drawFinder(0, 0);
+    drawFinder(size - 7, 0);
+    drawFinder(0, size - 7);
+
+    // Timing patterns
+    for (let i = 8; i < size - 8; i++) {
+      matrix[6][i] = (i % 2 === 0);
+      matrix[i][6] = (i % 2 === 0);
+    }
+
+    // Function to check if (r, c) is inside finder pattern areas
+    const inFinderArea = (r, c) => {
+      if (r <= 7 && c <= 7) return true;
+      if (r <= 7 && c >= size - 8) return true;
+      if (r >= size - 8 && c <= 7) return true;
+      return false;
+    };
+
+    let h = Math.abs(hash) || 12345;
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        if (inFinderArea(r, c) || (r === 6) || (c === 6)) {
+          continue;
+        }
+        const bit = ((h ^ (r * 33 + c * 47)) * 1103515245 + 12345) & 0x7FFFFFFF;
+        matrix[r][c] = (bit % 100) < 48;
+      }
+    }
+
+    let rects = '';
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        if (matrix[r][c]) {
+          rects += `<rect x="${c}" y="${r}" width="1.02" height="1.02" fill="#0f172a" />`;
+        }
+      }
+    }
+
+    container.innerHTML = `
+      <svg viewBox="0 0 ${size} ${size}" class="w-full h-full" shape-rendering="crispEdges">
+        <rect width="${size}" height="${size}" fill="#ffffff" />
+        ${rects}
+      </svg>
+    `;
+  },
+
+  printTagSticker: function() {
+    const codeEl = document.getElementById('widget-print-preview-code');
+    const snEl = document.getElementById('widget-print-preview-sn');
+    const dateEl = document.getElementById('widget-print-preview-date');
+    const qrContainer = document.getElementById('widget-print-qr-svg');
+
+    const code = codeEl ? codeEl.textContent.trim() : 'PROD';
+    const sn = snEl ? snEl.textContent.trim() : 'SN-0000';
+    const dateStr = dateEl ? dateEl.textContent.trim() : new Date().toISOString().slice(0, 10);
+    const stageName = this.currentStage ? this.currentStage.name : 'Manufacturing Unit';
+    const qrSvg = qrContainer ? qrContainer.innerHTML : '';
+
+    const printWin = window.open('', '_blank', 'width=480,height=320');
+    if (printWin) {
+      printWin.document.write(`
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <meta charset="utf-8">
+          <title>Sticker Tag - ${sn}</title>
+          <style>
+            @page {
+              size: 50mm 30mm;
+              margin: 0;
+            }
+            body {
+              margin: 0;
+              padding: 2mm;
+              font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+              background: #fff;
+              color: #000;
+              -webkit-print-color-adjust: exact;
+              print-color-adjust: exact;
+            }
+            .label-card {
+              width: 46mm;
+              height: 26mm;
+              box-sizing: border-box;
+              border: 1px solid #111;
+              border-radius: 2mm;
+              padding: 1.5mm;
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              overflow: hidden;
+            }
+            .qr-col {
+              width: 19mm;
+              height: 19mm;
+              flex-shrink: 0;
+              display: flex;
+              align-items: center;
+              justify-content: center;
+            }
+            .qr-col svg {
+              width: 100%;
+              height: 100%;
+            }
+            .meta-col {
+              flex: 1;
+              min-width: 0;
+              margin-left: 2mm;
+              display: flex;
+              flex-direction: column;
+              justify-content: center;
+              line-height: 1.15;
+            }
+            .item-code {
+              font-size: 8pt;
+              font-weight: 900;
+              white-space: nowrap;
+              overflow: hidden;
+              text-overflow: ellipsis;
+            }
+            .serial-no {
+              font-size: 7pt;
+              font-weight: 700;
+              word-break: break-all;
+              margin-top: 0.5mm;
+            }
+            .unit-info {
+              font-size: 5.5pt;
+              color: #444;
+              margin-top: 0.5mm;
+              white-space: nowrap;
+              overflow: hidden;
+              text-overflow: ellipsis;
+            }
+            .qa-badge {
+              display: inline-block;
+              background: #000;
+              color: #fff;
+              font-size: 5.5pt;
+              font-weight: 900;
+              padding: 0.5mm 1.5mm;
+              border-radius: 0.5mm;
+              margin-top: 1mm;
+              align-self: flex-start;
+              letter-spacing: 0.5px;
+            }
+          </style>
+        </head>
+        <body onload="window.focus(); window.print(); window.close();">
+          <div class="label-card">
+            <div class="qr-col">
+              ${qrSvg}
+            </div>
+            <div class="meta-col">
+              <div class="item-code">${code}</div>
+              <div class="serial-no">${sn}</div>
+              <div class="unit-info">${stageName}</div>
+              <div class="unit-info">${dateStr}</div>
+              <div class="qa-badge">QA PASSED</div>
+            </div>
+          </div>
+        </body>
+        </html>
+      `);
+      printWin.document.close();
+      showToast(`Triggered thermal sticker print for ${sn}`, 'success');
+    } else {
+      window.print();
+    }
+  },
+
+  quickPrintLastProduct: function() {
+    if (this.finishedProducts && this.finishedProducts.length > 0) {
+      const last = this.finishedProducts[0];
+      const printCode = document.getElementById('widget-print-preview-code');
+      const printSn = document.getElementById('widget-print-preview-sn');
+      if (printCode) printCode.textContent = last.product_code;
+      if (printSn) printSn.textContent = last.serial_number;
+      this.renderLiveQrSvg(last.serial_number);
+      this.printTagSticker();
+    } else {
+      showToast('No finished products recorded yet. Printing active sticker tag.', 'info');
+      this.printTagSticker();
+    }
+  },
+
   showAlert: function(msg, type) {
     const el = document.getElementById('stage-alert');
     if (!el) return;
@@ -1654,14 +2498,14 @@ const ReceiveWorkspace = {
       const pane = document.getElementById(`pane-receive-${t}`);
       if (t === tab) {
         if (btn) {
-          btn.classList.add('border-indigo-600', 'text-indigo-600');
-          btn.classList.remove('border-transparent', 'text-gray-500');
+          btn.classList.add('active');
+          btn.classList.remove('text-gray-500');
         }
         if (pane) pane.classList.remove('hidden');
       } else {
         if (btn) {
-          btn.classList.remove('border-indigo-600', 'text-indigo-600');
-          btn.classList.add('border-transparent', 'text-gray-500');
+          btn.classList.remove('active');
+          btn.classList.add('text-gray-500');
         }
         if (pane) pane.classList.add('hidden');
       }
@@ -1842,7 +2686,7 @@ const ReceiveWorkspace = {
     if (!itemsList || itemsList.length === 0) {
       tbody.innerHTML = `
         <tr>
-          <td colspan="8" class="py-10 text-center text-gray-400">
+          <td colspan="9" class="py-10 text-center text-gray-400">
             <div class="text-3xl mb-2">📦</div>
             <p class="font-bold text-gray-600">No Received Lots Logged</p>
             <p class="text-xs text-gray-400 mt-1">When items are received against purchase orders or material intake, they will appear here.</p>
@@ -1863,9 +2707,11 @@ const ReceiveWorkspace = {
       return `
         <tr class="hover:bg-emerald-50/40 transition-colors">
           <td class="py-3 px-4 font-mono font-bold text-emerald-800 whitespace-nowrap">
-            <span class="inline-flex items-center px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200">
+            <button type="button" onclick="StagePage.openComponentTraceabilityModal('${item.id || item.serial_number}')"
+                    class="inline-flex items-center px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 transition-colors cursor-pointer text-left"
+                    title="Click to view full component traceability lifecycle">
               🏷️ ${item.serial_number}
-            </span>
+            </button>
           </td>
           <td class="py-3 px-4">
             <div class="font-bold text-gray-900">${item.product_name}</div>
@@ -1884,6 +2730,12 @@ const ReceiveWorkspace = {
             <span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-blue-100 text-blue-900 border border-blue-200">
               📥 Ready for Inspect
             </span>
+          </td>
+          <td class="py-3 px-4 text-right whitespace-nowrap">
+            <button onclick="StagePage.openComponentTraceabilityModal('${item.id || item.serial_number}')"
+                    class="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded font-bold text-xs inline-flex items-center space-x-1 transition-all">
+              <span>🔍</span><span>Trace</span>
+            </button>
           </td>
         </tr>
       `;
@@ -1910,7 +2762,7 @@ const ReceiveWorkspace = {
     if (!itemsList || itemsList.length === 0) {
       tbody.innerHTML = `
         <tr>
-          <td colspan="7" class="py-10 text-center text-gray-400">
+          <td colspan="8" class="py-10 text-center text-gray-400">
             <div class="text-3xl mb-2">✅</div>
             <p class="font-bold text-gray-600">No Faulty or Damaged Items</p>
             <p class="text-xs text-gray-400 mt-1">Zero intake rejections currently quarantined. Cleanroom intake is nominal.</p>
@@ -1932,9 +2784,11 @@ const ReceiveWorkspace = {
       return `
         <tr class="hover:bg-rose-50/40 transition-colors">
           <td class="py-3 px-4 font-mono font-bold text-rose-800 whitespace-nowrap">
-            <span class="inline-flex items-center px-2 py-0.5 rounded bg-rose-50 border border-rose-200">
+            <button type="button" onclick="StagePage.openComponentTraceabilityModal('${item.id || item.serial_number}')"
+                    class="inline-flex items-center px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 transition-colors cursor-pointer text-left"
+                    title="Click to view full component traceability lifecycle">
               🛡️ ${item.serial_number}
-            </span>
+            </button>
           </td>
           <td class="py-3 px-4">
             <div class="font-bold text-gray-900">${item.product_name}</div>
@@ -1952,6 +2806,12 @@ const ReceiveWorkspace = {
           <td class="py-3 px-4 font-mono text-[11px] text-gray-600 whitespace-nowrap">${loc}</td>
           <td class="py-3 px-4 text-gray-500 font-mono text-[11px] whitespace-nowrap">
             ${item.created_by || 'Tech'} · ${dateStr}
+          </td>
+          <td class="py-3 px-4 text-right whitespace-nowrap">
+            <button onclick="StagePage.openComponentTraceabilityModal('${item.id || item.serial_number}')"
+                    class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded font-bold text-xs inline-flex items-center space-x-1 transition-all">
+              <span>🔍</span><span>Trace</span>
+            </button>
           </td>
         </tr>
       `;
@@ -1975,7 +2835,8 @@ const ReceiveWorkspace = {
   // 3. ADMIN DEFINED ITEMS CATALOG
   loadCatalogItems: async function() {
     try {
-      const bomResp = await SettingsAPI.listMasterBomComponents().catch(() => ({ components: [] }));
+      const puId = this.puId || sessionStorage.getItem('masar_active_tenant_pu_id');
+      const bomResp = await SettingsAPI.listMasterBomComponents('', puId).catch(() => ({ components: [] }));
       const masterComponents = (bomResp && (bomResp.components || bomResp.data)) || [];
       const stageInputs = (this.currentStage && ((this.currentStage.bom_inputs && this.currentStage.bom_inputs.length > 0) ? this.currentStage.bom_inputs : this.currentStage.input_items)) || [];
 
@@ -2403,7 +3264,7 @@ const ReceiveWorkspace = {
           const defaultRecvNow = remaining > 0 ? remaining : 0;
 
           return `
-            <tr class="hover:bg-gray-50/60 text-xs">
+            <tr class="hover:bg-gray-50/60 text-xs receive-item-main-row" data-item-code="${it.item_code}">
               <td class="py-2.5 px-3">
                 <div class="font-bold text-gray-900">${it.name || it.item_code}</div>
                 <div class="font-mono text-[10px] text-gray-400">${it.item_code}</div>
@@ -2416,21 +3277,92 @@ const ReceiveWorkspace = {
               <td class="py-2.5 px-3 text-center font-mono text-amber-700 font-bold">${remaining}</td>
               <td class="py-2.5 px-3">
                 <input type="number" min="0" step="1" value="${defaultRecvNow}"
+                       oninput="ReceiveWorkspace.onReceiveQtyChange(this)"
                        class="receive-row-qty w-20 px-2 py-1 text-xs border border-gray-300 rounded font-mono font-bold focus:ring-2 focus:ring-emerald-500">
               </td>
               <td class="py-2.5 px-3">
                 <input type="number" min="0" step="1" value="0"
-                       oninput="ReceiveWorkspace.onFaultyQtyChange()"
+                       oninput="ReceiveWorkspace.onReceiveQtyChange(this)"
                        class="receive-row-faulty w-16 px-2 py-1 text-xs border border-rose-300 rounded font-mono font-bold text-rose-700 focus:ring-2 focus:ring-rose-500">
+              </td>
+            </tr>
+            <tr class="receive-serials-row bg-slate-50/70 border-b border-gray-100 hidden" data-item-code="${it.item_code}">
+              <td colspan="6" class="px-3 py-2">
+                <div class="receive-serials-preview space-y-1"></div>
               </td>
             </tr>
           `;
         }).join('');
+
+        tbody.querySelectorAll('.receive-row-qty').forEach(qInp => {
+          ReceiveWorkspace.onReceiveQtyChange(qInp);
+        });
       }
     }
 
     const modal = document.getElementById('modal-receive-order-items');
     if (modal) modal.classList.remove('hidden');
+  },
+
+  onReceiveQtyChange: function(inp) {
+    this.onFaultyQtyChange();
+    if (!inp) return;
+    const mainRow = inp.closest('.receive-item-main-row');
+    if (!mainRow) return;
+    const itemCode = mainRow.getAttribute('data-item-code');
+    const serialsRow = document.querySelector(`.receive-serials-row[data-item-code="${itemCode}"]`);
+    if (!serialsRow) return;
+
+    const qtyInp = mainRow.querySelector('.receive-row-qty');
+    const faultyInp = mainRow.querySelector('.receive-row-faulty');
+    const qty = parseInt(qtyInp ? qtyInp.value : '0') || 0;
+    const faulty = parseInt(faultyInp ? faultyInp.value : '0') || 0;
+    const conforming = Math.max(0, qty - faulty);
+
+    const previewDiv = serialsRow.querySelector('.receive-serials-preview');
+    if (!previewDiv) return;
+
+    if (qty <= 0) {
+      serialsRow.classList.add('hidden');
+      previewDiv.innerHTML = '';
+      return;
+    }
+
+    serialsRow.classList.remove('hidden');
+    const poNum = (this.currentPOForReceipt && this.currentPOForReceipt.po_number) || 'PO';
+    const cleanPo = poNum.replace(/[^A-Za-z0-9]/g, '').slice(-4).toUpperCase();
+
+    let html = `
+      <div class="text-[10px] font-bold text-gray-500 uppercase flex items-center justify-between">
+        <span>🏷️ Traceable Unique IDs (${conforming} Conforming, ${faulty} Faulty)</span>
+        <span class="text-gray-400 font-normal">Auto-generated unique serials (editable)</span>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1.5 mt-1">
+    `;
+
+    for (let i = 1; i <= conforming; i++) {
+      const defaultSn = `SN-${itemCode}-${cleanPo}-${String(i).padStart(2, '0')}`;
+      html += `
+        <div class="flex items-center space-x-1.5 bg-white px-2 py-1 rounded border border-emerald-200 shadow-xs">
+          <span class="text-[10px] font-bold text-emerald-800 font-mono">#${i}</span>
+          <input type="text" class="receive-unit-sn w-full text-xs font-mono font-bold text-emerald-900 border-none bg-transparent focus:outline-none p-0"
+                 value="${defaultSn}" placeholder="Unit Serial Number">
+        </div>
+      `;
+    }
+
+    for (let f = 1; f <= faulty; f++) {
+      const defaultFaultySn = `FAULTY-${itemCode}-${cleanPo}-${String(f).padStart(2, '0')}`;
+      html += `
+        <div class="flex items-center space-x-1.5 bg-rose-50 px-2 py-1 rounded border border-rose-300 shadow-xs">
+          <span class="text-[10px] font-bold text-rose-800 font-mono">❌#${f}</span>
+          <input type="text" class="receive-faulty-unit-sn w-full text-xs font-mono font-bold text-rose-900 border-none bg-transparent focus:outline-none p-0"
+                 value="${defaultFaultySn}" placeholder="Faulty Serial Number">
+        </div>
+      `;
+    }
+    html += '</div>';
+    previewDiv.innerHTML = html;
   },
 
   onFaultyQtyChange: function() {
@@ -2461,7 +3393,7 @@ const ReceiveWorkspace = {
     const errBox = document.getElementById('receive-order-error');
     const submitBtn = document.getElementById('receive-order-submit-btn');
 
-    const rows = document.querySelectorAll('#receive-order-items-tbody tr');
+    const rows = document.querySelectorAll('#receive-order-items-tbody .receive-item-main-row');
     const receivedItems = [];
     let totalRecNow = 0;
     let totalFaultyNow = 0;
@@ -2476,6 +3408,19 @@ const ReceiveWorkspace = {
       if (qty > 0) {
         totalRecNow += qty;
         totalFaultyNow += faulty;
+
+        const serialsRow = document.querySelector(`.receive-serials-row[data-item-code="${code}"]`);
+        const conformingSerials = [];
+        const faultySerials = [];
+        if (serialsRow) {
+          serialsRow.querySelectorAll('.receive-unit-sn').forEach(snInp => {
+            if (snInp.value.trim()) conformingSerials.push(snInp.value.trim());
+          });
+          serialsRow.querySelectorAll('.receive-faulty-unit-sn').forEach(snInp => {
+            if (snInp.value.trim()) faultySerials.push(snInp.value.trim());
+          });
+        }
+
         receivedItems.push({
           item_code: code,
           name: name,
@@ -2483,7 +3428,9 @@ const ReceiveWorkspace = {
           received_qty: qty,
           faulty_qty: faulty,
           defect_reason: defectReason,
-          storage_location: location
+          storage_location: location,
+          serial_numbers: conformingSerials,
+          faulty_serial_numbers: faultySerials
         });
       }
     });
@@ -2518,7 +3465,11 @@ const ReceiveWorkspace = {
       };
 
       await ProcurementAPI.receiveOrder(po.id || po.po_number, payload);
-      showToast(`Receipt confirmed for ${po.po_number}! Received ${totalRecNow} item(s).`, 'success');
+      showToast(`Receipt confirmed for ${po.po_number}! Received ${totalRecNow} traceable item(s).`, 'success');
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = `<span>📥</span><span>Confirm Receipt</span>`;
+      }
       this.closeModals();
       await this.refreshAll();
     } catch (err) {
@@ -2527,7 +3478,6 @@ const ReceiveWorkspace = {
         errBox.classList.remove('hidden');
       }
       showToast('Failed to process receipt: ' + err.message, 'error');
-    } finally {
       if (submitBtn) {
         submitBtn.disabled = false;
         submitBtn.innerHTML = `<span>📥</span><span>Confirm Receipt</span>`;

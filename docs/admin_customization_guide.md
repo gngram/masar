@@ -30,7 +30,7 @@ Masar comes configured with a default Server Super Admin account seeded in the d
 2. Under the **Sign In** tab, input the admin email and password.
 3. Click **Sign In →**.
 4. Upon successful authentication, as a Server Super Admin you will be presented with:
-   - **Admin Governance Console** (`index.html?view=admin`): Manage organizations, production facilities, and team rosters.
+   - **Admin Governance Console** (`index.html?view=admin`): Manage production facilities, lines, and team rosters.
    - **Manufacturing Hub** (`index.html?view=hub`): Direct operational view across cleanroom inventory, build orders, and test logs.
    - **Quick Toggle**: Use the badge in the top right header (`🛡️ Admin Console` $\leftrightarrow$ `🏭 View Hub`) to switch contexts instantly.
 
@@ -38,7 +38,7 @@ Masar comes configured with a default Server Super Admin account seeded in the d
 
 ## 2. Facility & Production Unit Customization
 
-Masar organizes manufacturing into multi-tenant **Production Units (PUs)** (e.g., cleanrooms, optical labs, cryogenic test bays).
+Masar organizes manufacturing into modular **Production Units (PUs)** (e.g., cleanrooms, optical labs, cryogenic test bays).
 
 ### 2.1. Creating a New Production Unit
 1. In the **Admin Governance Console** (`index.html?view=admin`), ensure you are on the **Production Units** overview.
@@ -46,7 +46,7 @@ Masar organizes manufacturing into multi-tenant **Production Units (PUs)** (e.g.
 3. Complete the modal form:
    - **Unit Code**: Unique identifier (e.g., `PU_OPTICAL_BAY_02`).
    - **Display Name**: Human-readable name (e.g., `Cleanroom Optical Assembly Bay 2`).
-   - **Description**: Operational scope, cleanroom classification (e.g., ISO Class 5 cleanroom for QKD Alice TX modules).
+   - **Description**: Operational scope, cleanroom classification (e.g., ISO Class 5 cleanroom for optical transmitter modules).
 4. Click **Create Production Unit**.
 
 ### 2.2. Programmatic API (cURL)
@@ -90,7 +90,7 @@ Every production unit can have dedicated line administrators:
 3. Input their invited email, the OTP provided by the admin, their full name, and their desired permanent password.
 4. Click **Activate Account & Sign In →**.
 
-### 3.4. Creating Custom Organizational Roles
+### 3.4. Creating Custom Production Roles
 If your facility requires specialized roles (e.g., `Cryogenic Technician`, `Fiber Splicer`):
 ```bash
 curl -X POST http://localhost:8080/api/v1/auth/production-units/<PU_ID>/roles \
@@ -113,16 +113,23 @@ Masar models manufacturing through 7 sequential lifecycle stages:
 1. RECEIVE ──▶ 2. INSPECT ──▶ 3. STORE & KIT ──▶ 4. BUILD ──▶ 5. TEST ──▶ 6. RELEASE ──▶ 7. PACKAGE
 ```
 
-### 4.1. Customizing Stage Sequence and Metadata
-1. Navigate to **Pipeline Traceability** (`pipeline.html`) from the sidebar or click **⚡ Traceability Chain** on a facility card.
-2. As an Admin, click **✏️ Edit Stage** on any stage card.
+### 4.1. Customizing Stage Sequence, Coding, and Metadata
+1. Navigate to **Pipeline Stages & Build Units** under **Settings** (`settings.html?tab=stages`).
+2. High-level stages are arranged sequentially with 1-click reorder buttons (`◀` earlier, `▶` later) and direct `✏️ Customize` actions on each stage card.
 3. You can modify:
-   - **Stage Name**: e.g., Rename `Test` to `Cryogenic Optical Characterization`.
-   - **Sequence Number**: Alter the progression order.
+   - **Stage Display Name**: e.g., Rename `Build` to `Precision Cleanroom Assembly`.
+   - **Stage Key / Code (Coding)**: e.g., Update `BUILD` to `BUILD_CORE`. All child sub-assemblies (`parent_stage_key`) and linked products are automatically cascaded.
+   - **Sequence Number (Reordering)**: Use the `◀ / ▶` quick controls or input a custom order number (e.g. `10`, `20`, `30`).
    - **Description**: Add Standard Operating Procedure (SOP) instructions for cleanroom operators.
-   - **Output Product Code & Name**: Designate the product milestone produced at this stage.
+   - **Input BoM Materials & Properties**: Configure component consumption and tracked engineering parameters.
 
-### 4.2. Adding Custom Pipeline Stages
+### 4.2. Customizing the Top-Level Build Unit
+The top-level Build unit (Level 0) orchestrates modular sub-assemblies (Level 1). You can customize it from:
+1. **High-Level Overview Grid**: Click **✏️ Customize Build Unit** directly on the Build card.
+2. **Build Sub-Assemblies Console**: In `settings.html?tab=stages` -> Build Sub-Assemblies view, click **✏️ Customize Top-Level Build Unit** in the top action bar.
+3. **Build Explorer Console (`build.html`)**: Line leads can click **✏️ Customize Unit** to jump straight into the unit configuration.
+
+### 4.3. Adding Custom Pipeline Stages
 To introduce an extra intermediate stage (e.g., `PRE_ENCAPSULATION_CLEAN`):
 ```bash
 curl -X POST http://localhost:8080/api/v1/auth/production-units/<PU_ID>/stages \
@@ -195,7 +202,7 @@ curl -X POST http://localhost:8080/api/v1/auth/production-units/<PU_ID>/stages/I
 
 ---
 
-## 7. Customizing InvenTree Parts, Categories & Cleanroom Stock
+## 7. Customizing Masar Parts, Categories & Cleanroom Stock
 
 ### 7.1. Part Categories & Parts Catalog (`parts.html`)
 1. Click **Parts & BoM** in the left sidebar.
@@ -259,10 +266,10 @@ python3 manage.py shell
 ### Python Django Shell Quick Administration Snippet:
 ```python
 # Launch python3 manage.py shell
-from identity.models import ServerAdmin, ProductionUnit, TenantUser
+from identity.models import TenantUser, ProductionUnit
 
 # Create or reset Server Super Admin password
-admin, _ = ServerAdmin.objects.get_or_create(email="newadmin@tii.ae")
+admin, _ = TenantUser.objects.get_or_create(email="newadmin@tii.ae", defaults={"is_server_admin": True})
 admin.set_password("NewSecurePassword2026!")
 admin.full_name = "Lead Architect"
 admin.save()

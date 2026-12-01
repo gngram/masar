@@ -1,5 +1,5 @@
 /**
- * InvenTree Parts & BoM Explorer Controller
+ * Masar Parts & BoM Explorer Controller
  */
 
 const PartsPage = {

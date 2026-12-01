@@ -3,7 +3,7 @@ from django.db import models
 from django.utils import timezone
 
 class Company(models.Model):
-    """InvenTree Company model representing Suppliers and Manufacturers."""
+    """Masar Company model representing Suppliers and Manufacturers."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=255, unique=True)
     description = models.TextField(blank=True, default='')

@@ -9,31 +9,49 @@ const API_CONFIG = {
 };
 
 const AuthState = {
-  getToken: () => localStorage.getItem('masar_token') || localStorage.getItem('qtrace_token'),
+  getToken: () => localStorage.getItem('masar_token'),
   getUser: () => {
     try {
-      const u = localStorage.getItem('masar_user') || localStorage.getItem('qtrace_user');
+      const u = localStorage.getItem('masar_user');
       return JSON.parse(u || 'null');
     } catch (e) {
       return null;
     }
   },
-  isServerAdmin: () => (localStorage.getItem('masar_is_server_admin') === 'true' || localStorage.getItem('qtrace_is_server_admin') === 'true'),
+  isServerAdmin: () => localStorage.getItem('masar_is_server_admin') === 'true',
   setSession: (token, user, isServerAdmin) => {
     localStorage.setItem('masar_token', token);
     localStorage.setItem('masar_user', JSON.stringify(user));
     localStorage.setItem('masar_is_server_admin', isServerAdmin ? 'true' : 'false');
-    localStorage.removeItem('qtrace_token');
-    localStorage.removeItem('qtrace_user');
-    localStorage.removeItem('qtrace_is_server_admin');
+    if (user) {
+      if (user.roles) localStorage.setItem('masar_user_roles', JSON.stringify(user.roles));
+      if (user.full_name) localStorage.setItem('masar_user_full_name', user.full_name);
+      if (user.email) localStorage.setItem('masar_user_email', user.email);
+      localStorage.setItem('masar_user_is_server_admin', isServerAdmin ? 'true' : 'false');
+    }
+  },
+  refreshUser: async function() {
+    const token = this.getToken();
+    if (!token) return null;
+    try {
+      const resp = await apiFetch('/auth/me');
+      if (resp && resp.user) {
+        this.setSession(token, resp.user, resp.is_server_admin === true);
+        return resp.user;
+      }
+    } catch (e) {
+      console.warn('Failed to refresh user:', e);
+    }
+    return this.getUser();
   },
   clearSession: () => {
     localStorage.removeItem('masar_token');
     localStorage.removeItem('masar_user');
     localStorage.removeItem('masar_is_server_admin');
-    localStorage.removeItem('qtrace_token');
-    localStorage.removeItem('qtrace_user');
-    localStorage.removeItem('qtrace_is_server_admin');
+    localStorage.removeItem('masar_user_roles');
+    localStorage.removeItem('masar_user_full_name');
+    localStorage.removeItem('masar_user_email');
+    localStorage.removeItem('masar_user_is_server_admin');
   }
 };
 
@@ -156,14 +174,21 @@ const SettingsAPI = {
   getSettings: () => apiFetch('/cards/settings'),
 
   // Master BoM Components Superset
-  listMasterBomComponents: (search) => apiFetch(search ? `/settings/bom-components?search=${encodeURIComponent(search)}` : '/settings/bom-components'),
-  createMasterBomComponent: (comp) => apiFetch('/settings/bom-components', {
+  listMasterBomComponents: (search, puId) => {
+    let url = '/settings/bom-components';
+    const params = [];
+    if (search) params.push(`search=${encodeURIComponent(search)}`);
+    if (puId) params.push(`pu_id=${encodeURIComponent(puId)}`);
+    if (params.length) url += '?' + params.join('&');
+    return apiFetch(url);
+  },
+  createMasterBomComponent: (comp, puId) => apiFetch('/settings/bom-components', {
     method: 'POST',
-    body: comp
+    body: puId ? { ...comp, pu_id: puId } : comp
   }),
-  updateMasterBomComponent: (componentId, comp) => apiFetch(`/settings/bom-components/${encodeURIComponent(componentId)}`, {
+  updateMasterBomComponent: (componentId, comp, puId) => apiFetch(`/settings/bom-components/${encodeURIComponent(componentId)}`, {
     method: 'PUT',
-    body: comp
+    body: puId ? { ...comp, pu_id: puId } : comp
   }),
   deleteMasterBomComponent: (componentId) => apiFetch(`/settings/bom-components/${encodeURIComponent(componentId)}`, {
     method: 'DELETE'
@@ -185,9 +210,9 @@ const SettingsAPI = {
 
   // Stage & Workflow Customization
   listCustomizationStages: (puId) => apiFetch(puId ? `/settings/stages?pu_id=${encodeURIComponent(puId)}` : '/settings/stages'),
-  createCustomizationStage: (stageData) => apiFetch('/settings/stages', {
+  createCustomizationStage: (stageData, puId) => apiFetch('/settings/stages', {
     method: 'POST',
-    body: stageData
+    body: puId ? { ...stageData, pu_id: puId } : stageData
   }),
   updateCustomizationStage: (stageId, stageData) => apiFetch(`/settings/stages/${encodeURIComponent(stageId)}`, {
     method: 'PUT',
@@ -195,6 +220,10 @@ const SettingsAPI = {
   }),
   deleteCustomizationStage: (stageId) => apiFetch(`/settings/stages/${encodeURIComponent(stageId)}`, {
     method: 'DELETE'
+  }),
+  reorderCustomizationStages: (stageId, direction, puId) => apiFetch('/settings/stages/reorder', {
+    method: 'POST',
+    body: { stage_id: stageId, direction, pu_id: puId }
   })
 };
 
@@ -204,6 +233,7 @@ const AuthAPI = {
     method: 'POST',
     body: { email, password }
   }),
+  getCurrentUser: () => apiFetch('/auth/me'),
   listDedicatedProductionUnits: () => apiFetch('/auth/production-units'),
   createDedicatedProductionUnit: (code, name, description) => apiFetch('/auth/production-units', {
     method: 'POST',
@@ -288,20 +318,6 @@ const AuthAPI = {
     body: config
   }),
 
-  // Procurement Requests
-  createProcurementRequest: (puId, stageKey, req) => apiFetch(`/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/requests`, {
-    method: 'POST',
-    body: req
-  }),
-  listProcurementRequests: (puId, stageKey) => apiFetch(`/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/requests`),
-  approveProcurementRequest: (puId, requestId, allocatedSerialNumber, approvedBy) => apiFetch(`/auth/production-units/${puId}/requests/${requestId}/approve`, {
-    method: 'POST',
-    body: {
-      allocated_serial_number: allocatedSerialNumber,
-      approved_by: approvedBy
-    }
-  }),
-
   // Finished Products & BoM
   createFinishedProduct: (puId, stageKey, product) => apiFetch(`/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/products`, {
     method: 'POST',
@@ -319,6 +335,7 @@ const AuthAPI = {
     return apiFetch(url);
   },
   getFinishedProductBoM: (puId, productId) => apiFetch(`/auth/production-units/${puId}/products/${productId}/bom`),
+  getProductDetail: (puId, productIdOrSerial) => apiFetch(`/auth/production-units/${puId}/products/${encodeURIComponent(productIdOrSerial)}`),
 
   // Tracking Parameters
   listTrackingParameters: (puId) => apiFetch(`/auth/production-units/${puId}/parameters`),

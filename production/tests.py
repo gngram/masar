@@ -5,7 +5,7 @@ class ProductionTests(TestCase):
     def setUp(self):
         self.client = Client()
         self.alice = ProductionUnit.objects.create(
-            serial_number="QKD-TX-ALICE-01",
+            serial_number="TX-ALICE-01",
             unit_type="SENDER_ALICE",
             hw_revision="REV-3.2-A",
             mechanical_revision="MECH-IP67",
@@ -14,7 +14,7 @@ class ProductionTests(TestCase):
             fw_checksum_sha256="hash-alice"
         )
         self.bob = ProductionUnit.objects.create(
-            serial_number="QKD-RX-BOB-01",
+            serial_number="RX-BOB-01",
             unit_type="RECEIVER_BOB",
             hw_revision="REV-3.2-A",
             mechanical_revision="MECH-IP67",

@@ -46,7 +46,7 @@ pkgs.mkShell {
     echo "=================================================="
     echo "                 MASAR DEV SHELL"
     echo "    Masar (مسار) Hardware Traceability Platform"
-    echo "     Powered by Python Django & InvenTree Engine"
+    echo "     Powered by Python Django & Masar Engine"
     echo "  Pure Embedded SQLite • Zero External DB Daemons"
     echo "=================================================="
     echo "Virtual Environment: .venv (Active)"

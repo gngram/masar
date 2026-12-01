@@ -9,7 +9,7 @@ const PipelinePage = {
   users: [],
 
   init: async function() {
-    const token = localStorage.getItem('masar_token') || localStorage.getItem('masar_auth_token') || localStorage.getItem('qtrace_token');
+    const token = localStorage.getItem('masar_token');
     if (!token) {
       window.location.href = 'index.html';
       return;
@@ -54,7 +54,6 @@ const PipelinePage = {
   },
 
   signOut: function() {
-    localStorage.removeItem('masar_auth_token');
     localStorage.removeItem('masar_token');
     localStorage.removeItem('masar_user');
     localStorage.removeItem('masar_user_email');
@@ -103,9 +102,10 @@ const PipelinePage = {
         AuthAPI.listPUUsers(this.currentPU.id).catch(() => ({ users: [] }))
       ]);
 
-      let chainStages = (stagesResp.stages || []).filter(s => !s.parent_stage_key && !s.is_subassembly);
+      this.allStages = stagesResp.stages || [];
+      let chainStages = this.allStages.filter(s => !s.parent_stage_key && !s.is_subassembly);
       if (chainStages.length === 0) {
-        chainStages = (stagesResp.stages || []).filter(s => !s.assembly_type || s.assembly_type === 'CHAIN');
+        chainStages = this.allStages.filter(s => !s.assembly_type || s.assembly_type === 'CHAIN');
       }
       this.stages = chainStages.sort((a, b) => (a.sequence_num || 0) - (b.sequence_num || 0));
       this.users = usersResp.users || [];
@@ -141,7 +141,7 @@ const PipelinePage = {
     }
 
     grid.innerHTML = this.stages.map((st, idx) => {
-      const isBuild = st.stage_key === 'BUILD';
+      const isBuild = st.stage_key === 'BUILD' || st.assembly_type === 'BUILD_UNIT' || (this.stages.some(s => s.parent_stage_key === st.stage_key)) || st.stage_key.includes('BUILD') || (st.name && st.name.toLowerCase().includes('build'));
       const isAssembly = st.stage_key === 'ASSEMBLY';
 
       const stageUsers = this.users.filter(u =>
@@ -156,19 +156,18 @@ const PipelinePage = {
         ? `<span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200">📦 Sub-Assemblies</span>`
         : `<span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">📦 ${bomCount} BoM Item(s)</span>`;
 
-      const isInventory = st.stage_key === 'INVENTORY';
-
-      if (isInventory) {
-        // Special square INVENTORY Card (Receive, Inspect, Store sub-flow)
+      // Check if this parent stage has child sub-units (e.g. INCOMING_INSPECTION, SUBASSEMBLY, INVENTORY)
+      const subStages = (this.allStages || []).filter(s => s.parent_stage_key === st.stage_key);
+      if (subStages.length > 0) {
         return `
           <div class="aspect-square bg-gradient-to-b from-blue-50/50 via-white to-white border-2 border-blue-400 hover:border-blue-500 rounded-2xl p-5 shadow-md hover:shadow-xl transition-all group flex flex-col justify-between overflow-hidden">
             <div>
               <div class="flex items-center justify-between mb-2">
                 <span class="w-8 h-8 rounded-xl bg-blue-600 text-white font-mono text-xs font-black flex items-center justify-center shadow-sm">
-                  1
+                  ${st.sequence_num || (idx + 1)}
                 </span>
                 <span class="px-2 py-0.5 rounded font-mono text-[10px] font-black bg-blue-100 text-blue-900 border border-blue-300 uppercase">
-                  INVENTORY
+                  ${st.stage_key}
                 </span>
               </div>
 
@@ -176,30 +175,27 @@ const PipelinePage = {
                 ${st.name}
               </h3>
               <p class="text-xs text-gray-600 line-clamp-2 leading-relaxed">
-                Material intake, quality inspection verification, and conforming stock storage.
+                ${st.description || 'Material intake, quality inspection checkpoints, and cleanroom stations.'}
               </p>
             </div>
 
             <div class="pt-2 border-t border-blue-200/60 space-y-1.5">
               <div class="text-[10px] font-bold uppercase tracking-wider text-blue-800">
-                Inventory Sub-Units:
+                Operational Sub-Units (${subStages.length}):
               </div>
-              <div class="grid grid-cols-3 gap-1">
-                <button type="button"
-                        onclick="PipelinePage.openStageDetail('RECEIVE')"
-                        class="px-1.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-lg text-[10px] font-bold shadow-sm transition-all text-center">
-                  1.1 Receive
-                </button>
-                <button type="button"
-                        onclick="PipelinePage.openStageDetail('INSPECT')"
-                        class="px-1.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-lg text-[10px] font-bold shadow-sm transition-all text-center">
-                  1.2 Inspect
-                </button>
-                <button type="button"
-                        onclick="PipelinePage.openStageDetail('STORE')"
-                        class="px-1.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-lg text-[10px] font-bold shadow-sm transition-all text-center">
-                  1.3 Store
-                </button>
+              <div class="grid grid-cols-${subStages.length > 2 ? '3' : '2'} gap-1 max-h-24 overflow-y-auto">
+                ${subStages.map(sub => {
+                  const isAssigned = (typeof AuthState !== 'undefined' && AuthState.isServerAdmin && AuthState.isServerAdmin()) || 
+                    ((localStorage.getItem('masar_user_roles') || '').includes(sub.stage_key));
+                  return `
+                    <button type="button"
+                            onclick="PipelinePage.openStageDetail('${sub.stage_key}')"
+                            class="px-1.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-lg text-[9px] font-bold shadow-sm transition-all text-center truncate relative"
+                            title="${sub.name} (${sub.stage_key})">
+                      ${isAssigned ? '<span class="text-emerald-500 mr-0.5">●</span>' : ''}${sub.stage_key}
+                    </button>
+                  `;
+                }).join('')}
               </div>
             </div>
           </div>
@@ -217,7 +213,7 @@ const PipelinePage = {
                   ${st.sequence_num || 4}
                 </span>
                 <span class="px-2 py-0.5 rounded font-mono text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300 uppercase">
-                  BUILD
+                  ${st.stage_key}
                 </span>
               </div>
 
@@ -225,7 +221,7 @@ const PipelinePage = {
                 ${st.name}
               </h3>
               <p class="text-xs text-gray-600 line-clamp-2 leading-relaxed">
-                Customizable multi-stage sub-assemblies and system integration.
+                ${st.description || 'Customizable multi-stage sub-assemblies and system integration.'}
               </p>
             </div>
 
@@ -340,7 +336,9 @@ const PipelinePage = {
 
   openStageDetail: function(stageKey) {
     if (!this.currentPU || !stageKey) return;
-    if (stageKey === 'BUILD') {
+    const foundStage = (this.stages || []).find(s => s.stage_key === stageKey);
+    const isBuild = foundStage && (foundStage.stage_key === 'BUILD' || foundStage.assembly_type === 'BUILD_UNIT' || (this.stages.some(s => s.parent_stage_key === foundStage.stage_key)) || foundStage.stage_key.includes('BUILD') || (foundStage.name && foundStage.name.toLowerCase().includes('build')));
+    if (stageKey === 'BUILD' || isBuild) {
       this.openBuildPage();
       return;
     }

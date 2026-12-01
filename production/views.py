@@ -156,7 +156,7 @@ class AddTestExecutionView(APIView):
         passed = bool(request.data.get('passed', True))
         test = {
             "id": str(uuid.uuid4()),
-            "test_procedure_rev": request.data.get('test_procedure_rev', 'PROC-QKD-FAT-REV-3'),
+            "test_procedure_rev": request.data.get('test_procedure_rev', 'PROC-FAT-REV-3'),
             "test_date": timezone.now().isoformat(),
             "passed": passed,
             "optical_metrics": request.data.get('optical_metrics', {}),

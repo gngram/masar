@@ -13,7 +13,7 @@ const AssemblyPage = {
   editingStage: null,
 
   init: async function() {
-    const token = localStorage.getItem('masar_token') || localStorage.getItem('masar_auth_token') || localStorage.getItem('qtrace_token');
+    const token = localStorage.getItem('masar_token');
     if (!token) {
       window.location.href = 'index.html';
       return;
@@ -84,7 +84,6 @@ const AssemblyPage = {
   },
 
   signOut: function() {
-    localStorage.removeItem('masar_auth_token');
     localStorage.removeItem('masar_token');
     localStorage.removeItem('masar_user');
     localStorage.removeItem('masar_user_email');

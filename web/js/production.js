@@ -1,6 +1,6 @@
 /**
  * Masar Production Status Controller
- * Manages the Digital Traceability Register for QKD Sender (Alice) and Receiver (Bob) units
+ * Manages the Digital Traceability Register for Sender (Alice) and Receiver (Bob) hardware units
  */
 
 let currentUnits = [];

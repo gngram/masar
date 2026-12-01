@@ -21,7 +21,7 @@
           <div class="flex items-center space-x-2">
             <a href="index.html" class="font-extrabold tracking-wide text-sm hover:text-indigo-300 transition-colors">MASAR</a>
             <span class="px-2 py-0.2 rounded text-[10px] font-mono bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-              TII-QKD Manufacturing Flow
+              Industrial Hardware Flow
             </span>
           </div>
           <span class="text-gray-400 text-[11px]">Production Traceability Platform</span>
@@ -176,34 +176,44 @@
         </div>
       </div>
 
-      <!-- 2. Horizontal Tab Navigation Bar -->
-      <div class="bg-white border-2 border-indigo-100 rounded-2xl shadow-sm overflow-hidden">
-        <div class="border-b border-gray-200 bg-gray-50/70 px-4 pt-2">
-          <div class="flex items-center space-x-2 text-xs font-bold overflow-x-auto">
-            <button id="tab-btn-receive-pos" onclick="ReceiveWorkspace.switchTab('pos')"
-                    class="receive-tab-btn px-4 py-3 border-b-2 border-indigo-600 text-indigo-600 flex items-center space-x-2 transition-all">
-              <span>📋</span><span>Purchase Orders</span>
-              <span id="tab-badge-receive-pos" class="px-2 py-0.5 rounded-full text-[10px] bg-indigo-100 text-indigo-800">0</span>
-            </button>
-            <button id="tab-btn-receive-items" onclick="ReceiveWorkspace.switchTab('items')"
-                    class="receive-tab-btn px-4 py-3 border-b-2 border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-100/60 flex items-center space-x-2 transition-all">
-              <span>📦</span><span>Received Items</span>
-              <span id="tab-badge-receive-items" class="px-2 py-0.5 rounded-full text-[10px] bg-emerald-100 text-emerald-800">0</span>
-            </button>
-            <button id="tab-btn-receive-faulty" onclick="ReceiveWorkspace.switchTab('faulty')"
-                    class="receive-tab-btn px-4 py-3 border-b-2 border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-100/60 flex items-center space-x-2 transition-all">
-              <span>❌</span><span>Faulty Items</span>
-              <span id="tab-badge-receive-faulty" class="px-2 py-0.5 rounded-full text-[10px] bg-rose-100 text-rose-800">0</span>
-            </button>
-            <button id="tab-btn-receive-catalog" onclick="ReceiveWorkspace.switchTab('catalog')"
-                    class="receive-tab-btn px-4 py-3 border-b-2 border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-100/60 flex items-center space-x-2 transition-all">
-              <span>📑</span><span>Items Defined by Admin</span>
-              <span id="tab-badge-receive-catalog" class="px-2 py-0.5 rounded-full text-[10px] bg-teal-100 text-teal-800">0</span>
-            </button>
+      <!-- 2. Vertical Tab Navigation & Panes -->
+      <div class="bg-white border-2 border-indigo-100 rounded-2xl shadow-sm overflow-hidden flex flex-col md:flex-row">
+        <!-- Left Vertical Tab Navigation Column -->
+        <aside class="w-full md:w-64 border-b md:border-b-0 md:border-r border-gray-200 bg-slate-50/80 p-4 space-y-2 flex-shrink-0">
+          <div class="text-[10px] uppercase font-bold text-gray-400 tracking-wider px-3 py-1">
+            Receive Operations
           </div>
-        </div>
+          <button id="tab-btn-receive-pos" onclick="ReceiveWorkspace.switchTab('pos')"
+                  class="receive-tab-btn masar-tab-btn-v active w-full px-4 py-3 rounded-xl text-xs font-bold text-left flex items-center justify-between transition-all">
+            <span class="flex items-center space-x-2">
+              <span class="text-base">📋</span><span>Purchase Orders</span>
+            </span>
+            <span id="tab-badge-receive-pos" class="px-2 py-0.5 rounded-full text-[10px] bg-indigo-100 text-indigo-800">0</span>
+          </button>
+          <button id="tab-btn-receive-items" onclick="ReceiveWorkspace.switchTab('items')"
+                  class="receive-tab-btn masar-tab-btn-v w-full px-4 py-3 rounded-xl text-xs font-bold text-left flex items-center justify-between transition-all">
+            <span class="flex items-center space-x-2">
+              <span class="text-base">📦</span><span>Received Items</span>
+            </span>
+            <span id="tab-badge-receive-items" class="px-2 py-0.5 rounded-full text-[10px] bg-emerald-100 text-emerald-800">0</span>
+          </button>
+          <button id="tab-btn-receive-faulty" onclick="ReceiveWorkspace.switchTab('faulty')"
+                  class="receive-tab-btn masar-tab-btn-v w-full px-4 py-3 rounded-xl text-xs font-bold text-left flex items-center justify-between transition-all">
+            <span class="flex items-center space-x-2">
+              <span class="text-base">❌</span><span>Faulty Items</span>
+            </span>
+            <span id="tab-badge-receive-faulty" class="px-2 py-0.5 rounded-full text-[10px] bg-rose-100 text-rose-800">0</span>
+          </button>
+          <button id="tab-btn-receive-catalog" onclick="ReceiveWorkspace.switchTab('catalog')"
+                  class="receive-tab-btn masar-tab-btn-v w-full px-4 py-3 rounded-xl text-xs font-bold text-left flex items-center justify-between transition-all">
+            <span class="flex items-center space-x-2">
+              <span class="text-base">📑</span><span>Items Defined</span>
+            </span>
+            <span id="tab-badge-receive-catalog" class="px-2 py-0.5 rounded-full text-[10px] bg-teal-100 text-teal-800">0</span>
+          </button>
+        </aside>
 
-        <div class="p-6">
+        <div class="flex-1 p-6 min-w-0">
           <!-- ============================================== -->
           <!-- TAB 1: PURCHASE ORDERS PANE                    -->
           <!-- ============================================== -->
@@ -267,7 +277,7 @@
                        class="w-full pl-9 pr-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white">
               </div>
               <div class="text-xs text-gray-500">
-                Incoming lots flow into <a href="stage.html?stage=INSPECT" class="text-indigo-600 font-bold hover:underline">Inspect Stage</a> for serialization & QA testing.
+                Incoming lots flow into <a href="stage.html?stage=ITP-02" class="text-indigo-600 font-bold hover:underline">Verify Stage</a> for serialization & QA testing.
               </div>
             </div>
 
@@ -275,14 +285,15 @@
               <table class="w-full text-left text-xs">
                 <thead class="bg-emerald-50/70 border-b border-emerald-200 text-[10px] uppercase font-bold text-emerald-950">
                   <tr>
-                    <th class="py-3 px-4">Intake Serial / Batch</th>
+                    <th class="py-3 px-4">Component Unique ID (SN)</th>
                     <th class="py-3 px-4">Item Code & Name</th>
                     <th class="py-3 px-4">PO Reference</th>
-                    <th class="py-3 px-4">Received Qty</th>
+                    <th class="py-3 px-4">Qty</th>
                     <th class="py-3 px-4">Supplier</th>
                     <th class="py-3 px-4">Received Date</th>
                     <th class="py-3 px-4">Operator</th>
-                    <th class="py-3 px-4 text-center">Inspection Gate</th>
+                    <th class="py-3 px-4 text-center">Status</th>
+                    <th class="py-3 px-4 text-right">Traceability</th>
                   </tr>
                 </thead>
                 <tbody id="receive-items-tbody" class="divide-y divide-gray-100">
@@ -320,13 +331,14 @@
               <table class="w-full text-left text-xs">
                 <thead class="bg-rose-50 border-b border-rose-200 text-[10px] uppercase font-bold text-rose-950">
                   <tr>
-                    <th class="py-3 px-4">Faulty Tag / Serial</th>
+                    <th class="py-3 px-4">Component Unique ID (Faulty SN)</th>
                     <th class="py-3 px-4">Item Code & Name</th>
                     <th class="py-3 px-4">PO Reference</th>
-                    <th class="py-3 px-4">Faulty Qty</th>
+                    <th class="py-3 px-4">Qty</th>
                     <th class="py-3 px-4">Defect Reason / Defect Notes</th>
                     <th class="py-3 px-4">Quarantine Location</th>
                     <th class="py-3 px-4">Reported By & Date</th>
+                    <th class="py-3 px-4 text-right">Traceability</th>
                   </tr>
                 </thead>
                 <tbody id="receive-faulty-tbody" class="divide-y divide-gray-100">
@@ -369,6 +381,162 @@
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- HIGH-LEVEL GROUP UNIT VIEW (Group of Units)                         -->
+    <!-- =================================================================== -->
+    <div id="section-parent-stage-view" class="hidden space-y-6 mb-8">
+      <div class="bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-white border-2 border-amber-300 rounded-2xl p-6 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-4 border-b border-amber-200 pb-4 mb-5">
+          <div class="flex items-center space-x-3.5">
+            <div class="w-12 h-12 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center font-bold text-2xl shadow-sm">
+              🏛️
+            </div>
+            <div>
+              <div class="flex items-center space-x-2">
+                <h2 id="parent-view-title" class="text-base font-extrabold text-gray-900 tracking-tight">High-Level Group Unit</h2>
+                <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                  Group of Units
+                </span>
+              </div>
+              <p class="text-xs text-amber-800 mt-0.5 max-w-xl">
+                This stage is a high-level group of units grouped together (e.g. Inventory grouping multiple intake/verification units, Sub-Assemblies grouping multiple sub-assemblies). It does not track inputs, outputs, or properties. Select a constituent unit below to perform work, track property specs, or print/scan tags.
+              </p>
+            </div>
+          </div>
+          <a href="settings.html?tab=stages" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold shadow-xs transition-colors flex items-center space-x-1">
+            <span>⚙️</span><span>Customize Group &amp; Units</span>
+          </a>
+        </div>
+
+        <div class="space-y-3">
+          <h3 class="text-xs font-bold text-gray-700 uppercase tracking-wider flex items-center space-x-1.5">
+            <span>🧩</span><span>Constituent Units in this Group:</span>
+          </h3>
+          <div id="parent-child-units-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-1">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- OPERATIONAL WIDGETS DECK (Print Tag, Auto Tag Gen, Tag Scanner)     -->
+    <!-- =================================================================== -->
+    <div id="section-operational-widgets-deck" class="space-y-4 mb-8">
+      <div class="flex items-center justify-between">
+        <h3 class="text-xs font-extrabold text-gray-700 uppercase tracking-wider flex items-center space-x-1.5">
+          <span>🎛️</span><span>Operational Execution Widgets Deck</span>
+        </h3>
+        <span class="text-[11px] font-mono text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200 font-semibold" id="widgets-deck-status-badge">
+          Station Tools Active
+        </span>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <!-- Widget 1: Automatic Unique Tag Generator -->
+        <div id="widget-card-autotag" class="bg-white border-2 border-purple-200 rounded-2xl p-5 shadow-sm space-y-3 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <div class="flex items-center space-x-2">
+                <span class="text-lg">🏷️</span>
+                <h4 class="font-bold text-gray-900 text-xs">Auto Unique Tag Generator</h4>
+              </div>
+              <span class="text-[10px] font-mono font-bold bg-purple-100 text-purple-800 px-2 py-0.5 rounded">Sequential</span>
+            </div>
+            <p class="text-[11px] text-gray-500">Automatically creates distinct traceable serial and lot tags for items processed at this station.</p>
+            
+            <div class="mt-3 p-3 bg-purple-50/60 rounded-xl border border-purple-100 text-center">
+              <span class="text-[10px] uppercase font-bold text-purple-700 block mb-1">Generated Unique Tag:</span>
+              <div class="flex items-center justify-center space-x-2">
+                <span id="widget-autotag-display" class="font-mono text-sm font-black text-purple-900 tracking-wider select-all">
+                  --
+                </span>
+                <button type="button" onclick="StagePage.copyGeneratedTag()" class="text-purple-600 hover:text-purple-800 text-xs font-bold" title="Copy Tag">📋</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="pt-2 border-t border-purple-100 flex items-center space-x-2">
+            <button type="button" onclick="StagePage.generateNextUniqueTag()" class="flex-1 py-1.5 px-3 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-bold shadow-xs transition-colors flex items-center justify-center space-x-1">
+              <span>🔄</span><span>Next Tag</span>
+            </button>
+            <button type="button" onclick="StagePage.useGeneratedTagInProduct()" class="py-1.5 px-3 bg-purple-100 hover:bg-purple-200 text-purple-800 rounded-lg text-xs font-bold transition-colors flex items-center space-x-1" title="Register product with this serial">
+              <span>+</span><span>Use In Product</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Widget 2: Tag & Barcode Scanner -->
+        <div id="widget-card-scanner" class="bg-white border-2 border-emerald-200 rounded-2xl p-5 shadow-sm space-y-3 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <div class="flex items-center space-x-2">
+                <span class="text-lg">📷</span>
+                <h4 class="font-bold text-gray-900 text-xs">Tag / Barcode Scanner</h4>
+              </div>
+              <span class="text-[10px] font-mono font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded">USB / Quick-Scan</span>
+            </div>
+            <p class="text-[11px] text-gray-500">Scan barcodes or QR codes to instantly verify components against stage BoM or stock.</p>
+
+            <div class="mt-3 relative">
+              <input type="text" id="widget-scanner-input" oninput="StagePage.handleScannerInput(this.value)" onkeydown="if(event.key==='Enter') StagePage.handleScannerInput(this.value)" placeholder="Scan tag or type barcode..." class="w-full pl-8 pr-16 py-2 text-xs border border-gray-300 rounded-xl font-mono focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+              <span class="absolute left-2.5 top-2.5 text-xs text-gray-400">🔍</span>
+              <button type="button" onclick="StagePage.clearScannerInput()" class="absolute right-2 top-2 px-2 py-0.5 text-[10px] text-gray-400 hover:text-gray-600 font-bold">Clear</button>
+            </div>
+
+            <!-- Verification result banner -->
+            <div id="widget-scanner-result" class="mt-2 text-[11px] p-2 rounded-lg border bg-slate-50 text-gray-500">
+              Ready for scanner input. Scan component barcode or enter serial number.
+            </div>
+          </div>
+
+          <div class="pt-2 border-t border-emerald-100 flex items-center justify-between text-xs">
+            <span class="text-[10px] text-gray-400">Auto-matches Input BoM</span>
+            <button type="button" onclick="document.getElementById('widget-scanner-input')?.focus()" class="text-emerald-700 hover:text-emerald-900 font-bold flex items-center space-x-1">
+              <span>🎯</span><span>Focus Scanner</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Widget 3: Print Tag / Label Printer -->
+        <div id="widget-card-printer" class="bg-white border-2 border-indigo-200 rounded-2xl p-5 shadow-sm space-y-3 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <div class="flex items-center space-x-2">
+                <span class="text-lg">🖨️</span>
+                <h4 class="font-bold text-gray-900 text-xs">Print Tag / Label Printer</h4>
+              </div>
+              <span class="text-[10px] font-mono font-bold bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded">Thermal 50x30</span>
+            </div>
+            <p class="text-[11px] text-gray-500">Preview and print physical QR code and barcode labels for QA pass &amp; inventory tracking.</p>
+
+            <!-- Physical Sticker Visual Preview -->
+            <div class="mt-3 p-3 bg-slate-50 rounded-xl border border-dashed border-gray-300 flex items-center space-x-3" id="widget-print-label-preview">
+              <!-- Live QR SVG -->
+              <div id="widget-print-qr-svg" class="w-14 h-14 bg-white border border-gray-200 rounded p-1 flex items-center justify-center shrink-0 shadow-2xs">
+                <!-- SVG dynamically inserted -->
+              </div>
+              <div class="min-w-0 flex-1 text-[10px] leading-tight space-y-0.5">
+                <div class="font-mono font-black text-gray-900 truncate" id="widget-print-preview-code">PROD-001</div>
+                <div class="font-mono text-indigo-700 font-bold truncate" id="widget-print-preview-sn">SN-00000000</div>
+                <div class="text-gray-400 font-mono text-[9px]" id="widget-print-preview-date">2026-11-25 10:00</div>
+                <span class="inline-block px-1 rounded text-[8px] font-bold bg-emerald-100 text-emerald-800">QA PASSED</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="pt-2 border-t border-indigo-100 flex items-center space-x-2">
+            <button type="button" onclick="StagePage.printTagSticker()" class="flex-1 py-1.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-xs transition-colors flex items-center justify-center space-x-1">
+              <span>🖨️</span><span>Print Sticker Tag</span>
+            </button>
+            <button type="button" onclick="StagePage.quickPrintLastProduct()" class="py-1.5 px-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-xs font-bold transition-colors" title="Print for most recent product">
+              Last Item
+            </button>
           </div>
         </div>
       </div>
@@ -643,41 +811,58 @@
       </p>
 
       <form onsubmit="StagePage.submitAddProduct(event)" class="space-y-4">
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-name">Product Name *</label>
-            <input type="text" id="newprod-name" required placeholder="e.g. Cryopump Compressor Unit"
-                   class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+        <!-- Multi-Output Production Mode (when unit has defined outputs) -->
+        <div id="newprod-multi-outputs-section" class="hidden space-y-3">
+          <div class="flex items-center justify-between">
+            <label class="block text-xs font-bold text-gray-800">Unit Defined Outputs</label>
+            <span class="text-[10px] text-gray-500">Enter quantity for one or more outputs to produce:</span>
           </div>
-          <div>
-            <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-code">Product Code *</label>
-            <input type="text" id="newprod-code" required placeholder="e.g. MAT-PO-CRYOPUMP"
-                   class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg font-mono uppercase focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          <div id="newprod-multi-outputs-container" class="space-y-2 max-h-60 overflow-y-auto border border-gray-200 rounded-xl p-3 bg-slate-50/50">
+            <!-- Populated dynamically with output item rows and quantity inputs -->
           </div>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div>
-            <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-serial">Serial Number</label>
-            <input type="text" id="newprod-serial" placeholder="Auto if blank"
-                   class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg font-mono uppercase focus:outline-none focus:ring-2 focus:ring-indigo-500">
+        <!-- Single Product Fallback Mode (when unit has no defined outputs) -->
+        <div id="newprod-single-output-section" class="space-y-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-name">Product Name *</label>
+              <input type="text" id="newprod-name" placeholder="e.g. Cryopump Compressor Unit"
+                     class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-code">Product Code *</label>
+              <input type="text" id="newprod-code" placeholder="e.g. MAT-PO-CRYOPUMP"
+                     class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg font-mono uppercase focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            </div>
           </div>
-          <div>
-            <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-quantity">Quantity *</label>
-            <input type="text" id="newprod-quantity" required value="1" placeholder="e.g. 1, 10, 50m"
-                   class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-serial">Serial / Lot Number</label>
+              <input type="text" id="newprod-serial" placeholder="Auto if blank"
+                     class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg font-mono uppercase focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-quantity">Quantity *</label>
+              <input type="text" id="newprod-quantity" value="1" placeholder="e.g. 1, 10, 50m"
+                     class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            </div>
           </div>
+        </div>
+
+        <!-- Common Metadata -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-gray-100">
           <div>
             <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-storage">Storage Location</label>
-            <input type="text" id="newprod-storage" placeholder="e.g. Dock A-1, Bay C"
+            <input type="text" id="newprod-storage" placeholder="e.g. Cleanroom Storage Bay, Bay C"
                    class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
           </div>
-        </div>
-
-        <div>
-          <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-manufacturer">Manufacturer</label>
-          <input type="text" id="newprod-manufacturer" placeholder="e.g. Cryomech, Semrock, Thorlabs"
-                 class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          <div>
+            <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-manufacturer">Manufacturer / Builder</label>
+            <input type="text" id="newprod-manufacturer" placeholder="e.g. TII In-House Assembly"
+                   class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          </div>
         </div>
 
         <!-- Dynamic Custom Fields Container -->
@@ -690,7 +875,7 @@
 
         <div class="flex items-center justify-end space-x-2 pt-4 border-t border-gray-100">
           <button type="button" onclick="StagePage.closeModals()" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-600 hover:bg-gray-50">Cancel</button>
-          <button type="submit" id="btn-save-newprod" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-sm">Add Product to Stage</button>
+          <button type="submit" id="btn-save-newprod" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-sm">Record Production</button>
         </div>
       </form>
     </div>
@@ -1422,6 +1607,32 @@
     </div>
   </div>
 
+  <!-- ============================================================= -->
+  <!-- MODAL: COMPONENT TRACEABILITY RECORD                          -->
+  <!-- ============================================================= -->
+  <div id="modal-component-traceability" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-2xl w-full shadow-2xl p-6 border border-gray-100 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
+        <div>
+          <h3 class="text-base font-bold text-gray-900 flex items-center space-x-2">
+            <span>🏷️</span><span>Component Traceability Record</span>
+          </h3>
+          <p class="text-xs text-gray-500 mt-0.5">Unit-level hardware lifecycle, inspection audit, and parameters ledger</p>
+        </div>
+        <button onclick="StagePage.closeModals()" class="text-gray-400 hover:text-gray-700 text-sm font-bold">✕</button>
+      </div>
+
+      <div id="comp-trace-content" class="space-y-4 text-xs">
+        <!-- Loaded dynamically -->
+      </div>
+
+      <div class="flex justify-end pt-3 border-t border-gray-100 text-xs mt-4">
+        <button type="button" onclick="StagePage.closeModals()" class="px-5 py-2 bg-gray-900 text-white rounded-lg font-bold hover:bg-gray-800">
+          Close Record
+        </button>
+      </div>
+    </div>
+  </div>
 
   <!-- Toast Container -->
   <div id="toast-container" class="fixed bottom-4 right-4 z-50 space-y-2"></div>
@@ -1430,7 +1641,7 @@
   <footer class="mt-auto border-t border-gray-200 bg-white py-4 text-center text-xs text-gray-500">
     <div class="max-w-7xl mx-auto px-6 flex justify-between items-center">
       <span>Masar • © Technology Innovation Institute 2026. All Rights Reserved.</span>
-      <span class="font-mono text-[11px] text-gray-400">TII-QKD Architecture</span>
+      <span class="font-mono text-[11px] text-gray-400">Masar Industrial Architecture</span>
     </div>
   </footer>
 

@@ -1,12 +1,13 @@
 from django.test import TestCase, Client
 from identity.models import (
-    ServerAdmin, Organization, ProductionUnit, TenantUser, UserRole,
-    PipelineStage, StageFinishedProduct, TrackingParameter, ProcuredComponent
+    ServerAdmin, ProductionUnit, TenantUser, UserRole,
+    PipelineStage, StageFinishedProduct
 )
 
 class IdentityTests(TestCase):
     def setUp(self):
         self.client = Client()
+        ServerAdmin.objects.filter(email="admin@tii.ae").delete()
         self.admin = ServerAdmin.objects.create(
             email="admin@tii.ae",
             full_name="Super Admin",
@@ -15,11 +16,9 @@ class IdentityTests(TestCase):
         self.admin.set_password("AdminPass123!")
         self.admin.save()
 
-        self.org = Organization.objects.create(slug="tii", name="TII")
-        self.pu = ProductionUnit.objects.create(organization=self.org, code="PU_01", name="Unit 1")
+        self.pu = ProductionUnit.objects.create(code="PU_01", name="Unit 1")
 
         self.user = TenantUser.objects.create(
-            organization=self.org,
             email="engineer@tii.ae",
             full_name="Alice Engineer",
             is_active=True
@@ -359,6 +358,87 @@ class IdentityTests(TestCase):
         self.assertIn('SN-OPT-003', inspect_after_sns)
         # Original batch is marked INSPECTED so should not appear in pending intakes
         self.assertNotIn('INTAKE-BATCH-001', inspect_after_sns)
+
+    def test_product_detail_and_traceability_get(self):
+        prod = StageFinishedProduct.objects.create(
+            production_unit=self.pu,
+            stage_key='VERIFY_STORE',
+            serial_number='SN-TRACE-999',
+            product_code='MOD-01',
+            product_name='Modulator Unit',
+            status='AVAILABLE',
+            inspection_status='OK',
+            immutable_fields={'po_number': 'PO-TEST-123', 'supplier': 'Thorlabs', 'is_traceable': True},
+            parameter_values={'insertion_loss': {'value': '0.45', 'unit': 'dB'}},
+            created_by='Test Operator'
+        )
+        # Fetch by UUID
+        res = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/products/{prod.id}')
+        self.assertEqual(res.status_code, 200)
+        data = res.json()['product']
+        self.assertEqual(data['serial_number'], 'SN-TRACE-999')
+        self.assertEqual(data['immutable_fields']['po_number'], 'PO-TEST-123')
+        self.assertEqual(data['parameter_values']['insertion_loss']['value'], '0.45')
+
+        # Fetch by Serial Number directly
+        res_sn = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/products/{prod.serial_number}')
+        self.assertEqual(res_sn.status_code, 200)
+        self.assertEqual(res_sn.json()['product']['id'], str(prod.id))
+
+    def test_batch_production_creates_individual_traceable_units(self):
+        payload = {
+            'items': [
+                {
+                    'product_code': 'OUT-SPLIT',
+                    'product_name': 'Optical Splitter Output',
+                    'quantity': 3,
+                    'unit': 'pcs',
+                    'immutable_fields': {'Storage Location': 'Bay 4'}
+                }
+            ]
+        }
+        res = self.client.post(f'/api/v1/auth/production-units/{self.pu.id}/stages/BUILD/products', data=payload, content_type='application/json')
+        self.assertEqual(res.status_code, 201)
+        created = res.json()['products']
+        self.assertEqual(len(created), 3)
+
+        # Verify 3 individual units exist in DB with unique serial numbers
+        units = StageFinishedProduct.objects.filter(production_unit=self.pu, stage_key='BUILD', product_code='OUT-SPLIT')
+        self.assertEqual(units.count(), 3)
+        serials = [u.serial_number for u in units]
+        self.assertEqual(len(set(serials)), 3)
+        for u in units:
+            self.assertEqual(u.immutable_fields['quantity'], '1')
+            self.assertTrue(u.immutable_fields['is_traceable'])
+
+    def test_custom_roles_api(self):
+        # 1. List roles (should include 4 built-in roles)
+        res = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/roles')
+        self.assertEqual(res.status_code, 200)
+        roles = res.json()['roles']
+        self.assertGreaterEqual(len(roles), 4)
+
+        # 2. Add custom role
+        res = self.client.post(f'/api/v1/auth/production-units/{self.pu.id}/roles', {
+            'role_key': 'FIBER_TECHNICIAN',
+            'name': 'Fiber Splicing Technician',
+            'description': 'Handles precision fiber cleaving and fusion splicing'
+        }, content_type='application/json')
+        self.assertEqual(res.status_code, 201)
+
+        # Verify listed with custom role
+        res = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/roles')
+        keys = [r['role_key'] for r in res.json()['roles']]
+        self.assertIn('FIBER_TECHNICIAN', keys)
+
+        # 3. Delete custom role
+        res = self.client.delete(f'/api/v1/auth/production-units/{self.pu.id}/roles/FIBER_TECHNICIAN')
+        self.assertEqual(res.status_code, 200)
+
+        # Verify deleted
+        res = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/roles')
+        keys = [r['role_key'] for r in res.json()['roles']]
+        self.assertNotIn('FIBER_TECHNICIAN', keys)
 
 
 

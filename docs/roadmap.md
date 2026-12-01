@@ -9,9 +9,9 @@
 
 ## 1. Executive Summary
 
-Masar (مسار) serves as the manufacturing execution and traceability platform for high-assurance hardware, including Quantum Key Distribution (QKD) optical systems. The platform replaces manual spreadsheets with an automated single source of truth across product baselines, serialization, optical characterization, cleanroom inventory, rework, deviations, and procurement.
+Masar (مسار) serves as the manufacturing execution and traceability platform for high-assurance hardware, including high-assurance precision optical and hardware systems. The platform replaces manual spreadsheets with an automated single source of truth across product baselines, serialization, optical characterization, cleanroom inventory, rework, deviations, and procurement.
 
-This document details the architectural findings from the codebase review and establishes a phased engineering roadmap to transition the platform into an enterprise-grade, high-reliability manufacturing and inventory execution engine aligned with the **TII-QKD** manufacturing flow.
+This document details the architectural findings from the codebase review and establishes a phased engineering roadmap to transition the platform into an enterprise-grade, high-reliability manufacturing and inventory execution engine aligned with the industrial manufacturing flow.
 
 ---
 
@@ -65,7 +65,7 @@ graph TD
 * **Target Design:** Implement an append-only `stock_movements` ledger recording all material transactions (`PO_RECEIPT`, `MFG_CONSUMPTION`, `REWORK_REPLACEMENT`, `SCRAP`, `CYCLE_COUNT_ADJUSTMENT`). `quantity_on_hand` becomes a verified balance enforced by atomic database operations.
 
 ### 3.2. Closed-Loop Manufacturing & Traceability Tree
-* **Problem:** `QKDModule` + `BoMItem` and `ProductionUnitRecord` exist in isolated silos. Serialized components installed on units are stored in unindexed JSONB and do not check cleanroom stock availability.
+* **Problem:** `HardwareModule` + `BoMItem` and `ProductionUnitRecord` exist in isolated silos. Serialized components installed on units are stored in unindexed JSONB and do not check cleanroom stock availability.
 * **Target Design:**
   * Unify the Product Master / Engineering BoM (blueprint) with Unit Instances (as-built physical hardware).
   * Automatically validate installed component serial numbers against available stock, deduct inventory atomically, and link parent-child genealogy.

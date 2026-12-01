@@ -17,7 +17,7 @@ def healthz(request):
     return JsonResponse({
         "status": "healthy",
         "service": "masar-manufacturing-portal",
-        "engine": "python-django-inventree",
+        "engine": "python-django-masar",
         "auth": "oidc-ready"
     })
 
@@ -62,5 +62,4 @@ urlpatterns = [
     re_path(r'^css/(?P<path>.*)$', serve, {'document_root': os.path.join(settings.BASE_DIR, 'web', 'css')}),
     re_path(r'^js/(?P<path>.*)$', serve, {'document_root': os.path.join(settings.BASE_DIR, 'web', 'js')}),
     re_path(r'^assets/(?P<path>.*)$', serve, {'document_root': os.path.join(settings.BASE_DIR, 'web', 'assets')}),
-    re_path(r'^static/(?P<path>.*)$', serve, {'document_root': os.path.join(settings.BASE_DIR, 'web')}),
 ]

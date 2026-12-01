@@ -21,7 +21,7 @@
           <div class="flex items-center space-x-2">
             <a href="index.html" class="font-extrabold tracking-wide text-sm hover:text-indigo-300 transition-colors">MASAR</a>
             <span class="px-2 py-0.2 rounded text-[10px] font-mono bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-              InvenTree Engine
+              Masar Platform
             </span>
           </div>
           <span class="text-gray-400 text-[11px]">Parts Catalog & Bill of Materials Explorer</span>
@@ -47,7 +47,7 @@
       <a href="index.html" class="hover:text-indigo-600 font-medium">Masar Hub</a>
       <span>/</span>
       <span class="font-semibold text-gray-800 uppercase tracking-wider text-[11px]">
-        InvenTree Parts & BoM Architecture
+        Masar Parts & BoM Architecture
       </span>
     </div>
 
@@ -59,7 +59,7 @@
           <span>Parts Catalog & Hierarchical Bill of Materials (BoM)</span>
         </h1>
         <p class="text-xs text-gray-500 mt-1 max-w-2xl">
-          InvenTree-style multi-level assembly hierarchies, critical optical/semiconductor parts catalog, hardware revisions, and cryptographic BoM verification.
+          Multi-level assembly hierarchies, critical optical/semiconductor parts catalog, hardware revisions, and cryptographic BoM verification.
         </p>
       </div>
       <div class="flex items-center space-x-3 text-xs">
@@ -72,25 +72,29 @@
       </div>
     </div>
 
-    <!-- InvenTree-Style Tab Navigation -->
-    <div class="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden mb-6">
-      <div class="inventree-tabs border-b border-gray-200 bg-gray-50/50">
-        <button id="tab-btn-catalog" onclick="PartsPage.switchTab('catalog')" class="inventree-tab-btn active">
-          <span>📋</span><span>Parts Catalog</span>
+    <!-- Vertical Tab Navigation & Content -->
+    <div class="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden mb-6 flex flex-col md:flex-row min-h-[500px]">
+      <!-- Left Vertical Tab Navigation Column -->
+      <aside class="w-full md:w-64 border-b md:border-b-0 md:border-r border-gray-200 bg-slate-50/80 p-4 space-y-2 flex-shrink-0">
+        <div class="text-[10px] uppercase font-bold text-gray-400 tracking-wider px-3 py-1">
+          Catalog Navigation
+        </div>
+        <button id="tab-btn-catalog" onclick="PartsPage.switchTab('catalog')" class="masar-tab-btn-v active w-full px-4 py-3 rounded-xl text-xs font-bold text-left flex items-center space-x-2 transition-all">
+          <span class="text-base">📋</span><span>Parts Catalog</span>
         </button>
-        <button id="tab-btn-bom" onclick="PartsPage.switchTab('bom')" class="inventree-tab-btn">
-          <span>🌳</span><span>BoM Hierarchy Explorer</span>
+        <button id="tab-btn-bom" onclick="PartsPage.switchTab('bom')" class="masar-tab-btn-v w-full px-4 py-3 rounded-xl text-xs font-bold text-left flex items-center space-x-2 transition-all">
+          <span class="text-base">🌳</span><span>BoM Hierarchy</span>
         </button>
-        <button id="tab-btn-builds" onclick="PartsPage.switchTab('builds')" class="inventree-tab-btn">
-          <span>🏭</span><span>Build Orders</span>
+        <button id="tab-btn-builds" onclick="PartsPage.switchTab('builds')" class="masar-tab-btn-v w-full px-4 py-3 rounded-xl text-xs font-bold text-left flex items-center space-x-2 transition-all">
+          <span class="text-base">🏭</span><span>Build Orders</span>
         </button>
-        <button id="tab-btn-params" onclick="PartsPage.switchTab('params')" class="inventree-tab-btn">
-          <span>⚡</span><span>Specifications & Parameters</span>
+        <button id="tab-btn-params" onclick="PartsPage.switchTab('params')" class="masar-tab-btn-v w-full px-4 py-3 rounded-xl text-xs font-bold text-left flex items-center space-x-2 transition-all">
+          <span class="text-base">⚡</span><span>Parameters</span>
         </button>
-      </div>
+      </aside>
 
       <!-- Tab Content Area -->
-      <div class="p-6">
+      <div class="flex-1 p-6 min-w-0">
         <!-- 1. Parts Catalog Tab -->
         <div id="tab-pane-catalog" class="space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-gray-100">

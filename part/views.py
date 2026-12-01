@@ -1,9 +1,6 @@
-import uuid
-import hashlib
 from django.http import JsonResponse
 from rest_framework.views import APIView
-from rest_framework import status
-from part.models import PartCategory, Part, BomItem, PartParameter
+from part.models import PartCategory, Part, BomItem
 
 def api_response(success=True, data=None, error=None, status_code=200):
     payload = {"success": success}
@@ -100,11 +97,11 @@ class PartListView(APIView):
 
 class PartDetailView(APIView):
     def get(self, request, part_id):
-        p = Part.objects.filter(id=part_id).select_related('category').prefetch_related('parameters', 'bom_items').first()
+        p = Part.objects.filter(id=part_id).select_related('category').prefetch_related('bom_items').first()
         if not p:
             return api_response(success=False, error="Part not found", status_code=status.HTTP_404_NOT_FOUND)
 
-        params = list(p.parameters.values('name', 'value', 'unit'))
+        params = p.parameters or []
         data = {
             "id": str(p.id),
             "ipn": p.ipn,
@@ -125,7 +122,7 @@ class PartDetailView(APIView):
         p = Part.objects.filter(id=part_id).first()
         if not p:
             return api_response(success=False, error="Part not found", status_code=status.HTTP_404_NOT_FOUND)
-        for field in ['name', 'description', 'revision', 'units', 'minimum_stock', 'default_location', 'default_supplier']:
+        for field in ['name', 'description', 'revision', 'units', 'minimum_stock', 'default_location', 'default_supplier', 'parameters']:
             if field in request.data:
                 setattr(p, field, request.data[field])
         p.save()

@@ -1,16 +1,26 @@
 /**
- * Masar Universal Layout & InvenTree Architecture Engine
- * Manages the Collapsible Left Sidebar, InvenTree-Style Tabs, and Save/Load Customization Presets.
+ * Masar Universal Layout Engine
+ * Manages the Collapsible Left Sidebar, Vertical Navigation Workspace,
+ * Expandable Production Units Tree, and Workspace Customization.
  */
+
+const DEFAULT_STAGES = [
+  { stage_key: 'RECEIVE', name: 'Receive', icon: '📥' },
+  { stage_key: 'VERIFY', name: 'Verify', icon: '🔍' },
+  { stage_key: 'SCAN', name: 'Scan', icon: '🏷️' },
+  { stage_key: 'BUILD', name: 'Build', icon: '⚙️' },
+  { stage_key: 'TEST', name: 'Test', icon: '🔬' },
+  { stage_key: 'PACKAGE', name: 'Package', icon: '🎁' },
+  { stage_key: 'RELEASE', name: 'Release', icon: '🛡️' }
+];
 
 const MasarLayout = {
   currentPreset: null,
   presets: [],
-  categories: [],
-  locations: [],
+  productionUnits: [],
 
-  init() {
-    const token = typeof AuthState !== 'undefined' ? AuthState.getToken() : (localStorage.getItem('masar_token') || localStorage.getItem('qtrace_token'));
+  async init() {
+    const token = typeof AuthState !== 'undefined' ? AuthState.getToken() : (localStorage.getItem('masar_token'));
     const currentPath = window.location.pathname.split('/').pop() || 'index.html';
     const isLanding = currentPath === 'index.html' || currentPath === '';
 
@@ -21,11 +31,11 @@ const MasarLayout = {
     this.injectSidebar();
     this.injectCustomizerModal();
     this.loadCustomization();
-    this.loadTrees();
+    await this.loadProductionUnits();
   },
 
   injectSidebar() {
-    const token = typeof AuthState !== 'undefined' ? AuthState.getToken() : (localStorage.getItem('masar_token') || localStorage.getItem('qtrace_token'));
+    const token = typeof AuthState !== 'undefined' ? AuthState.getToken() : (localStorage.getItem('masar_token'));
     const currentPath = window.location.pathname.split('/').pop() || 'index.html';
     const isLanding = currentPath === 'index.html' || currentPath === '';
     if (!token && isLanding) return;
@@ -41,18 +51,12 @@ const MasarLayout = {
     sidebar.id = 'masar-sidebar';
     sidebar.className = localStorage.getItem('masar_sidebar_collapsed') === 'true' ? 'collapsed' : '';
 
-    const currentPath = window.location.pathname.split('/').pop() || 'index.html';
-    const urlParams = new URLSearchParams(window.location.search);
-    const stageParam = urlParams.get('stage') || '';
-    const tabParam = urlParams.get('tab') || '';
-    const isStage = (k) => currentPath === 'stage.html' && stageParam === k;
-
     sidebar.innerHTML = `
       <!-- Sidebar Header / Brand & Toggle -->
       <div class="p-3 border-b border-gray-800 flex items-center justify-between text-xs text-gray-400">
-        <div class="sidebar-label font-bold text-gray-200 tracking-wider flex items-center space-x-1.5 uppercase text-[11px]">
-          <span>⚡</span>
-          <span>InvenTree Engine</span>
+        <div class="sidebar-label font-bold text-gray-200 tracking-wider flex items-center space-x-2 uppercase text-[11px]">
+          <span class="text-sm">⚡</span>
+          <span>MASAR (مسار)</span>
         </div>
         <button onclick="MasarLayout.toggleSidebar()" class="p-1 hover:text-white rounded hover:bg-gray-800 transition-colors" title="Toggle Sidebar">
           ☰
@@ -61,7 +65,7 @@ const MasarLayout = {
 
       <!-- Quick Actions / Workspace Customizer -->
       <div class="p-2 border-b border-gray-800/80">
-        <button onclick="MasarLayout.openCustomizer()" class="w-full sidebar-item bg-indigo-600/20 text-indigo-300 hover:bg-indigo-600/40 border border-indigo-500/30 font-bold py-1.5">
+        <button onclick="MasarLayout.openCustomizer()" class="w-full sidebar-item bg-indigo-600/20 text-indigo-300 hover:bg-indigo-600/40 border border-indigo-500/30 font-bold py-1.5 justify-center">
           <span class="sidebar-icon">🎨</span>
           <span class="sidebar-label">Customize View</span>
         </button>
@@ -70,100 +74,22 @@ const MasarLayout = {
       <!-- Main Navigation Links -->
       <div class="py-2 flex-1 overflow-y-auto space-y-0.5 text-xs">
         <div class="sidebar-label px-3 py-1 text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-          Workspace
+          Navigation
         </div>
-        <a href="index.html" class="sidebar-item ${currentPath === 'index.html' || currentPath === '' ? 'active' : ''}">
-          <span class="sidebar-icon">🏠</span><span class="sidebar-label">Main Hub</span>
+        <a href="index.html" class="sidebar-item ${isLanding ? 'active' : ''}">
+          <span class="sidebar-icon">🏠</span><span class="sidebar-label">Home</span>
         </a>
         <a href="dashboard.html" class="sidebar-item ${currentPath === 'dashboard.html' ? 'active' : ''}">
           <span class="sidebar-icon">📊</span><span class="sidebar-label">Dashboard</span>
         </a>
-        <a href="parts.html" class="sidebar-item ${currentPath === 'parts.html' ? 'active' : ''}">
-          <span class="sidebar-icon">🧩</span><span class="sidebar-label">Parts & BoM</span>
-        </a>
-        <a href="stock.html" class="sidebar-item ${currentPath === 'stock.html' ? 'active' : ''}">
-          <span class="sidebar-icon">📦</span><span class="sidebar-label">Cleanroom Stock</span>
-        </a>
-        <a href="production.html" class="sidebar-item ${currentPath === 'production.html' ? 'active' : ''}">
-          <span class="sidebar-icon">🏭</span><span class="sidebar-label">Production Status</span>
-        </a>
-        <a href="assembly.html" class="sidebar-item ${currentPath === 'assembly.html' ? 'active' : ''}">
-          <span class="sidebar-icon">⚙️</span><span class="sidebar-label">Assembly Flow</span>
-        </a>
-        <a href="pipeline.html" class="sidebar-item ${currentPath === 'pipeline.html' ? 'active' : ''}">
-          <span class="sidebar-icon">🔗</span><span class="sidebar-label">Pipeline Traceability</span>
-        </a>
-        <a href="procurement.html" class="sidebar-item ${currentPath === 'procurement.html' ? 'active' : ''}">
-          <span class="sidebar-icon">📑</span><span class="sidebar-label">Procurement</span>
-        </a>
-        ${(typeof AuthState !== 'undefined' && AuthState.isServerAdmin && AuthState.isServerAdmin()) ? `
-        <a href="settings.html" class="sidebar-item ${currentPath === 'settings.html' ? 'active' : ''}">
-          <span class="sidebar-icon">⚙️</span><span class="sidebar-label">Settings</span>
-        </a>
-        ` : ''}
 
-        <!-- Manufacturing Units (The 5 High-Level Units) -->
-        <div class="sidebar-label px-3 pt-3 py-1 text-[10px] font-bold text-gray-400 uppercase tracking-wider border-t border-gray-800">
-          Manufacturing Units
+        <!-- Production Units Section -->
+        <div class="sidebar-label px-3 pt-3 pb-1 text-[10px] font-bold text-gray-400 uppercase tracking-wider border-t border-gray-800 flex items-center justify-between">
+          <span>Production Units</span>
+          <span id="sidebar-pu-count" class="text-[9px] px-1.5 py-0.2 bg-gray-800 text-gray-400 rounded-full font-mono">0</span>
         </div>
-        
-        <!-- 1. Inventory (Container Unit with 1.1 Receive, 1.2 Inspect, 1.3 Store) -->
-        <div class="space-y-0.5">
-          <div class="sidebar-item font-bold text-gray-300 pointer-events-none pb-0 pt-1">
-            <span class="sidebar-icon">📦</span><span class="sidebar-label">1. Inventory</span>
-          </div>
-          <a href="stage.html?stage=RECEIVE" class="sidebar-item pl-6 ${isStage('RECEIVE') && tabParam !== 'procured' ? 'active' : ''}">
-            <span class="sidebar-icon text-xs">📥</span><span class="sidebar-label">1.1 Receive</span>
-          </a>
-          <a href="stage.html?stage=INSPECT" class="sidebar-item pl-6 ${isStage('INSPECT') ? 'active' : ''}">
-            <span class="sidebar-icon text-xs">🔍</span><span class="sidebar-label">1.2 Inspect</span>
-          </a>
-          <a href="stage.html?stage=STORE" class="sidebar-item pl-6 ${isStage('STORE') || isStage('STORE_KIT') ? 'active' : ''}">
-            <span class="sidebar-icon text-xs">🏬</span><span class="sidebar-label">1.3 Store</span>
-          </a>
-        </div>
-
-        <!-- 2. Build -->
-        <a href="build.html" class="sidebar-item ${currentPath === 'build.html' || isStage('BUILD') ? 'active' : ''}">
-          <span class="sidebar-icon">⚙️</span><span class="sidebar-label">2. Build</span>
-        </a>
-
-        <!-- 3. Test -->
-        <a href="stage.html?stage=TEST" class="sidebar-item ${isStage('TEST') ? 'active' : ''}">
-          <span class="sidebar-icon">🔬</span><span class="sidebar-label">3. Test</span>
-        </a>
-
-        <!-- 4. Package -->
-        <a href="stage.html?stage=PACKAGE" class="sidebar-item ${isStage('PACKAGE') ? 'active' : ''}">
-          <span class="sidebar-icon">🎁</span><span class="sidebar-label">4. Package</span>
-        </a>
-
-        <!-- 5. Release -->
-        <a href="stage.html?stage=RELEASE" class="sidebar-item ${isStage('RELEASE') ? 'active' : ''}">
-          <span class="sidebar-icon">🛡️</span><span class="sidebar-label">5. Release</span>
-        </a>
-
-        <a href="stage.html?stage=RECEIVE&tab=procured" class="sidebar-item ${isStage('RECEIVE') && tabParam === 'procured' ? 'active' : ''}">
-          <span class="sidebar-icon">📋</span><span class="sidebar-label">Procured Catalog</span>
-        </a>
-
-        <!-- InvenTree Dynamic Trees Section -->
-        <div class="sidebar-tree-container mt-3 pt-3 border-t border-gray-800 space-y-1">
-          <div class="px-3 py-1 text-[10px] font-bold text-gray-400 uppercase tracking-wider flex items-center justify-between">
-            <span>Part Categories</span>
-            <a href="parts.html" class="text-indigo-400 hover:text-indigo-300 font-mono text-[10px]">+</a>
-          </div>
-          <div id="sidebar-categories-tree" class="space-y-0.5">
-            <span class="px-3 py-1 text-[10px] text-gray-400 block">Loading categories...</span>
-          </div>
-
-          <div class="px-3 pt-3 py-1 text-[10px] font-bold text-gray-400 uppercase tracking-wider flex items-center justify-between">
-            <span>Storage Locations</span>
-            <a href="stock.html" class="text-indigo-400 hover:text-indigo-300 font-mono text-[10px]">+</a>
-          </div>
-          <div id="sidebar-locations-tree" class="space-y-0.5">
-            <span class="px-3 py-1 text-[10px] text-gray-400 block">Loading locations...</span>
-          </div>
+        <div id="sidebar-production-units-container" class="space-y-1 py-1 px-1">
+          <span class="px-3 text-[10px] text-gray-400 block italic">Loading units...</span>
         </div>
       </div>
 
@@ -171,7 +97,7 @@ const MasarLayout = {
       <div class="p-3 border-t border-gray-800 text-[11px] text-gray-400 flex items-center justify-between">
         <div class="sidebar-label truncate">
           <span class="text-gray-400 block text-[9px] uppercase font-bold">Workspace:</span>
-          <span class="font-bold text-gray-200">Local Custom</span>
+          <span class="font-bold text-gray-200">Masar Industrial</span>
         </div>
         <button onclick="MasarLayout.openCustomizer()" class="text-indigo-400 hover:text-indigo-300 text-xs" title="Customize View">⚙️</button>
       </div>
@@ -191,7 +117,7 @@ const MasarLayout = {
       const toggleBtn = document.createElement('button');
       toggleBtn.id = 'header-sidebar-toggle-btn';
       toggleBtn.className = 'mr-2 p-1 text-gray-400 hover:text-white rounded hover:bg-gray-800 transition-colors text-base';
-      toggleBtn.title = 'Toggle Left Sidebar (InvenTree Navigation)';
+      toggleBtn.title = 'Toggle Left Sidebar (Masar Navigation)';
       toggleBtn.innerHTML = '☰';
       toggleBtn.onclick = () => MasarLayout.toggleSidebar();
       headerLeft.insertBefore(toggleBtn, headerLeft.firstChild);
@@ -206,36 +132,236 @@ const MasarLayout = {
     localStorage.setItem('masar_sidebar_collapsed', isCollapsed ? 'true' : 'false');
   },
 
-  async loadTrees() {
+  stagesByPU: {},
+
+  getStageIcon(key) {
+    const k = (key || '').toUpperCase();
+    if (k.includes('RECEIVE') || k === 'ITP-01') return '📥';
+    if (k.includes('VERIFY') || k.includes('INSPECT') || k === 'ITP-02') return '🔍';
+    if (k.includes('STORE') || k === 'ITP-03') return '📦';
+    if (k.includes('KIT') || k === 'ITP-04') return '📋';
+    if (k.includes('BUILD') || k.includes('SUB') || k === 'ITP-05' || k === 'ITP-06') return '⚙️';
+    if (k.includes('CALIBRATE') || k.includes('ALIGN') || k === 'ITP-07') return '📐';
+    if (k.includes('TEST') || k === 'ITP-08' || k === 'ITP-09' || k === 'ITP-10') return '🔬';
+    if (k.includes('PACK') || k === 'ITP-11') return '🎁';
+    if (k.includes('RELEASE') || k === 'ITP-12') return '🛡️';
+    return '⚡';
+  },
+
+  isStageAssigned(stage, puId) {
+    const isServerAdmin = typeof AuthState !== 'undefined' && AuthState.isServerAdmin && AuthState.isServerAdmin();
+    if (isServerAdmin) return true;
+    const user = typeof AuthState !== 'undefined' ? AuthState.getUser() : null;
+    if (!user || !user.roles) return false;
+
+    const puIdNorm = String(puId || '').toLowerCase().trim();
+    let roles = user.roles.filter(r => {
+      if (!r) return false;
+      const rPuId = typeof r === 'object' ? String(r.production_unit_id || '').toLowerCase().trim() : '';
+      return !rPuId || !puIdNorm || rPuId === puIdNorm;
+    });
+    if (roles.length === 0 && user.roles.length > 0) {
+      roles = user.roles;
+    }
+
+    const stageKeyUpper = (stage.stage_key || '').toUpperCase();
+    const parentKeyUpper = (stage.parent_stage_key || '').toUpperCase();
+    const normStageKey = stageKeyUpper.replace(/_/g, '-');
+    const normParentKey = parentKeyUpper.replace(/_/g, '-');
+
+    for (const r of roles) {
+      const roleStr = typeof r === 'string' ? r : (r.role || '');
+      if (!roleStr) continue;
+      const rUpper = roleStr.toUpperCase();
+      const rolePart = roleStr.includes(':') ? (roleStr.split(':')[0] || 'Operator') : 'Operator';
+      const unitPart = roleStr.includes(':') ? roleStr.split(':').slice(1).join(':').toUpperCase() : rUpper;
+      const normUnitPart = unitPart.replace(/_/g, '-');
+
+      if (unitPart === stageKeyUpper || normUnitPart === normStageKey ||
+          unitPart.endsWith('.' + stageKeyUpper) || normUnitPart.endsWith('.' + normStageKey) ||
+          (parentKeyUpper && (unitPart === `${parentKeyUpper}.${stageKeyUpper}` || normUnitPart === `${normParentKey}.${normStageKey}`))) {
+        return true;
+      }
+      if (parentKeyUpper && (unitPart === parentKeyUpper || normUnitPart === normParentKey ||
+          unitPart.endsWith('.' + parentKeyUpper) || normUnitPart.endsWith('.' + normParentKey))) {
+        return true;
+      }
+      if (rUpper.includes(`:${stageKeyUpper}`) || rUpper.replace(/_/g, '-').includes(`:${normStageKey}`) ||
+          (parentKeyUpper && (rUpper.includes(`:${parentKeyUpper}`) || rUpper.replace(/_/g, '-').includes(`:${normParentKey}`)))) {
+        return true;
+      }
+      const rLower = roleStr.toLowerCase();
+      if (rLower === 'operator' || rLower === 'cleanroom operator' || rLower === 'line operator') {
+        return true;
+      }
+    }
+    return false;
+  },
+
+  async loadProductionUnits() {
     try {
-      // 1. Categories
-      const catRes = await apiFetch('/parts/categories').catch(() => null);
-      const catContainer = document.getElementById('sidebar-categories-tree');
-      if (catContainer && catRes && catRes.success && Array.isArray(catRes.data)) {
-        this.categories = catRes.data;
-        catContainer.innerHTML = catRes.data.slice(0, 6).map(c => `
-          <div onclick="window.location.href='parts.html?category=${c.id}'" class="tree-node truncate" title="${c.path}">
-            <span class="mr-1.5 opacity-60">📁</span>
-            <span class="truncate">${c.name}</span>
-          </div>
-        `).join('') || '<span class="px-3 text-[10px] text-gray-400">No categories</span>';
+      let pus = [];
+      if (typeof AuthAPI !== 'undefined' && AuthAPI.getMyProductionUnits) {
+        const myRes = await AuthAPI.getMyProductionUnits().catch(() => null);
+        if (myRes && myRes.production_units && myRes.production_units.length > 0) {
+          pus = myRes.production_units;
+        }
+      }
+      if (pus.length === 0 && typeof AuthAPI !== 'undefined' && AuthAPI.listDedicatedProductionUnits) {
+        const allRes = await AuthAPI.listDedicatedProductionUnits().catch(() => null);
+        if (allRes && (allRes.production_units || allRes.data)) {
+          pus = allRes.production_units || allRes.data;
+        }
+      }
+      if (typeof AuthState !== 'undefined' && AuthState.refreshUser) {
+        await AuthState.refreshUser().catch(() => null);
+      }
+      this.productionUnits = pus;
+
+      // Fetch live stages per PU concurrently
+      if (typeof AuthAPI !== 'undefined' && AuthAPI.listPipelineStages) {
+        await Promise.all(
+          pus.map(async (pu) => {
+            try {
+              const res = await AuthAPI.listPipelineStages(pu.id);
+              if (res && res.stages) {
+                this.stagesByPU[pu.id] = res.stages;
+              }
+            } catch (e) {}
+          })
+        );
       }
 
-      // 2. Locations
-      const locRes = await apiFetch('/stock/locations').catch(() => null);
-      const locContainer = document.getElementById('sidebar-locations-tree');
-      if (locContainer && locRes && locRes.success && Array.isArray(locRes.data)) {
-        this.locations = locRes.data;
-        locContainer.innerHTML = locRes.data.slice(0, 5).map(l => `
-          <div onclick="window.location.href='stock.html?location=${l.id}'" class="tree-node truncate" title="${l.path}">
-            <span class="mr-1.5 opacity-60">📍</span>
-            <span class="truncate">${l.name}</span>
-          </div>
-        `).join('') || '<span class="px-3 text-[10px] text-gray-400">No locations</span>';
-      }
+      this.renderProductionUnitsTree();
     } catch (e) {
-      console.warn('Failed to load navigation trees:', e);
+      console.warn('Failed to load production units for sidebar:', e);
     }
+  },
+
+  getPinnedStages(puId) {
+    try {
+      const raw = localStorage.getItem('masar_pinned_stages_' + puId);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed;
+        }
+      }
+    } catch (e) {}
+    return null;
+  },
+
+  togglePuExpansion(puId) {
+    let expanded = [];
+    try {
+      const raw = localStorage.getItem('masar_expanded_pus');
+      if (raw) expanded = JSON.parse(raw);
+    } catch (e) {}
+
+    const idx = expanded.indexOf(String(puId));
+    if (idx >= 0) {
+      expanded.splice(idx, 1);
+    } else {
+      expanded.push(String(puId));
+    }
+    localStorage.setItem('masar_expanded_pus', JSON.stringify(expanded));
+    this.renderProductionUnitsTree();
+  },
+
+  renderProductionUnitsTree() {
+    const container = document.getElementById('sidebar-production-units-container');
+    if (!container) return;
+
+    const countBadge = document.getElementById('sidebar-pu-count');
+    if (countBadge) {
+      countBadge.textContent = this.productionUnits.length;
+    }
+
+    if (this.productionUnits.length === 0) {
+      container.innerHTML = `
+        <div class="px-3 py-2 text-[11px] text-gray-400 italic">
+          No Production Units provisioned.
+          <button onclick="if(window.AdminPortal && AdminPortal.openAddPuModal) { AdminPortal.openAddPuModal(); } else { window.location.href='index.html?view=admin'; }"
+                  class="mt-1.5 text-indigo-400 hover:text-indigo-300 font-semibold not-italic block underline cursor-pointer">
+            + Add Production Unit
+          </button>
+        </div>
+      `;
+      return;
+    }
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const currentPath = window.location.pathname.split('/').pop() || 'index.html';
+    const activePuId = urlParams.get('pu') || sessionStorage.getItem('masar_active_tenant_pu_id') || (this.productionUnits[0] && this.productionUnits[0].id);
+    const currentStage = urlParams.get('stage') || '';
+    const isServerAdmin = typeof AuthState !== 'undefined' && AuthState.isServerAdmin && AuthState.isServerAdmin();
+
+    let expandedPus = [];
+    try {
+      const raw = localStorage.getItem('masar_expanded_pus');
+      if (raw) expandedPus = JSON.parse(raw);
+      else if (activePuId) expandedPus = [String(activePuId)];
+    } catch (e) {
+      if (activePuId) expandedPus = [String(activePuId)];
+    }
+
+    container.innerHTML = this.productionUnits.map(pu => {
+      const isExpanded = expandedPus.includes(String(pu.id));
+      const rawStages = this.stagesByPU[pu.id] || DEFAULT_STAGES;
+      
+      // Determine parent container keys
+      const parentKeys = new Set(rawStages.map(s => (s.parent_stage_key || '').trim()).filter(Boolean));
+      // Executable workstations are stages without children
+      const executableStages = rawStages.filter(s => !parentKeys.has(s.stage_key));
+
+      // For non-admin: find assigned stages
+      let visibleStages = [];
+      if (isServerAdmin) {
+        const pinnedKeys = this.getPinnedStages(pu.id);
+        visibleStages = pinnedKeys 
+          ? executableStages.filter(s => pinnedKeys.includes(s.stage_key))
+          : executableStages;
+      } else {
+        const assigned = executableStages.filter(s => this.isStageAssigned(s, pu.id));
+        visibleStages = assigned.length > 0 ? assigned : executableStages;
+      }
+
+      return `
+        <div class="pu-tree-node rounded-lg mb-1">
+          <div class="sidebar-item flex items-center justify-between font-bold text-gray-200 cursor-pointer hover:bg-gray-800/80 transition-colors"
+               onclick="MasarLayout.togglePuExpansion('${pu.id}')"
+               title="${pu.name} (${pu.code})">
+            <div class="flex items-center space-x-2 truncate min-w-0">
+              <span class="sidebar-icon text-xs">🏭</span>
+              <span class="sidebar-label truncate text-[11px] font-semibold">${pu.name || pu.code}</span>
+            </div>
+            <span class="pu-arrow sidebar-label text-[9px] text-gray-400 transition-transform inline-block ${isExpanded ? 'rotate-90' : ''}">▶</span>
+          </div>
+
+          <div id="pu-stages-${pu.id}" class="pu-stages-container space-y-0.5 pl-3 py-0.5 ${isExpanded ? '' : 'hidden'}">
+            ${visibleStages.length === 0 ? `
+              <div class="px-3 py-1 text-[10px] text-gray-400 italic">No stages provisioned</div>
+            ` : visibleStages.map(st => {
+              const icon = st.icon || MasarLayout.getStageIcon(st.stage_key);
+              const isAssigned = MasarLayout.isStageAssigned(st, pu.id);
+              const isStageActive = currentPath === 'stage.html' && String(activePuId) === String(pu.id) && currentStage.toUpperCase() === st.stage_key.toUpperCase();
+              return `
+                <a href="stage.html?pu=${encodeURIComponent(pu.id)}&stage=${encodeURIComponent(st.stage_key)}"
+                   onclick="sessionStorage.setItem('masar_active_tenant_pu_id', '${pu.id}')"
+                   class="sidebar-item py-1 text-xs pl-3 ${isStageActive ? 'active' : ''} text-gray-300 hover:text-white flex items-center justify-between"
+                   title="${st.name} (${st.stage_key})">
+                  <div class="flex items-center space-x-1.5 truncate min-w-0">
+                    <span class="sidebar-icon text-xs">${icon}</span>
+                    <span class="sidebar-label truncate">${st.name || st.stage_key}</span>
+                  </div>
+                  ${isAssigned && !isServerAdmin ? `<span class="text-[9px] text-emerald-400" title="Assigned Workstation">●</span>` : ''}
+                </a>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }).join('');
   },
 
   loadCustomization() {
@@ -296,14 +422,14 @@ const MasarLayout = {
     modal.id = 'masar-customizer-modal';
     modal.className = 'fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4';
     modal.innerHTML = `
-      <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-gray-200 overflow-hidden flex flex-col max-h-[90vh]">
+      <div class="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-gray-200 overflow-hidden flex flex-col max-h-[90vh]">
         <!-- Modal Header -->
         <div class="p-5 border-b border-gray-200 bg-slate-900 text-white flex items-center justify-between">
           <div class="flex items-center space-x-2">
             <span class="text-xl">🎨</span>
             <div>
               <h3 class="font-bold text-sm">Workspace Customizer</h3>
-              <p class="text-[11px] text-gray-400">Configure layout and display theme</p>
+              <p class="text-[11px] text-gray-400">Pin stages under Production Units & customize workspace</p>
             </div>
           </div>
           <button onclick="MasarLayout.closeCustomizer()" class="text-gray-400 hover:text-white text-lg font-bold">✕</button>
@@ -311,8 +437,24 @@ const MasarLayout = {
 
         <!-- Modal Body -->
         <div class="p-5 overflow-y-auto space-y-5 text-xs flex-1">
-          <!-- Visible Cards Configuration -->
+          <!-- Pin Stages under Production Units Section -->
           <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <label class="font-bold text-gray-800 uppercase text-[10px] tracking-wider block">
+                📌 Pin Stages under Production Units
+              </label>
+              <span class="text-[10px] text-gray-500">Visible in left workspace</span>
+            </div>
+            <p class="text-[11px] text-gray-500">
+              Select which stages appear under each Production Unit in the left sidebar. By default, all operational stages are reachable.
+            </p>
+            <div id="customizer-pu-pinning-container" class="space-y-3 pt-1">
+              <!-- Rendered dynamically per Production Unit -->
+            </div>
+          </div>
+
+          <!-- Visible Cards Configuration -->
+          <div class="space-y-2 pt-2 border-t border-gray-100">
             <label class="font-bold text-gray-800 uppercase text-[10px] tracking-wider block">
               🎛️ Main Hub Cards Visibility
             </label>
@@ -345,7 +487,7 @@ const MasarLayout = {
           </div>
 
           <!-- Theme Accent -->
-          <div class="space-y-2">
+          <div class="space-y-2 pt-2 border-t border-gray-100">
             <label class="font-bold text-gray-800 uppercase text-[10px] tracking-wider block">
               ✨ Accent Theme
             </label>
@@ -363,7 +505,7 @@ const MasarLayout = {
           <button onclick="MasarLayout.closeCustomizer()" class="px-4 py-2 border border-gray-300 bg-white hover:bg-gray-100 font-semibold rounded-lg text-gray-700 text-xs">
             Cancel
           </button>
-          <button onclick="MasarLayout.saveWorkspaceCustomization()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-xs transition-colors">
+          <button onclick="MasarLayout.saveWorkspaceCustomization()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-xs transition-colors shadow-sm">
             Save Preferences
           </button>
         </div>
@@ -371,6 +513,18 @@ const MasarLayout = {
     `;
 
     document.body.appendChild(modal);
+  },
+
+  selectAllStagesForPu(puId) {
+    document.querySelectorAll(`input[name="pin_stage_${puId}"]`).forEach(cb => {
+      cb.checked = true;
+    });
+  },
+
+  clearAllStagesForPu(puId) {
+    document.querySelectorAll(`input[name="pin_stage_${puId}"]`).forEach(cb => {
+      cb.checked = false;
+    });
   },
 
   openCustomizer() {
@@ -394,6 +548,43 @@ const MasarLayout = {
       themeSelect.value = config.active_theme;
     }
 
+    // Populate PU Stage Pinning UI
+    const puContainer = document.getElementById('customizer-pu-pinning-container');
+    if (puContainer) {
+      if (!this.productionUnits || this.productionUnits.length === 0) {
+        puContainer.innerHTML = `<p class="text-gray-400 italic text-[11px] py-2">No Production Units found.</p>`;
+      } else {
+        puContainer.innerHTML = this.productionUnits.map(pu => {
+          const pinned = this.getPinnedStages(pu.id);
+          return `
+            <div class="border border-gray-200 rounded-xl p-3 bg-slate-50/70 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="font-bold text-gray-800 text-xs flex items-center space-x-1.5">
+                  <span>🏭</span><span>${pu.name || pu.code} (${pu.code})</span>
+                </span>
+                <div class="flex items-center space-x-2 text-[10px]">
+                  <button type="button" onclick="MasarLayout.selectAllStagesForPu('${pu.id}')" class="text-indigo-600 hover:underline font-semibold">Select All</button>
+                  <span class="text-gray-300">|</span>
+                  <button type="button" onclick="MasarLayout.clearAllStagesForPu('${pu.id}')" class="text-gray-500 hover:underline">Clear</button>
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-1.5 pt-1">
+                ${DEFAULT_STAGES.map(st => `
+                  <label class="flex items-center space-x-2 px-2.5 py-1.5 bg-white border border-gray-200 rounded-lg cursor-pointer hover:bg-indigo-50/50 transition-colors text-[11px]">
+                    <input type="checkbox" name="pin_stage_${pu.id}" value="${st.stage_key}"
+                           class="rounded text-indigo-600 focus:ring-indigo-500"
+                           ${pinned.includes(st.stage_key) ? 'checked' : ''}>
+                    <span>${st.icon}</span>
+                    <span class="font-medium text-gray-700">${st.name}</span>
+                  </label>
+                `).join('')}
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
     modal.classList.remove('hidden');
   },
 
@@ -403,12 +594,14 @@ const MasarLayout = {
   },
 
   saveWorkspaceCustomization() {
+    // 1. Save Hub cards visibility
     const visibleCards = [];
     ['admin', 'dashboard', 'production', 'stock', 'procurement', 'settings'].forEach(id => {
       const cb = document.getElementById(`card-toggle-${id}`);
       if (cb && cb.checked) visibleCards.push(id);
     });
 
+    // 2. Save active theme
     const themeSelect = document.getElementById('customizer-theme-select');
     const activeTheme = themeSelect ? themeSelect.value : 'dark-slate';
 
@@ -420,6 +613,18 @@ const MasarLayout = {
 
     localStorage.setItem('masar_workspace_customization', JSON.stringify(layoutConfig));
     this.applyConfig(layoutConfig);
+
+    // 3. Save pinned stages per Production Unit
+    if (this.productionUnits && this.productionUnits.length > 0) {
+      this.productionUnits.forEach(pu => {
+        const checkedStages = Array.from(document.querySelectorAll(`input[name="pin_stage_${pu.id}"]:checked`))
+          .map(cb => cb.value);
+        localStorage.setItem(`masar_pinned_stages_${pu.id}`, JSON.stringify(checkedStages));
+      });
+    }
+
+    // Immediately re-render sidebar tree to reflect changes
+    this.renderProductionUnitsTree();
     this.closeCustomizer();
   }
 };

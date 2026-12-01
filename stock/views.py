@@ -1,8 +1,7 @@
-import uuid
 from django.http import JsonResponse
 from rest_framework.views import APIView
 from rest_framework import status
-from stock.models import StockLocation, StockItem, StockTracking
+from stock.models import StockLocation, StockItem
 
 def api_response(success=True, data=None, error=None, status_code=200):
     payload = {"success": success}

@@ -4,7 +4,7 @@ from django.utils import timezone
 from part.models import Part
 
 class StockLocation(models.Model):
-    """InvenTree hierarchical storage locations."""
+    """Masar hierarchical storage locations."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     parent = models.ForeignKey('self', on_delete=models.CASCADE, null=True, blank=True, related_name='children')
     name = models.CharField(max_length=128)
@@ -19,7 +19,7 @@ class StockLocation(models.Model):
         return self.path or self.name
 
 class StockItem(models.Model):
-    """Cleanroom inventory and InvenTree Stock Item with serial tracking."""
+    """Cleanroom inventory and Masar Stock Item with serial tracking."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     part = models.ForeignKey(Part, on_delete=models.SET_NULL, null=True, blank=True, related_name='stock_items')
     item_code = models.CharField(max_length=128, unique=True)

@@ -30,7 +30,6 @@ const InventoryPage = {
 
   signOut: function() {
     AuthState.clearSession();
-    localStorage.removeItem('masar_auth_token');
     localStorage.removeItem('masar_user_email');
     localStorage.removeItem('masar_user_full_name');
     localStorage.removeItem('masar_user_roles');

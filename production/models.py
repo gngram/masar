@@ -4,7 +4,7 @@ from django.utils import timezone
 from part.models import Part
 
 class BuildOrder(models.Model):
-    """InvenTree Build Order for managing assembly runs."""
+    """Masar Build Order for managing assembly runs."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     reference = models.CharField(max_length=128, unique=True)
     part = models.ForeignKey(Part, on_delete=models.SET_NULL, null=True, blank=True, related_name='build_orders')
