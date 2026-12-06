@@ -62,8 +62,7 @@ class TenantUser(models.Model):
             return True
         return False
 
-# Compatibility aliases
-User = TenantUser
+# Compatibility alias
 ServerAdmin = TenantUser
 
 class UserRole(models.Model):
@@ -166,6 +165,38 @@ class MasterBomComponent(models.Model):
 # Compatibility alias
 ProcuredComponent = MasterBomComponent
 
+class UnitCategory:
+    """Standardized software architecture unit categories:
+    - COMPOSITE_UNIT: Higher-level entity that contains and coordinates multiple Subunits.
+    - STANDALONE_UNIT: Independent entity that exists and operates without belonging to a Composite Unit.
+    - SUBUNIT: Individual functional entity that forms part of a Composite Unit.
+    """
+    COMPOSITE_UNIT = 'COMPOSITE_UNIT'
+    STANDALONE_UNIT = 'STANDALONE_UNIT'
+    SUBUNIT = 'SUBUNIT'
+
+    CHOICES = [
+        (COMPOSITE_UNIT, 'Composite Unit'),
+        (STANDALONE_UNIT, 'Standalone Unit'),
+        (SUBUNIT, 'Subunit'),
+        # Legacy values retained for backward compatibility
+        ('GROUP', 'Composite Unit (Legacy)'),
+        ('UNIT', 'Standalone Unit (Legacy)'),
+        ('PARENT', 'Composite Unit (Legacy)'),
+        ('CHILD', 'Subunit (Legacy)'),
+        ('CHILD_ONLY', 'Subunit (Legacy)'),
+    ]
+
+    COMPOSITE_ALIASES = ('COMPOSITE_UNIT', 'COMPOSITE', 'GROUP', 'PARENT')
+    STANDALONE_ALIASES = ('STANDALONE_UNIT', 'STANDALONE', 'UNIT')
+    SUBUNIT_ALIASES = ('SUBUNIT', 'SUB_UNIT', 'CHILD', 'CHILD_ONLY')
+    LEGACY_COMPOSITE_KEYS = (
+        'BUILD', 'INVENTORY', 'INCOMING_INSPECTION',
+        'SUBASSEMBLY', 'MAIN_ASSEMBLY', 'PRODUCTION_TEST',
+    )
+    LEGACY_COMPOSITE_ASSEMBLY_TYPES = ('COMPOSITE_UNIT', 'BUILD_UNIT', 'GROUP_CONTAINER')
+
+
 class PipelineStage(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     production_unit = models.ForeignKey(ProductionUnit, on_delete=models.CASCADE, related_name='pipeline_stages')
@@ -182,18 +213,14 @@ class PipelineStage(models.Model):
     assembly_type = models.CharField(max_length=64, blank=True, default='')
     parent_stage_key = models.CharField(max_length=64, blank=True, default='')
     assigned_parameters = models.JSONField(default=list, blank=True)
+    mutable_parameters = models.JSONField(default=list, blank=True)
     is_subassembly = models.BooleanField(default=False)
     bom_inputs = models.JSONField(default=list, blank=True)
+    source_stages = models.JSONField(default=list, blank=True)
     unit_category = models.CharField(
         max_length=32,
-        choices=[
-            ('GROUP', 'Group'),
-            ('UNIT', 'Unit'),
-            ('PARENT', 'Group (Legacy)'),
-            ('CHILD', 'Unit (Legacy)'),
-            ('CHILD_ONLY', 'Unit (Legacy)'),
-        ],
-        default='UNIT',
+        choices=UnitCategory.CHOICES,
+        default=UnitCategory.STANDALONE_UNIT,
         blank=True
     )
     enabled_widgets = models.JSONField(default=dict, blank=True)
@@ -202,6 +229,40 @@ class PipelineStage(models.Model):
     class Meta:
         db_table = 'pu_pipeline_stages'
         unique_together = ('production_unit', 'stage_key')
+
+    def resolve_unit_category(self) -> str:
+        """Return canonical category: COMPOSITE_UNIT, SUBUNIT, or STANDALONE_UNIT."""
+        cat = (self.unit_category or '').strip().upper()
+        if (
+            cat in UnitCategory.COMPOSITE_ALIASES
+            or self.assembly_type in UnitCategory.LEGACY_COMPOSITE_ASSEMBLY_TYPES
+            or self.stage_key in UnitCategory.LEGACY_COMPOSITE_KEYS
+        ):
+            return UnitCategory.COMPOSITE_UNIT
+        if cat in UnitCategory.SUBUNIT_ALIASES or bool((self.parent_stage_key or '').strip()):
+            return UnitCategory.SUBUNIT
+        return UnitCategory.STANDALONE_UNIT
+
+    @property
+    def is_composite_unit(self) -> bool:
+        return self.resolve_unit_category() == UnitCategory.COMPOSITE_UNIT
+
+    @property
+    def is_standalone_unit(self) -> bool:
+        return self.resolve_unit_category() == UnitCategory.STANDALONE_UNIT
+
+    @property
+    def is_subunit(self) -> bool:
+        return self.resolve_unit_category() == UnitCategory.SUBUNIT
+
+    def get_subunits(self):
+        """Return ordered constituent Subunits coordinated by this Composite Unit."""
+        if not self.is_composite_unit:
+            return PipelineStage.objects.none()
+        return PipelineStage.objects.filter(
+            production_unit=self.production_unit,
+            parent_stage_key=self.stage_key,
+        ).order_by('sequence_num', 'id')
 
 class StageFinishedProduct(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -217,6 +278,13 @@ class StageFinishedProduct(models.Model):
     immutable_fields = models.JSONField(default=dict, blank=True)
     bom_components = models.JSONField(default=list, blank=True)
     parameter_values = models.JSONField(default=dict, blank=True)
+    reserved_by = models.CharField(max_length=255, blank=True, default='')
+    reserved_by_name = models.CharField(max_length=255, blank=True, default='')
+    reserved_for_stage = models.CharField(max_length=64, blank=True, default='')
+    reserved_at = models.DateTimeField(null=True, blank=True)
+    consumed_by_product_id = models.UUIDField(null=True, blank=True)
+    consumed_in_stage = models.CharField(max_length=64, blank=True, default='')
+    consumed_at = models.DateTimeField(null=True, blank=True)
     created_by = models.CharField(max_length=255)
     created_at = models.DateTimeField(default=timezone.now)
 

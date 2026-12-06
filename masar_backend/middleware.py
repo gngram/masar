@@ -21,21 +21,29 @@ class MasarAuthMiddleware:
             token_str = auth_header[7:].strip()
             try:
                 from identity.models import ApiToken
-                token_obj = ApiToken.objects.filter(token=token_str).first()
-                if token_obj:
+                token_obj = ApiToken.objects.select_related('user').filter(token=token_str).first()
+                if (
+                    token_obj
+                    and token_obj.user
+                    and token_obj.user.is_active
+                    and (token_obj.is_server_admin or token_obj.user.is_server_admin or token_obj.user.roles.exists())
+                ):
                     request.is_authenticated = True
                     request.current_user = token_obj.user
-                    request.is_server_admin = token_obj.is_server_admin
+                    request.is_server_admin = bool(token_obj.is_server_admin or token_obj.user.is_server_admin)
                     request.auth_mode = 'bearer-token'
-                elif bypass_token == settings.AUTH_BYPASS_MASTER_TOKEN or settings.AUTH_BYPASS_ENABLED:
-                    request.is_authenticated = True
-                    request.is_server_admin = True
-                    request.auth_mode = 'dev-bypass'
+                else:
+                    # Explicit Bearer token was provided but is invalid, revoked, or belongs to a removed/inactive user.
+                    # Never fall back to dev-bypass when an explicit Bearer token fails validation.
+                    request.is_authenticated = False
+                    request.current_user = None
+                    request.is_server_admin = False
+                    request.auth_mode = 'invalid-token'
             except Exception:
-                if bypass_token == settings.AUTH_BYPASS_MASTER_TOKEN or settings.AUTH_BYPASS_ENABLED:
-                    request.is_authenticated = True
-                    request.is_server_admin = True
-                    request.auth_mode = 'dev-bypass'
+                request.is_authenticated = False
+                request.current_user = None
+                request.is_server_admin = False
+                request.auth_mode = 'invalid-token'
         elif bypass_token == settings.AUTH_BYPASS_MASTER_TOKEN or settings.AUTH_BYPASS_ENABLED:
             request.is_authenticated = True
             request.is_server_admin = True

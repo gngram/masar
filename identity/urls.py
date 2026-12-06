@@ -6,6 +6,7 @@ urlpatterns = [
     path('identity/login', views.UnifiedLoginView.as_view(), name='identity_login'),
     path('auth/me', views.CurrentUserView.as_view(), name='current_user_auth'),
     path('identity/me', views.CurrentUserView.as_view(), name='current_user_identity'),
+    path('auth/change-password', views.ChangePasswordView.as_view(), name='change_password'),
 
     # Registration & Invite
     path('auth/register-invite', views.RegisterInviteView.as_view(), name='register_invite'),
@@ -24,6 +25,8 @@ urlpatterns = [
     path('auth/production-units/<uuid:pu_id>/users/<uuid:user_id>/roles', views.AddUserRoleView.as_view(), name='add_user_role'),
     path('auth/production-units/<uuid:pu_id>/users/<uuid:user_id>/roles/<str:role>', views.RemoveUserRoleView.as_view(), name='remove_user_role'),
     path('auth/production-units/<uuid:pu_id>/users/<uuid:user_id>', views.RemoveUserFromPUView.as_view(), name='remove_user_from_pu'),
+    path('auth/production-units/<uuid:pu_id>/users/<uuid:user_id>/reset-password', views.AdminResetUserPasswordView.as_view(), name='admin_reset_user_password'),
+    path('auth/users/<uuid:user_id>/reset-password', views.AdminResetUserPasswordView.as_view(), name='admin_reset_user_password_direct'),
 
     # Pipeline stages
     path('auth/production-units/<uuid:pu_id>/stages', views.PipelineStagesView.as_view(), name='pipeline_stages'),
@@ -31,6 +34,10 @@ urlpatterns = [
     path('auth/production-units/<uuid:pu_id>/stages/<uuid:stage_id>/config', views.PipelineStageConfigView.as_view(), name='pipeline_stage_config'),
 
     # Stage finished products & BOM
+    path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/next-id', views.StageNextComponentIdView.as_view(), name='stage_next_component_id'),
+    path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/available-inputs', views.StageAvailableInputsView.as_view(), name='stage_available_inputs'),
+    path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/reserve/<uuid:product_id>', views.StageReserveComponentView.as_view(), name='stage_reserve_component'),
+    path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/release/<uuid:product_id>', views.StageReleaseComponentView.as_view(), name='stage_release_component'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/products', views.StageFinishedProductsView.as_view(), name='stage_products'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/products/<uuid:product_id>', views.FinishedProductDetailView.as_view(), name='stage_product_detail'),
     path('auth/production-units/<uuid:pu_id>/products/<str:product_id>', views.FinishedProductDetailView.as_view(), name='product_detail_direct'),
@@ -50,7 +57,9 @@ urlpatterns = [
     path('auth/production-units/<uuid:pu_id>/procured-components', views.ProcuredComponentsView.as_view(), name='pu_procured_components'),
     path('auth/production-units/<uuid:pu_id>/procured-components/<str:item_code>', views.ProcuredComponentDetailView.as_view(), name='pu_procured_component_detail'),
 
-    # Sub-assemblies under Build
+    # Subunits under Composite Units (with backward-compatible sub-assemblies aliases)
+    path('auth/production-units/<uuid:pu_id>/subunits', views.SubunitsView.as_view(), name='pu_subunits'),
+    path('auth/production-units/<uuid:pu_id>/subunits/<str:stage_key>', views.SubunitDetailView.as_view(), name='pu_subunit_detail'),
     path('auth/production-units/<uuid:pu_id>/sub-assemblies', views.SubAssembliesView.as_view(), name='pu_sub_assemblies'),
     path('auth/production-units/<uuid:pu_id>/sub-assemblies/<str:stage_key>', views.SubAssemblyDetailView.as_view(), name='pu_sub_assembly_detail'),
 

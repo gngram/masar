@@ -40,6 +40,10 @@ const AuthState = {
         return resp.user;
       }
     } catch (e) {
+      if (e && (e.status === 401 || e.status === 403)) {
+        this.clearSession();
+        return null;
+      }
       console.warn('Failed to refresh user:', e);
     }
     return this.getUser();
@@ -60,11 +64,10 @@ async function apiFetch(endpoint, options = {}) {
   const url = endpoint.startsWith('http') ? endpoint : `${API_CONFIG.baseUrl}${endpoint}`;
   
   const token = AuthState.getToken();
-  const authHeaders = token ? { 'Authorization': `Bearer ${token}` } : {};
+  const authHeaders = token ? { 'Authorization': `Bearer ${token}` } : API_CONFIG.bypassHeader;
 
   const headers = {
     'Accept': 'application/json',
-    ...API_CONFIG.bypassHeader,
     ...authHeaders,
     ...(options.headers || {})
   };
@@ -79,7 +82,9 @@ async function apiFetch(endpoint, options = {}) {
     const data = await response.json();
     if (!response.ok || (data.success === false)) {
       const errMsg = data.error || data.message || `HTTP error ${response.status}`;
-      throw new Error(errMsg);
+      const err = new Error(errMsg);
+      err.status = response.status;
+      throw err;
     }
     return data;
   } catch (error) {
@@ -286,6 +291,21 @@ const AuthAPI = {
   removeUserFromPU: (puId, userId) => apiFetch(`/auth/production-units/${puId}/users/${userId}`, {
     method: 'DELETE'
   }),
+  resetUserPassword: (puId, userId, newPassword) => apiFetch(
+    puId ? `/auth/production-units/${puId}/users/${userId}/reset-password` : `/auth/users/${userId}/reset-password`,
+    {
+      method: 'POST',
+      body: { new_password: newPassword }
+    }
+  ),
+  changePassword: (currentPassword, newPassword, confirmPassword) => apiFetch('/auth/change-password', {
+    method: 'POST',
+    body: {
+      current_password: currentPassword,
+      new_password: newPassword,
+      confirm_password: confirmPassword
+    }
+  }),
 
   // Pipeline Stages Management & Assembly Filtering
   listPipelineStages: (puId, assemblyType) => apiFetch(assemblyType ? `/auth/production-units/${puId}/stages?assembly_type=${encodeURIComponent(assemblyType)}` : `/auth/production-units/${puId}/stages`),
@@ -323,6 +343,10 @@ const AuthAPI = {
   }),
 
   // Finished Products & BoM
+  getStageAvailableInputs: (puId, stageKey) => apiFetch(`/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/available-inputs`),
+  reserveStageComponent: (puId, stageKey, productId) => apiFetch(`/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/reserve/${productId}`, { method: 'POST' }),
+  releaseStageComponent: (puId, stageKey, productId) => apiFetch(`/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/release/${productId}`, { method: 'POST' }),
+  getStageNextComponentId: (puId, stageKey) => apiFetch(`/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/next-id`),
   createFinishedProduct: (puId, stageKey, product) => apiFetch(`/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/products`, {
     method: 'POST',
     body: product
@@ -372,7 +396,19 @@ const AuthAPI = {
     method: 'DELETE'
   }),
 
-  // Build Sub-Assemblies
+  // Composite Unit Subunits (with backward-compatible sub-assemblies aliases)
+  listSubunits: (puId) => apiFetch(`/auth/production-units/${puId}/subunits`),
+  createSubunit: (puId, subunit) => apiFetch(`/auth/production-units/${puId}/subunits`, {
+    method: 'POST',
+    body: subunit
+  }),
+  updateSubunit: (puId, stageKey, subunit) => apiFetch(`/auth/production-units/${puId}/subunits/${encodeURIComponent(stageKey)}`, {
+    method: 'PUT',
+    body: subunit
+  }),
+  deleteSubunit: (puId, stageKey) => apiFetch(`/auth/production-units/${puId}/subunits/${encodeURIComponent(stageKey)}`, {
+    method: 'DELETE'
+  }),
   listSubAssemblies: (puId) => apiFetch(`/auth/production-units/${puId}/sub-assemblies`),
   createSubAssembly: (puId, subAssembly) => apiFetch(`/auth/production-units/${puId}/sub-assemblies`, {
     method: 'POST',

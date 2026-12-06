@@ -219,14 +219,6 @@ async function renderAssignedWorkstations() {
       return `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center space-x-1"><span>✅</span><span>Nominal</span></span>`;
     }
 
-    // Category / sequence badge helper
-    function getSeqBadge(stage) {
-      if (stage.parent_stage_key) {
-        return `${stage.parent_stage_key.toLowerCase()}.${stage.stage_key.toLowerCase()}`;
-      }
-      return stage.stage_key.toLowerCase();
-    }
-
     const userName = (user && user.full_name) || (user && user.email) || 'Line Operator';
     const primaryRole = isServerAdmin ? 'Server Administrator' : (stagesToDisplay.length > 0 ? `${stagesToDisplay.length} Assigned Unit${stagesToDisplay.length === 1 ? '' : 's'}` : 'Cleanroom Operator');
 

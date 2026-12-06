@@ -153,7 +153,7 @@ const PipelinePage = {
 
       const bomCount = (st.input_items && Array.isArray(st.input_items)) ? st.input_items.length : 0;
       const bomBadge = isAssembly || isBuild
-        ? `<span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200">📦 Sub-Assemblies</span>`
+        ? `<span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200">📦 Subunits</span>`
         : `<span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">📦 ${bomCount} BoM Item(s)</span>`;
 
       // Check if this parent stage has child sub-units (e.g. INCOMING_INSPECTION, SUBASSEMBLY, INVENTORY)
@@ -181,7 +181,7 @@ const PipelinePage = {
 
             <div class="pt-2 border-t border-blue-200/60 space-y-1.5">
               <div class="text-[10px] font-bold uppercase tracking-wider text-blue-800">
-                Operational Sub-Units (${subStages.length}):
+                Subunits (${subStages.length}):
               </div>
               <div class="grid grid-cols-${subStages.length > 2 ? '3' : '2'} gap-1 max-h-24 overflow-y-auto">
                 ${subStages.map(sub => {
@@ -221,7 +221,7 @@ const PipelinePage = {
                 ${st.name}
               </h3>
               <p class="text-xs text-gray-600 line-clamp-2 leading-relaxed">
-                ${st.description || 'Customizable multi-stage sub-assemblies and system integration.'}
+                ${st.description || 'Customizable multi-stage units and system integration.'}
               </p>
             </div>
 
@@ -230,7 +230,7 @@ const PipelinePage = {
                 Customizable Flow:
               </div>
               <div class="flex items-center justify-between text-xs font-bold text-amber-700 group-hover:text-amber-900">
-                <span>Explore Sub-Assemblies</span>
+                <span>Explore Subunits</span>
                 <span class="transform group-hover:translate-x-1 transition-transform">→</span>
               </div>
             </div>
@@ -257,7 +257,7 @@ const PipelinePage = {
                 ${st.name}
               </h3>
               <p class="text-xs text-gray-600 line-clamp-2 leading-relaxed">
-                Sub-assembly & integration for Receiver (Bob) and Source (Alice).
+                Unit & integration for Receiver (Bob) and Source (Alice).
               </p>
             </div>
 

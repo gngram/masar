@@ -227,16 +227,13 @@ function renderQaGraph(passRates) {
   container.innerHTML = passRates.map(d => {
     const pct = d.pass_percentage;
     let barColor = 'bg-emerald-500';
-    let textColor = 'text-emerald-700';
     let badgeColor = 'bg-emerald-50 text-emerald-800 border-emerald-200';
 
     if (pct < 90) {
       barColor = 'bg-rose-500';
-      textColor = 'text-rose-700';
       badgeColor = 'bg-rose-50 text-rose-800 border-rose-200';
     } else if (pct < 95) {
       barColor = 'bg-amber-500';
-      textColor = 'text-amber-800';
       badgeColor = 'bg-amber-50 text-amber-900 border-amber-200';
     }
 

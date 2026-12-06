@@ -58,12 +58,17 @@ class DashboardCardView(APIView):
             elif wip_count > 0:
                 health = "ACTIVE"
 
+            cat = st.resolve_unit_category()
             stages_status.append({
                 "stage_key": st.stage_key,
                 "name": st.name,
                 "sequence_num": st.sequence_num,
                 "parent_stage_key": st.parent_stage_key or "",
-                "is_subassembly": bool(st.is_subassembly),
+                "unit_category": cat,
+                "is_composite_unit": st.is_composite_unit,
+                "is_standalone_unit": st.is_standalone_unit,
+                "is_subunit": st.is_subunit,
+                "is_subassembly": st.is_subunit,
                 "wip_units_count": wip_count,
                 "completed_units_count": completed_count,
                 "faulty_count": faulty_count,

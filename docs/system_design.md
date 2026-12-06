@@ -31,7 +31,7 @@ graph TB
         UI_Stock["Cleanroom Stock & Locations (stock.html)"]
         UI_Prod["Production & Pairing Console (production.html)"]
         UI_Pipeline["Traceability Chain & Stages (pipeline.html, stage.html)"]
-        UI_Build["Build & Sub-Assemblies (build.html)"]
+        UI_Build["Composite Unit & Subunits (build.html)"]
         UI_Admin["Server Admin Governance Console (admin_portal.js)"]
         UI_Custom["Workspace Customizer Modal & Settings (layout.js, settings.html)"]
     end
@@ -107,9 +107,13 @@ erDiagram
     HardwareProductionUnit ||--o{ HardwareProductionUnit : pairs_alice_bob
 ```
 
-### 4.1. Identity & Governance Domain
+### 4.1. Identity, Unit Hierarchy & Governance Domain
 - **`TenantUser` (User)**: Unified user identity table handling both Server Super Admins (`is_server_admin=True`) and line operators. Authenticates via bcrypt hash with single-query lookup.
 - **`ProductionUnit`**: Dedicated cleanroom facility, manufacturing plant, or assembly line within the deployment (e.g., `PU_OPTICAL_01`), with inline custom roles (`custom_roles` JSON field) for lock-free concurrency.
+- **`PipelineStage` (System Unit Hierarchy)**: Represents the standardized three-tier unit architecture via `unit_category`:
+  - **Composite Unit (`COMPOSITE_UNIT`)**: Higher-level container that contains and coordinates multiple Subunits (`parent_stage_key == ''`). Holds no direct inputs, outputs, parameters, or widgets.
+  - **Subunit (`SUBUNIT`)**: Individual functional entity that forms part of a Composite Unit (`parent_stage_key != ''`). Defines its own BoM inputs, outputs, parameters, and widgets.
+  - **Standalone Unit (`STANDALONE_UNIT`)**: Independent functional entity that exists and operates without belonging to a Composite Unit (`parent_stage_key == ''`). Defines its own BoM inputs, outputs, parameters, and widgets.
 - **`UserRole`**: Staff accounts bound to specific production units with role scopes (`PU_ADMIN`, `LINE_ENGINEER`, `QA_INSPECTOR`, `CLEANROOM_OPERATOR`, or custom roles).
 - **`TrackingParameter`**: Unified parameter catalog serving both pipeline stage measurements and component property definitions (`param_type='STAGE'` vs `'COMPONENT_PROPERTY'`).
 - **`MasterBomComponent`**: Unified procured component catalog and master BoM item definitions per production line.
@@ -139,7 +143,7 @@ Masar implements an enterprise dual-mode security pipeline via `MasarAuthMiddlew
    - **Developer Bypass Token**: Fast local integration testing via `X-Bypass-Token: masar-dev-bypass-secret-token-2026`.
 2. **Access Control Tiers**:
    - **Tier 1 (Server Super Admin)**: Can create/delete facilities, manage server settings, and access the master control plane.
-   - **Tier 2 (Production Unit Admin)**: Manages cleanroom staff, invites users with OTP, configures pipeline stages, and designs sub-assembly workflows.
+   - **Tier 2 (Production Unit Admin)**: Manages cleanroom staff, invites users with OTP, configures Composite Units, Standalone Units, and Subunits.
    - **Tier 3 (Operational Engineers & QA)**: Executes work orders, logs rework, conducts optical characterization, and records inspection parameters.
 
 ---

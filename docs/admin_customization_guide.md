@@ -113,21 +113,22 @@ Masar models manufacturing through 7 sequential lifecycle stages:
 1. RECEIVE ──▶ 2. INSPECT ──▶ 3. STORE & KIT ──▶ 4. BUILD ──▶ 5. TEST ──▶ 6. RELEASE ──▶ 7. PACKAGE
 ```
 
-### 4.1. Customizing Stage Sequence, Coding, and Metadata
-1. Navigate to **Pipeline Stages & Build Units** under **Settings** (`settings.html?tab=stages`).
-2. High-level stages are arranged sequentially with 1-click reorder buttons (`◀` earlier, `▶` later) and direct `✏️ Customize` actions on each stage card.
+### 4.1. Customizing Unit Sequence, Coding, Classification, and Metadata
+1. Navigate to **Units & Subunits** under **Settings** (`settings.html?tab=stages`).
+2. Top-level **Composite Units** and **Standalone Units** are arranged sequentially with 1-click reorder buttons (`◀` earlier, `▶` later) and direct `✏️ Customize` actions on each card.
 3. You can modify:
-   - **Stage Display Name**: e.g., Rename `Build` to `Precision Cleanroom Assembly`.
-   - **Stage Key / Code (Coding)**: e.g., Update `BUILD` to `BUILD_CORE`. All child sub-assemblies (`parent_stage_key`) and linked products are automatically cascaded.
+   - **Unit Display Name**: e.g., Rename `Build` to `Precision Cleanroom Assembly`.
+   - **Unit Key / Code (Coding)**: e.g., Update `BUILD` to `BUILD_CORE`. All constituent Subunits (`parent_stage_key`) and linked products are automatically cascaded.
+   - **Classification**: `COMPOSITE_UNIT` (coordinates Subunits; no direct specs), `STANDALONE_UNIT` (independent unit), or `SUBUNIT` (belongs to a parent Composite Unit).
    - **Sequence Number (Reordering)**: Use the `◀ / ▶` quick controls or input a custom order number (e.g. `10`, `20`, `30`).
    - **Description**: Add Standard Operating Procedure (SOP) instructions for cleanroom operators.
-   - **Input BoM Materials & Properties**: Configure component consumption and tracked engineering parameters.
+   - **Input BoM Materials & Properties**: Configure component consumption and tracked engineering parameters (for Subunits and Standalone Units).
 
-### 4.2. Customizing the Top-Level Build Unit
-The top-level Build unit (Level 0) orchestrates modular sub-assemblies (Level 1). You can customize it from:
-1. **High-Level Overview Grid**: Click **✏️ Customize Build Unit** directly on the Build card.
-2. **Build Sub-Assemblies Console**: In `settings.html?tab=stages` -> Build Sub-Assemblies view, click **✏️ Customize Top-Level Build Unit** in the top action bar.
-3. **Build Explorer Console (`build.html`)**: Line leads can click **✏️ Customize Unit** to jump straight into the unit configuration.
+### 4.2. Customizing a Composite Unit
+A **Composite Unit** (Level 0) coordinates multiple **Subunits** (Level 1). You can customize it from:
+1. **High-Level Overview Grid**: Click **✏️ Customize Composite** directly on the Composite Unit card.
+2. **Subunits View**: In `settings.html?tab=stages` -> Composite Unit Subunits view, click **✏️ Customize Composite Unit** in the top action bar.
+3. **Composite Unit Explorer Console (`build.html`)**: Line leads can click **✏️ Customize Composite Unit** to jump straight into the unit configuration.
 
 ### 4.3. Adding Custom Pipeline Stages
 To introduce an extra intermediate stage (e.g., `PRE_ENCAPSULATION_CLEAN`):
@@ -151,7 +152,7 @@ curl -X POST http://localhost:8080/api/v1/auth/production-units/<PU_ID>/stages \
 Tracking parameters ensure quantitative engineering telemetry is logged during assembly and carried forward with the serial number.
 
 ### 5.1. Creating Parameters
-1. Open the **Build & Sub-Assemblies Console** (`build.html`) or navigate to `pipeline.html`.
+1. Open the **Composite Unit & Subunits Console** (`build.html`) or navigate to `pipeline.html`.
 2. Click **⚙️ Tracking Parameters Catalog**.
 3. Click **+ New Tracking Parameter** and configure:
    - **Parameter Key**: e.g., `optical_power`, `center_wavelength`, `extinction_ratio`.
@@ -175,7 +176,7 @@ curl -X POST http://localhost:8080/api/v1/auth/production-units/<PU_ID>/stages/I
 
 ---
 
-## 6. Customizing Procured Components & Build Sub-Assemblies
+## 6. Customizing Procured Components & Subunits
 
 ### 6.1. Adding Raw Procured Components
 1. Go to `stage.html?stage=RECEIVE&tab=procured`.
@@ -189,16 +190,16 @@ curl -X POST http://localhost:8080/api/v1/auth/production-units/<PU_ID>/stages/I
    - **Technical Specs**: JSON key-values (e.g. `{"linewidth": "2MHz", "package": "TO-56"}`).
 4. Click **Register Component**.
 
-### 6.2. Creating Sub-Assemblies under `BUILD`
-1. Navigate to `build.html`.
-2. Click **+ Create Sub-Assembly**.
+### 6.2. Creating Subunits under a Composite Unit
+1. Navigate to `build.html` (or `settings.html?tab=stages`).
+2. Click **+ Add Subunit**.
 3. Configure the hierarchy:
-   - **Sub-Assembly Key**: e.g., `BUILD_OPTICAL_CORE`.
+   - **Subunit Key**: e.g., `BUILD_OPTICAL_CORE`.
    - **Name**: `Alice Optical Modulator Core`.
    - **Output Product Code**: `ASM-OPT-001`.
-   - **BoM Component Inputs**: Add line items specifying input origins (procured parts or prior sub-assemblies).
+   - **BoM Component Inputs**: Add line items specifying input origins (procured parts or prior Subunits).
    - **Assigned Engineering Parameters**: Attach parameters to monitor.
-4. Click **Save Sub-Assembly**.
+4. Click **Save Subunit**.
 
 ---
 

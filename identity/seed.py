@@ -9,10 +9,6 @@ DEFAULT_ADMIN_EMAIL = "ganga.ram@tii.ae"
 DEFAULT_ADMIN_PASSWORD = "Magic@008002"
 DEFAULT_ADMIN_NAME = "Ganga Ram"
 
-DEFAULT_OPERATOR_EMAIL = "operator@tii.ae"
-DEFAULT_OPERATOR_PASSWORD = "Magic@008002"
-DEFAULT_OPERATOR_NAME = "Cleanroom Operator"
-
 def get_bcrypt_hash(plain_password: str) -> str:
     salt = bcrypt.gensalt(rounds=10)
     return bcrypt.hashpw(plain_password.encode('utf-8'), salt).decode('utf-8')
@@ -27,13 +23,10 @@ def seed_initial_data(apps=None, admin_email=None, admin_name=None, admin_passwo
     if apps:
         try:
             AdminModel = apps.get_model('identity', 'ServerAdmin')
-            is_legacy = True
         except LookupError:
             AdminModel = apps.get_model('identity', 'TenantUser')
-            is_legacy = False
     else:
         from identity.models import TenantUser as AdminModel
-        is_legacy = False
 
     # Server Admin
     target_email = admin_email or DEFAULT_ADMIN_EMAIL

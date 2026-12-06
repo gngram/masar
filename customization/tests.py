@@ -234,7 +234,8 @@ class CustomizationTests(TestCase):
         # 1. Verify default assembly group stage exists
         build_stage = PipelineStage.objects.filter(production_unit=self.pu, stage_key='MAIN_ASSEMBLY').first() or PipelineStage.objects.filter(production_unit=self.pu, stage_key='BUILD').first()
         self.assertIsNotNone(build_stage)
-        self.assertEqual(build_stage.assembly_type, 'BUILD_UNIT')
+        self.assertEqual(build_stage.unit_category, 'COMPOSITE_UNIT')
+        self.assertEqual(build_stage.assembly_type, 'COMPOSITE_UNIT')
 
         # Create child sub-assembly under build_stage
         sub_stage = PipelineStage.objects.create(
@@ -273,7 +274,7 @@ class CustomizationTests(TestCase):
 
     def test_stage_reordering_endpoint(self):
         from identity.models import PipelineStage
-        stages = list(PipelineStage.objects.filter(production_unit=self.pu, parent_stage_key='', is_subassembly=False).order_by('sequence_num'))
+        stages = list(PipelineStage.objects.filter(production_unit=self.pu, parent_stage_key='', is_subassembly=False).order_by('sequence_num', 'id'))
         self.assertGreaterEqual(len(stages), 2)
 
         first_stage = stages[0]
@@ -295,10 +296,10 @@ class CustomizationTests(TestCase):
         self.assertEqual(first_stage.sequence_num, orig_second_seq)
 
     def test_parent_unit_cannot_have_inputs_or_outputs(self):
-        """High-level group units are purely containers of grouped units and MUST NOT define any input, output, or property tracking specs."""
-        expected_msg = "High-level group units are purely containers of grouped units (e.g. Inventory, Sub-Assemblies) and cannot define inputs, outputs, or property tracking specifications. All specs must be defined in the constituent units."
+        """Composite Units are containers that coordinate Subunits and MUST NOT define any input, output, or property tracking specs."""
+        expected_msg = "Composite Units are containers that coordinate Subunits and cannot define inputs, outputs, or property tracking specifications. All specs must be defined in their constituent Subunits or Standalone Units."
 
-        # 1. Attempt creating a GROUP unit with bom_inputs -> must fail 400
+        # 1. Attempt creating a COMPOSITE_UNIT (via legacy PARENT alias) with bom_inputs -> must fail 400
         res_fail_inputs = self.client.post('/api/v1/settings/stages', {
             'pu_id': str(self.pu.id),
             'stage_key': 'PARENT_STATION_A',
@@ -309,18 +310,18 @@ class CustomizationTests(TestCase):
         self.assertEqual(res_fail_inputs.status_code, 400)
         self.assertIn(expected_msg, res_fail_inputs.json()['error'])
 
-        # 2. Attempt creating a GROUP unit with output_items -> must fail 400
+        # 2. Attempt creating a COMPOSITE_UNIT with output_items -> must fail 400
         res_fail_outputs = self.client.post('/api/v1/settings/stages', {
             'pu_id': str(self.pu.id),
             'stage_key': 'PARENT_STATION_B',
             'name': 'Parent Station B',
-            'unit_category': 'GROUP',
-            'output_items': [{'item_code': 'OUT-01', 'name': 'Subassy'}]
+            'unit_category': 'COMPOSITE_UNIT',
+            'output_items': [{'item_code': 'OUT-01', 'name': 'Subunit Output'}]
         }, content_type='application/json')
         self.assertEqual(res_fail_outputs.status_code, 400)
         self.assertIn(expected_msg, res_fail_outputs.json()['error'])
 
-        # 3. Attempt creating a GROUP unit with assigned_parameters -> must fail 400
+        # 3. Attempt creating a COMPOSITE_UNIT (via legacy GROUP alias) with assigned_parameters -> must fail 400
         res_fail_params = self.client.post('/api/v1/settings/stages', {
             'pu_id': str(self.pu.id),
             'stage_key': 'PARENT_STATION_C',
@@ -331,37 +332,40 @@ class CustomizationTests(TestCase):
         self.assertEqual(res_fail_params.status_code, 400)
         self.assertIn(expected_msg, res_fail_params.json()['error'])
 
-        # 4. Attempt creating a GROUP unit with custom_fields -> must fail 400
+        # 4. Attempt creating a COMPOSITE_UNIT with custom_fields -> must fail 400
         res_fail_fields = self.client.post('/api/v1/settings/stages', {
             'pu_id': str(self.pu.id),
             'stage_key': 'PARENT_STATION_D',
             'name': 'Parent Station D',
-            'unit_category': 'PARENT',
+            'unit_category': 'COMPOSITE_UNIT',
             'custom_fields': [{'field_name': 'lot_id'}]
         }, content_type='application/json')
         self.assertEqual(res_fail_fields.status_code, 400)
         self.assertIn(expected_msg, res_fail_fields.json()['error'])
 
-        # 5. Create a valid GROUP unit with empty specs -> must succeed 201
+        # 5. Create a valid COMPOSITE_UNIT with empty specs -> must succeed 201
         res_success = self.client.post('/api/v1/settings/stages', {
             'pu_id': str(self.pu.id),
-            'stage_key': 'GROUP_STATION_VALID',
-            'name': 'Group Station Valid',
-            'unit_category': 'GROUP',
+            'stage_key': 'COMPOSITE_STATION_VALID',
+            'name': 'Composite Station Valid',
+            'unit_category': 'COMPOSITE_UNIT',
             'bom_inputs': [],
             'output_items': [],
             'assigned_parameters': []
         }, content_type='application/json')
         self.assertEqual(res_success.status_code, 201)
         data = res_success.json()['data']
-        self.assertEqual(data['unit_category'], 'GROUP')
-        self.assertTrue(data['is_group_unit'])
+        self.assertEqual(data['unit_category'], 'COMPOSITE_UNIT')
+        self.assertTrue(data['is_composite_unit'])
+        self.assertTrue(data['is_group_unit'])  # backward-compatible alias
+        self.assertFalse(data['is_standalone_unit'])
+        self.assertFalse(data['is_subunit'])
         self.assertEqual(len(data['bom_inputs']), 0)
         self.assertEqual(len(data['output_items']), 0)
         self.assertEqual(len(data['assigned_parameters']), 0)
         self.assertEqual(data['enabled_widgets'], {})
 
-        # 6. Attempt updating existing GROUP unit to add inputs -> must fail 400
+        # 6. Attempt updating existing COMPOSITE_UNIT to add inputs -> must fail 400
         stage_id = data['id']
         res_fail_update_inputs = self.client.put(f'/api/v1/settings/stages/{stage_id}', {
             'bom_inputs': [{'component_id': 'COMP-01', 'name': 'Diode', 'quantity': 1}]
@@ -369,20 +373,20 @@ class CustomizationTests(TestCase):
         self.assertEqual(res_fail_update_inputs.status_code, 400)
         self.assertIn(expected_msg, res_fail_update_inputs.json()['error'])
 
-        # 7. Attempt updating existing GROUP unit to add assigned_parameters -> must fail 400
+        # 7. Attempt updating existing COMPOSITE_UNIT to add assigned_parameters -> must fail 400
         res_fail_update_params = self.client.put(f'/api/v1/settings/stages/{stage_id}', {
             'assigned_parameters': ['serial_number']
         }, content_type='application/json')
         self.assertEqual(res_fail_update_params.status_code, 400)
         self.assertIn(expected_msg, res_fail_update_params.json()['error'])
 
-        # 8. StageParametersView: GET on group unit returns empty lists; POST fails 400
-        res_get_params = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/stages/GROUP_STATION_VALID/parameters')
+        # 8. StageParametersView: GET on Composite Unit returns empty lists; POST fails 400
+        res_get_params = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/stages/COMPOSITE_STATION_VALID/parameters')
         self.assertEqual(res_get_params.status_code, 200)
         self.assertEqual(res_get_params.json()['parameters'], [])
 
         res_post_params = self.client.post(
-            f'/api/v1/auth/production-units/{self.pu.id}/stages/GROUP_STATION_VALID/parameters',
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/COMPOSITE_STATION_VALID/parameters',
             {'parameter_keys': ['serial_number']},
             content_type='application/json'
         )
@@ -390,12 +394,12 @@ class CustomizationTests(TestCase):
         self.assertIn("do not track property specifications", res_post_params.json()['error'])
 
     def test_child_unit_and_widgets_configuration(self):
-        """Units define actual work: inputs, outputs, and widgets. They can have a parent group or be standalone."""
+        """Subunits and Standalone Units define actual work: inputs, outputs, and widgets."""
         from identity.models import PipelineStage
         parent_stage = PipelineStage.objects.filter(production_unit=self.pu, stage_key='SUBASSEMBLY').first() or PipelineStage.objects.filter(production_unit=self.pu, stage_key='BUILD').first()
         self.assertIsNotNone(parent_stage)
 
-        # 1. Create a unit under parent_stage with inputs, outputs, and widgets (sub-unit)
+        # 1. Create a SUBUNIT under parent_stage with inputs, outputs, and widgets
         widgets_payload = {
             "tag_printer": {"enabled": True, "label_size": "standard_sticker", "include_qr": True},
             "auto_tag_generator": {"enabled": True, "prefix": "LSR-", "digits": 6, "include_date": True},
@@ -404,31 +408,36 @@ class CustomizationTests(TestCase):
         res_child = self.client.post('/api/v1/settings/stages', {
             'pu_id': str(self.pu.id),
             'stage_key': 'BUILD_LASER_CORE',
-            'name': 'Laser Core Assembly',
-            'unit_category': 'UNIT',
+            'name': 'Laser Core Subunit',
+            'unit_category': 'SUBUNIT',
             'parent_stage_key': parent_stage.stage_key,
             'bom_inputs': [{'component_id': 'DIODE-01', 'name': '1550nm CW Laser Diode', 'quantity': 2, 'unit': 'pcs'}],
-            'output_items': [{'item_code': 'CORE-SUB-01', 'name': 'Laser Core Subassembly', 'unit': 'pcs'}],
+            'output_items': [{'item_code': 'CORE-SUB-01', 'name': 'Laser Core Module', 'unit': 'pcs'}],
             'enabled_widgets': widgets_payload
         }, content_type='application/json')
         self.assertEqual(res_child.status_code, 201)
         child_data = res_child.json()['data']
-        self.assertEqual(child_data['unit_category'], 'UNIT')
+        self.assertEqual(child_data['unit_category'], 'SUBUNIT')
         self.assertEqual(child_data['parent_stage_key'], parent_stage.stage_key)
-        self.assertTrue(child_data['is_subassembly'])
         self.assertTrue(child_data['is_subunit'])
+        self.assertTrue(child_data['is_subassembly'])  # backward-compatible alias
+        self.assertFalse(child_data['is_standalone_unit'])
         self.assertFalse(child_data['is_standalone'])
+        self.assertFalse(child_data['is_composite_unit'])
         self.assertEqual(len(child_data['bom_inputs']), 1)
         self.assertEqual(len(child_data['output_items']), 1)
         self.assertTrue(child_data['enabled_widgets']['auto_tag_generator']['enabled'])
         self.assertEqual(child_data['enabled_widgets']['auto_tag_generator']['prefix'], 'LSR-')
 
-        # 2. Create a standalone UNIT (parent_stage_key = '')
+        # Verify parent Composite Unit coordinates this Subunit via get_subunits()
+        self.assertIn('BUILD_LASER_CORE', list(parent_stage.get_subunits().values_list('stage_key', flat=True)))
+
+        # 2. Create a STANDALONE_UNIT (parent_stage_key = '')
         res_standalone = self.client.post('/api/v1/settings/stages', {
             'pu_id': str(self.pu.id),
             'stage_key': 'FIBER_FUSION',
             'name': 'Fiber Fusion Splicing',
-            'unit_category': 'UNIT',
+            'unit_category': 'STANDALONE_UNIT',
             'parent_stage_key': '',
             'bom_inputs': [{'component_id': 'FIBER-01', 'name': 'SMF-28 Fiber', 'quantity': 10, 'unit': 'm'}],
             'output_items': [{'item_code': 'FIBER-HARNESS', 'name': 'Fiber Harness', 'unit': 'pcs'}],
@@ -436,11 +445,13 @@ class CustomizationTests(TestCase):
         }, content_type='application/json')
         self.assertEqual(res_standalone.status_code, 201)
         standalone_data = res_standalone.json()['data']
-        self.assertEqual(standalone_data['unit_category'], 'UNIT')
+        self.assertEqual(standalone_data['unit_category'], 'STANDALONE_UNIT')
         self.assertEqual(standalone_data['parent_stage_key'], '')
-        self.assertFalse(standalone_data['is_subassembly'])
+        self.assertTrue(standalone_data['is_standalone_unit'])
         self.assertTrue(standalone_data['is_standalone'])
         self.assertFalse(standalone_data['is_subunit'])
+        self.assertFalse(standalone_data['is_subassembly'])
+        self.assertFalse(standalone_data['is_composite_unit'])
         self.assertEqual(len(standalone_data['bom_inputs']), 1)
         self.assertEqual(len(standalone_data['output_items']), 1)
 
@@ -450,66 +461,81 @@ class CustomizationTests(TestCase):
         returned_stages = stages_res.json()['stages']
         child_stage_api = next((s for s in returned_stages if s['stage_key'] == 'BUILD_LASER_CORE'), None)
         self.assertIsNotNone(child_stage_api)
-        self.assertEqual(child_stage_api['unit_category'], 'UNIT')
+        self.assertEqual(child_stage_api['unit_category'], 'SUBUNIT')
+        self.assertTrue(child_stage_api['is_subunit'])
         self.assertEqual(child_stage_api['parent_stage_key'], parent_stage.stage_key)
         self.assertIn('auto_tag_generator', child_stage_api['enabled_widgets'])
 
-        # 4. Updating a stage with inputs to GROUP must automatically wipe its inputs and outputs
-        res_to_parent = self.client.put(f'/api/v1/settings/stages/{standalone_data["id"]}', {
+        # 4. Test both /subunits and legacy /sub-assemblies endpoints return the subunit
+        subunits_res = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/subunits')
+        self.assertEqual(subunits_res.status_code, 200)
+        self.assertIn('subunits', subunits_res.json())
+        self.assertIn('sub_assemblies', subunits_res.json())
+
+        # 5. Updating a Standalone Unit to COMPOSITE_UNIT (including via legacy GROUP alias) wipes its specs
+        res_to_composite = self.client.put(f'/api/v1/settings/stages/{standalone_data["id"]}', {
             'unit_category': 'GROUP',
-            'name': 'Fiber Fusion Group'
+            'name': 'Fiber Fusion Composite Unit'
         }, content_type='application/json')
-        self.assertEqual(res_to_parent.status_code, 200)
-        parent_updated = res_to_parent.json()['data']
-        self.assertEqual(parent_updated['unit_category'], 'GROUP')
-        self.assertTrue(parent_updated['is_group_unit'])
-        self.assertEqual(len(parent_updated['bom_inputs']), 0)
-        self.assertEqual(len(parent_updated['output_items']), 0)
-        self.assertEqual(parent_updated['enabled_widgets'], {})
+        self.assertEqual(res_to_composite.status_code, 200)
+        composite_updated = res_to_composite.json()['data']
+        self.assertEqual(composite_updated['unit_category'], 'COMPOSITE_UNIT')
+        self.assertTrue(composite_updated['is_composite_unit'])
+        self.assertTrue(composite_updated['is_group_unit'])
+        self.assertEqual(len(composite_updated['bom_inputs']), 0)
+        self.assertEqual(len(composite_updated['output_items']), 0)
+        self.assertEqual(composite_updated['enabled_widgets'], {})
 
     def test_itp_default_configuration_groups_and_units(self):
-        """Verify the 4 groups and 12 units provisioned according to the ITP reference table."""
+        """Verify the 4 Composite Units, 8 Subunits, and 4 Standalone Units provisioned according to the ITP reference table."""
         from identity.models import PipelineStage
         stages = list(PipelineStage.objects.filter(production_unit=self.pu))
         stage_keys = {s.stage_key: s for s in stages}
 
-        # 1. Verify 4 Groups
-        expected_groups = ['INCOMING_INSPECTION', 'SUBASSEMBLY', 'MAIN_ASSEMBLY', 'PRODUCTION_TEST']
-        for g_key in expected_groups:
-            self.assertIn(g_key, stage_keys, f"Group {g_key} must exist in default stages")
-            grp = stage_keys[g_key]
-            self.assertEqual(grp.unit_category, 'GROUP')
-            self.assertEqual(grp.parent_stage_key, '')
-            self.assertEqual(len(grp.bom_inputs or []), 0)
-            self.assertEqual(len(grp.output_items or []), 0)
-            self.assertEqual(len(grp.assigned_parameters or []), 0)
-            self.assertEqual(grp.enabled_widgets, {})
+        # 1. Verify 4 Composite Units
+        expected_composites = ['INCOMING_INSPECTION', 'SUBASSEMBLY', 'MAIN_ASSEMBLY', 'PRODUCTION_TEST']
+        for c_key in expected_composites:
+            self.assertIn(c_key, stage_keys, f"Composite Unit {c_key} must exist in default stages")
+            comp = stage_keys[c_key]
+            self.assertEqual(comp.unit_category, 'COMPOSITE_UNIT')
+            self.assertTrue(comp.is_composite_unit)
+            self.assertEqual(comp.parent_stage_key, '')
+            self.assertEqual(len(comp.bom_inputs or []), 0)
+            self.assertEqual(len(comp.output_items or []), 0)
+            self.assertEqual(len(comp.assigned_parameters or []), 0)
+            self.assertEqual(comp.enabled_widgets, {})
 
-        # 2. Verify 12 Units (ITP-01 to ITP-12)
-        for i in range(1, 13):
-            unit_key = f"ITP-{i:02d}"
-            self.assertIn(unit_key, stage_keys, f"Unit {unit_key} must exist in default stages")
+        # 2. Verify 8 Subunits and their parent Composite Unit relationships
+        expected_subunits = {
+            'ITP-01': 'INCOMING_INSPECTION',
+            'ITP-02': 'INCOMING_INSPECTION',
+            'ITP-03': 'INCOMING_INSPECTION',
+            'ITP-05': 'SUBASSEMBLY',
+            'ITP-06': 'MAIN_ASSEMBLY',
+            'ITP-08': 'PRODUCTION_TEST',
+            'ITP-09': 'PRODUCTION_TEST',
+            'ITP-10': 'PRODUCTION_TEST',
+        }
+        for unit_key, parent_key in expected_subunits.items():
+            self.assertIn(unit_key, stage_keys, f"Subunit {unit_key} must exist in default stages")
             unit = stage_keys[unit_key]
-            self.assertEqual(unit.unit_category, 'UNIT')
+            self.assertEqual(unit.unit_category, 'SUBUNIT')
+            self.assertTrue(unit.is_subunit)
+            self.assertEqual(unit.parent_stage_key, parent_key)
             self.assertTrue(unit.enabled_widgets.get('tag_printer', {}).get('enabled'))
             self.assertTrue(unit.enabled_widgets.get('auto_tag_generator', {}).get('enabled'))
             self.assertTrue(unit.enabled_widgets.get('tag_scanner', {}).get('enabled'))
 
-        # 3. Verify Constituent Sub-Units Parent Relationships
-        self.assertEqual(stage_keys['ITP-01'].parent_stage_key, 'INCOMING_INSPECTION')
-        self.assertEqual(stage_keys['ITP-02'].parent_stage_key, 'INCOMING_INSPECTION')
-        self.assertEqual(stage_keys['ITP-03'].parent_stage_key, 'INCOMING_INSPECTION')
-        self.assertEqual(stage_keys['ITP-05'].parent_stage_key, 'SUBASSEMBLY')
-        self.assertEqual(stage_keys['ITP-06'].parent_stage_key, 'MAIN_ASSEMBLY')
-        self.assertEqual(stage_keys['ITP-08'].parent_stage_key, 'PRODUCTION_TEST')
-        self.assertEqual(stage_keys['ITP-09'].parent_stage_key, 'PRODUCTION_TEST')
-        self.assertEqual(stage_keys['ITP-10'].parent_stage_key, 'PRODUCTION_TEST')
-
-        # 4. Verify Standalone Units (Parent is None/empty)
-        self.assertEqual(stage_keys['ITP-04'].parent_stage_key, '')
-        self.assertEqual(stage_keys['ITP-07'].parent_stage_key, '')
-        self.assertEqual(stage_keys['ITP-11'].parent_stage_key, '')
-        self.assertEqual(stage_keys['ITP-12'].parent_stage_key, '')
+        # 3. Verify 4 Standalone Units (Parent is empty)
+        for unit_key in ['ITP-04', 'ITP-07', 'ITP-11', 'ITP-12']:
+            self.assertIn(unit_key, stage_keys, f"Standalone Unit {unit_key} must exist in default stages")
+            unit = stage_keys[unit_key]
+            self.assertEqual(unit.unit_category, 'STANDALONE_UNIT')
+            self.assertTrue(unit.is_standalone_unit)
+            self.assertEqual(unit.parent_stage_key, '')
+            self.assertTrue(unit.enabled_widgets.get('tag_printer', {}).get('enabled'))
+            self.assertTrue(unit.enabled_widgets.get('auto_tag_generator', {}).get('enabled'))
+            self.assertTrue(unit.enabled_widgets.get('tag_scanner', {}).get('enabled'))
 
 
 
@@ -545,3 +571,145 @@ class CustomizationTests(TestCase):
         finally:
             settings.DATA_DIR = orig_data_dir
             shutil.rmtree(temp_dir, ignore_errors=True)
+
+    def test_subunit_ordering_direction_and_explicit_ids(self):
+        """Verify Subunits within a Composite Unit can be reordered via direction (including sequence ties) or explicit ordered_ids."""
+        from identity.models import PipelineStage
+
+        comp_a = PipelineStage.objects.create(
+            production_unit=self.pu,
+            stage_key='COMP_REORDER_A',
+            name='Composite A',
+            sequence_num=50,
+            unit_category='COMPOSITE_UNIT',
+            assembly_type='COMPOSITE_UNIT',
+        )
+        comp_b = PipelineStage.objects.create(
+            production_unit=self.pu,
+            stage_key='COMP_REORDER_B',
+            name='Composite B',
+            sequence_num=51,
+            unit_category='COMPOSITE_UNIT',
+            assembly_type='COMPOSITE_UNIT',
+        )
+        # Create 3 Subunits under comp_a with identical default sequence_num=10 (regression test for ties)
+        s0 = PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='SUB_A1', name='Sub A1',
+            sequence_num=10, parent_stage_key=comp_a.stage_key,
+            unit_category='SUBUNIT', assembly_type='SUBUNIT', is_subassembly=True,
+        )
+        s1 = PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='SUB_A2', name='Sub A2',
+            sequence_num=10, parent_stage_key=comp_a.stage_key,
+            unit_category='SUBUNIT', assembly_type='SUBUNIT', is_subassembly=True,
+        )
+        s2 = PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='SUB_A3', name='Sub A3',
+            sequence_num=10, parent_stage_key=comp_a.stage_key,
+            unit_category='SUBUNIT', assembly_type='SUBUNIT', is_subassembly=True,
+        )
+        other_subunit = PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='SUB_B1', name='Sub B1',
+            sequence_num=1, parent_stage_key=comp_b.stage_key,
+            unit_category='SUBUNIT', assembly_type='SUBUNIT', is_subassembly=True,
+        )
+
+        initial_order = list(comp_a.get_subunits())
+        first_sub, second_sub, third_sub = initial_order[0], initial_order[1], initial_order[2]
+
+        # 1. Directional reorder: move first subunit down (must break ties and swap with second)
+        res_down = self.client.post('/api/v1/settings/stages/reorder', {
+            'pu_id': str(self.pu.id),
+            'stage_id': str(first_sub.id),
+            'direction': 'down',
+        }, content_type='application/json')
+        self.assertEqual(res_down.status_code, 200)
+        after_down = list(comp_a.get_subunits())
+        self.assertEqual([u.id for u in after_down], [second_sub.id, first_sub.id, third_sub.id])
+        self.assertEqual([u.sequence_num for u in after_down], [1, 2, 3])
+
+        # 2. Directional reorder: move third subunit up
+        res_up = self.client.post('/api/v1/settings/stages/reorder', {
+            'pu_id': str(self.pu.id),
+            'stage_id': str(third_sub.id),
+            'direction': 'up',
+        }, content_type='application/json')
+        self.assertEqual(res_up.status_code, 200)
+        after_up = list(comp_a.get_subunits())
+        self.assertEqual([u.id for u in after_up], [second_sub.id, third_sub.id, first_sub.id])
+        self.assertEqual([u.sequence_num for u in after_up], [1, 2, 3])
+
+        # 3. Explicit ordered_ids reorder: set exact order [s2, s0, s1]
+        res_explicit = self.client.post('/api/v1/settings/stages/reorder', {
+            'ordered_ids': [str(s2.id), str(s0.id), str(s1.id)],
+        }, content_type='application/json')
+        self.assertEqual(res_explicit.status_code, 200)
+        reordered = list(comp_a.get_subunits())
+        self.assertEqual([u.id for u in reordered], [s2.id, s0.id, s1.id])
+        self.assertEqual([u.sequence_num for u in reordered], [1, 2, 3])
+
+        # 4. Reject cross-parent ordered_ids
+        res_bad = self.client.post('/api/v1/settings/stages/reorder', {
+            'ordered_ids': [str(s0.id), str(other_subunit.id)],
+        }, content_type='application/json')
+        self.assertEqual(res_bad.status_code, 400)
+
+    def test_kitting_internal_component_id_prefix_and_mutability(self):
+        """Verify Kitting auto-generates unique widget-prefixed internal_component_id and enforces mutable_parameters."""
+        from identity.models import PipelineStage
+
+        kit_stage = PipelineStage.objects.create(
+            production_unit=self.pu,
+            stage_key='KIT_TEST',
+            name='Kitting Verification Test',
+            sequence_num=99,
+            unit_category='STANDALONE_UNIT',
+            assembly_type='STANDALONE_UNIT',
+            assigned_parameters=['internal_component_id', 'kit_completeness_check', 'storage_location'],
+            mutable_parameters=['kit_completeness_check', 'storage_location'],
+            enabled_widgets={
+                'auto_tag_generator': {'enabled': True, 'prefix': 'QKD-KIT-', 'digits': 5, 'include_date': True}
+            },
+        )
+
+        # 1. Preview next-id endpoint
+        res_next = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/stages/KIT_TEST/next-id')
+        self.assertEqual(res_next.status_code, 200)
+        next_id = res_next.json()['internal_component_id']
+        self.assertTrue(next_id.startswith('QKD-KIT-'))
+
+        # 2. Create two kitted components without supplying internal_component_id -> unique prefixed IDs
+        res1 = self.client.post(f'/api/v1/auth/production-units/{self.pu.id}/stages/KIT_TEST/products', {
+            'product_code': 'QKD-KIT-SRC',
+            'product_name': 'QKD Sender Assembly Kit',
+            'immutable_fields': {'kit_completeness_check': 'Pending', 'storage_location': 'Bay-A'},
+        }, content_type='application/json')
+        self.assertEqual(res1.status_code, 201)
+        id1 = res1.json()['internal_component_id']
+        self.assertTrue(id1.startswith('QKD-KIT-'))
+
+        res2 = self.client.post(f'/api/v1/auth/production-units/{self.pu.id}/stages/KIT_TEST/products', {
+            'product_code': 'QKD-KIT-RCV',
+            'product_name': 'QKD Receiver Assembly Kit',
+        }, content_type='application/json')
+        self.assertEqual(res2.status_code, 201)
+        id2 = res2.json()['internal_component_id']
+        self.assertTrue(id2.startswith('QKD-KIT-'))
+        self.assertNotEqual(id1, id2)
+
+        # 3. Mutability enforcement: mutable fields update, immutable internal_component_id stays locked
+        prod1_id = res1.json()['id']
+        res_put = self.client.put(f'/api/v1/auth/production-units/{self.pu.id}/stages/KIT_TEST/products/{prod1_id}', {
+            'properties': {
+                'internal_component_id': 'TAMPERED-999',
+                'kit_completeness_check': 'Pass',
+                'storage_location': 'Bay-B',
+            }
+        }, content_type='application/json')
+        self.assertEqual(res_put.status_code, 200)
+
+        res_get = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/products/{prod1_id}')
+        imm = res_get.json()['product']['immutable_fields']
+        self.assertEqual(imm['internal_component_id'], id1)
+        self.assertEqual(imm['kit_completeness_check'], 'Pass')
+        self.assertEqual(imm['storage_location'], 'Bay-B')

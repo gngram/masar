@@ -204,9 +204,9 @@ const AssemblyPage = {
       grid.innerHTML = `
         <div class="col-span-full py-16 text-center text-gray-500 bg-white rounded-2xl border border-gray-200">
           <div class="text-3xl mb-2">🎛️</div>
-          <h3 class="text-sm font-bold text-gray-800">No Sub-Assemblies Configured</h3>
+          <h3 class="text-sm font-bold text-gray-800">No Units Configured</h3>
           <p class="text-xs text-gray-500 mt-1 max-w-sm mx-auto">
-            Sub-assemblies for ${this.currentSystem} are automatically initialized upon production unit setup.
+            Units for ${this.currentSystem} are automatically initialized upon production unit setup.
           </p>
         </div>
       `;
@@ -253,13 +253,13 @@ const AssemblyPage = {
               ${st.name}
             </h3>
             <p class="text-xs text-gray-500 line-clamp-2 leading-relaxed mb-2">
-              ${st.description || 'Cleanroom sub-assembly integration step and hardware inspection.'}
+              ${st.description || 'Cleanroom unit integration stage and hardware inspection.'}
             </p>
 
             <!-- Output Product -->
             <div class="p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs flex items-center justify-between">
               <span class="text-[11px] font-semibold text-gray-700 truncate max-w-[150px]" title="${st.output_product_name || 'Output Lot'}">
-                📦 ${st.output_product_name || 'Subassembly Lot'}
+                📦 ${st.output_product_name || 'Unit Lot'}
               </span>
               <span class="font-mono text-[10px] font-bold bg-slate-200 px-1.5 py-0.5 rounded text-slate-800 shrink-0">
                 ${st.output_product_code || 'LOT'}

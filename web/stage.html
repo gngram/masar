@@ -404,7 +404,7 @@
                 </span>
               </div>
               <p class="text-xs text-amber-800 mt-0.5 max-w-xl">
-                This stage is a high-level group of units grouped together (e.g. Inventory grouping multiple intake/verification units, Sub-Assemblies grouping multiple sub-assemblies). It does not track inputs, outputs, or properties. Select a constituent unit below to perform work, track property specs, or print/scan tags.
+                This stage is a Composite Unit coordinating constituent Subunits. It does not track inputs, outputs, or properties directly. Select a constituent unit below to perform work, track property specs, or print/scan tags.
               </p>
             </div>
           </div>
@@ -539,6 +539,15 @@
             </button>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- Strict Read-Only Notice Banner (shown when user is NOT assigned to work in this unit) -->
+    <div id="stage-readonly-banner" class="hidden mb-6 p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start space-x-3 shadow-xs">
+      <span class="text-lg">🔒</span>
+      <div class="text-xs leading-relaxed">
+        <div class="font-extrabold text-amber-950">Read-Only View — Unit Not Assigned to Your Account</div>
+        <div class="text-amber-800 mt-0.5">You can inspect the finished products list, recorded parameters, and component BoM in this unit, but only users assigned to this unit can reserve components, add products, or edit records.</div>
       </div>
     </div>
 
@@ -799,7 +808,7 @@
   <!-- MODAL: ADD STAGE PRODUCT (ADMINS ONLY)                         -->
   <!-- ============================================================= -->
   <div id="modal-add-stage-product" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-xl w-full shadow-2xl p-6 border border-gray-100 max-h-[92vh] overflow-y-auto">
+    <div class="bg-white rounded-2xl max-w-2xl w-full shadow-2xl p-6 border border-gray-100 max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between mb-2">
         <h3 class="text-base font-bold text-gray-900 flex items-center space-x-2">
           <span>📦</span><span>Add Product to Stage Registry</span>
@@ -807,32 +816,83 @@
         <button onclick="StagePage.closeModals()" class="text-gray-400 hover:text-gray-600 text-lg font-bold">✕</button>
       </div>
       <p class="text-xs text-gray-500 mb-4 pb-2 border-b border-gray-100">
-        Register a new product lot for <strong id="modal-product-stage-name" class="text-gray-800">Stage</strong> with serial number, quantity, storage, manufacturer, and custom properties.
+        Select an input component for <strong id="modal-product-stage-name" class="text-gray-800">Stage</strong>, fill the required entries, and save it as an output of this unit.
       </p>
 
-      <form onsubmit="StagePage.submitAddProduct(event)" class="space-y-4">
-        <!-- Multi-Output Production Mode (when unit has defined outputs) -->
-        <div id="newprod-multi-outputs-section" class="hidden space-y-3">
-          <div class="flex items-center justify-between">
-            <label class="block text-xs font-bold text-gray-800">Unit Defined Outputs</label>
-            <span class="text-[10px] text-gray-500">Enter quantity for one or more outputs to produce:</span>
+      <!-- STEP 1: Select Input Component (Filterable by Name / Code / SN) -->
+      <div id="newprod-input-picker-section" class="space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center space-x-2">
+            <span class="w-5 h-5 rounded-full bg-indigo-600 text-white text-[10px] font-bold flex items-center justify-center">1</span>
+            <label class="text-xs font-bold text-gray-800">Select Input Component</label>
           </div>
-          <div id="newprod-multi-outputs-container" class="space-y-2 max-h-60 overflow-y-auto border border-gray-200 rounded-xl p-3 bg-slate-50/50">
-            <!-- Populated dynamically with output item rows and quantity inputs -->
-          </div>
+          <span id="newprod-input-source-badge" class="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+            Loading inputs...
+          </span>
         </div>
 
-        <!-- Single Product Fallback Mode (when unit has no defined outputs) -->
-        <div id="newprod-single-output-section" class="space-y-4">
+        <div class="relative">
+          <span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">🔍</span>
+          <input type="text" id="newprod-input-filter"
+                 oninput="StagePage.filterAddProductInputs(this.value)"
+                 placeholder="Filter input components by name, code, or serial number..."
+                 class="w-full pl-8 pr-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
+        </div>
+
+        <div id="newprod-input-list" class="max-h-72 overflow-y-auto border border-gray-200 rounded-xl divide-y divide-gray-100 bg-slate-50/40">
+          <!-- Populated dynamically with BoM components or previous stage outputs -->
+        </div>
+
+        <div class="flex items-center justify-between pt-2 border-t border-gray-100 gap-2">
+          <span id="newprod-input-count" class="text-[11px] text-gray-500"></span>
+          <div class="flex items-center space-x-2">
+            <button type="button" onclick="StagePage.closeModals()" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-600 hover:bg-gray-50">Cancel</button>
+            <button type="button" id="btn-newprod-continue-reserved" onclick="StagePage.proceedWithSelectedInputs()"
+                    class="hidden px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white rounded-lg text-xs font-bold shadow-sm transition-colors">
+              Continue with Selected (0) →
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 2: Fill Stage Entries & Save as Unit Output -->
+      <form id="newprod-entry-form" onsubmit="StagePage.submitAddProduct(event)" class="hidden space-y-4">
+        <!-- Selected Input Banner -->
+        <div class="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 flex items-start justify-between gap-3">
+          <div class="min-w-0 flex-1">
+            <div class="text-[10px] uppercase tracking-wider font-bold text-indigo-600 mb-1" id="newprod-selected-input-origin">Selected Input Component</div>
+            <div class="flex items-center space-x-2 flex-wrap gap-y-1">
+              <span id="newprod-selected-input-code" class="px-2 py-0.5 rounded font-mono font-bold bg-white text-indigo-800 border border-indigo-200 text-[10px]"></span>
+              <span id="newprod-selected-input-name" class="text-xs font-bold text-gray-900 truncate"></span>
+              <span id="newprod-selected-input-sn" class="hidden px-2 py-0.5 rounded font-mono bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px]"></span>
+            </div>
+            <div id="newprod-selected-bom-chips" class="hidden mt-2 flex flex-wrap gap-1.5"></div>
+          </div>
+          <button type="button" onclick="StagePage.clearSelectedAddProductInput()"
+                  class="shrink-0 px-2.5 py-1.5 text-[11px] font-semibold bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-100 rounded-lg transition-colors">
+            ← Change Input
+          </button>
+        </div>
+
+        <!-- Optional Stage Output Selector (shown when stage defines explicit assembly/kit outputs) -->
+        <div id="newprod-output-choice-section" class="hidden p-3 rounded-xl bg-purple-50/50 border border-purple-200 space-y-2">
+          <label class="block text-xs font-bold text-purple-900" for="newprod-output-choice">Output Product to Record</label>
+          <select id="newprod-output-choice" onchange="StagePage.onAddProductOutputChoiceChange(this.value)"
+                  class="w-full px-3 py-2 text-xs border border-purple-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-purple-500">
+          </select>
+        </div>
+
+        <!-- Product Identity Fields -->
+        <div id="newprod-single-output-section" class="space-y-3">
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
-              <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-name">Product Name *</label>
-              <input type="text" id="newprod-name" placeholder="e.g. Cryopump Compressor Unit"
+              <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-name">Output Product Name *</label>
+              <input type="text" id="newprod-name" placeholder="e.g. SPD Detector"
                      class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
             </div>
             <div>
-              <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-code">Product Code *</label>
-              <input type="text" id="newprod-code" placeholder="e.g. MAT-PO-CRYOPUMP"
+              <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-code">Output Product Code *</label>
+              <input type="text" id="newprod-code" placeholder="e.g. QKD-OPT-SPD"
                      class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg font-mono uppercase focus:outline-none focus:ring-2 focus:ring-indigo-500">
             </div>
           </div>
@@ -840,7 +900,7 @@
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
               <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-serial">Serial / Lot Number</label>
-              <input type="text" id="newprod-serial" placeholder="Auto if blank"
+              <input type="text" id="newprod-serial" placeholder="Auto-generated if blank"
                      class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg font-mono uppercase focus:outline-none focus:ring-2 focus:ring-indigo-500">
             </div>
             <div>
@@ -865,6 +925,17 @@
           </div>
         </div>
 
+        <!-- Stage Assigned Properties (from TrackingParameters) -->
+        <div id="newprod-assigned-params-section" class="hidden pt-3 border-t border-gray-100">
+          <div class="flex items-center justify-between mb-2">
+            <label class="block text-[11px] font-bold text-indigo-800 uppercase tracking-wider">Stage Properties to Record</label>
+            <span class="text-[10px] text-gray-400">Saved with this unit's output</span>
+          </div>
+          <div id="newprod-assigned-params-container" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <!-- Dynamically populated based on StagePage.assignedParameters -->
+          </div>
+        </div>
+
         <!-- Dynamic Custom Fields Container -->
         <div id="newprod-dynamic-fields-section" class="hidden pt-3 border-t border-gray-100">
           <label class="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-2">Stage Dynamic Custom Fields</label>
@@ -875,7 +946,7 @@
 
         <div class="flex items-center justify-end space-x-2 pt-4 border-t border-gray-100">
           <button type="button" onclick="StagePage.closeModals()" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-600 hover:bg-gray-50">Cancel</button>
-          <button type="submit" id="btn-save-newprod" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-sm">Record Production</button>
+          <button type="submit" id="btn-save-newprod" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-sm">Save & Record Output</button>
         </div>
       </form>
     </div>
@@ -1064,7 +1135,7 @@
         </div>
 
         <div class="p-3 bg-blue-50/70 border border-blue-200 rounded-xl text-blue-900 text-[11px] leading-relaxed">
-          <span class="font-bold">Next Flow Step:</span> Once received, this batch will appear in the <strong>Inspect Unit</strong>, where it will be categorized as traceable/non-traceable and serialized with unique unit serial numbers.
+          <span class="font-bold">Next Flow Stage:</span> Once received, this batch will appear in the <strong>Inspect Unit</strong>, where it will be categorized as traceable/non-traceable and serialized with unique unit serial numbers.
         </div>
 
         <div class="flex items-center justify-end space-x-2 pt-3 border-t border-gray-100">
@@ -1645,9 +1716,9 @@
     </div>
   </footer>
 
-  <script src="js/api.js"></script>
-  <script src="js/layout.js"></script>
-  <script src="js/app.js"></script>
-  <script src="js/stage.js"></script>
+  <script src="js/api.js?v=20261206d"></script>
+  <script src="js/layout.js?v=20261206d"></script>
+  <script src="js/app.js?v=20261206b"></script>
+  <script src="js/stage.js?v=20261206b"></script>
 </body>
 </html>

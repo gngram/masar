@@ -1,4 +1,0 @@
-Django>=5.2.9,<6.0
-djangorestframework
-django-cors-headers
-bcrypt

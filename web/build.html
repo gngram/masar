@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Build Unit: Sub-Assemblies Flow - Masar Manufacturing</title>
+  <title>Composite Unit: Units Flow - Masar Manufacturing</title>
   <link rel="icon" type="image/svg+xml" href="assets/masar-logo.svg">
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="css/style.css">
@@ -76,7 +76,7 @@
       <a href="pipeline.html" class="hover:text-indigo-600 font-medium">Pipeline Stages</a>
       <span>/</span>
       <span id="breadcrumb-build-stage" class="font-semibold text-amber-700 uppercase tracking-wider text-[11px]">
-        Unit 4: Build (Sub-Assemblies)
+        Composite Unit: Build (Subunits)
       </span>
     </div>
 
@@ -89,13 +89,13 @@
           </div>
           <div>
             <div class="flex items-center space-x-3 mb-1">
-              <h1 id="hero-build-title" class="text-xl font-bold tracking-tight">Build Unit: Sub-Assemblies & Integration</h1>
+              <h1 id="hero-build-title" class="text-xl font-bold tracking-tight">Composite Unit: Subunits & Integration</h1>
               <span id="hero-build-code-badge" class="px-2.5 py-0.5 rounded font-mono text-xs font-bold bg-amber-400/20 text-amber-300 border border-amber-400/30">
                 BUILD
               </span>
             </div>
             <p id="hero-build-description" class="text-xs text-gray-300 max-w-3xl leading-relaxed">
-              Define, customize, and navigate modular sub-assemblies. Each sub-assembly defines its Bill of Materials (BoM) sourcing components from outside procurement (Store & Kit) or outputs of earlier sub-assemblies, carries forward tracked parameters, and generates output products.
+              Define, customize, and navigate modular Subunits within this Composite Unit. Each Subunit defines its Bill of Materials (BoM) sourcing components from outside procurement or outputs of earlier Subunits, carries forward tracked parameters, and generates output products.
             </p>
           </div>
         </div>
@@ -104,12 +104,12 @@
           <!-- Admin Only Actions -->
           <button id="btn-admin-customize-build" onclick="BuildPage.openCustomizeBuildStage()"
                   class="hidden px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg font-bold shadow-sm transition-all flex items-center space-x-1.5 border border-gray-600"
-                  title="Customize Top-Level Build Unit (Naming, Coding, Reordering)">
-            <span>✏️</span><span>Customize Top-Level Build Unit</span>
+                  title="Customize Composite Unit (Naming, Coding, Reordering)">
+            <span>✏️</span><span>Customize Composite Unit</span>
           </button>
           <button id="btn-admin-add-sub" onclick="BuildPage.openAddSubAssemblyModal()"
                   class="hidden px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg font-bold shadow-sm transition-all flex items-center space-x-1.5">
-            <span>+</span><span>Add Sub-Assembly</span>
+            <span>+</span><span>Add Subunit</span>
           </button>
           <button id="btn-admin-params-catalog" onclick="BuildPage.openParamsCatalogModal()"
                   class="hidden px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold shadow-sm transition-all flex items-center space-x-1.5">
@@ -117,7 +117,7 @@
           </button>
           <a href="pipeline.html"
              class="px-3.5 py-2 bg-white text-gray-900 hover:bg-gray-100 rounded-lg font-bold shadow-sm transition-all flex items-center space-x-1.5">
-            <span>←</span><span>Pipeline Units</span>
+            <span>←</span><span>System Units</span>
           </a>
         </div>
       </div>
@@ -125,7 +125,7 @@
       <!-- Quick Metrics Bar -->
       <div class="mt-6 pt-4 border-t border-gray-800 grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
         <div>
-          <span class="text-gray-400 block text-[10px] uppercase font-bold">Sub-Assemblies</span>
+          <span class="text-gray-400 block text-[10px] uppercase font-bold">Subunits</span>
           <span id="metric-subassembly-count" class="text-lg font-black text-amber-300">--</span>
         </div>
         <div>
@@ -143,19 +143,19 @@
       </div>
     </div>
 
-    <!-- Sub-Assemblies Explorer Cards Grid (4 Columns) -->
+    <!-- Subunits Explorer Cards Grid (4 Columns) -->
     <div class="mb-4 flex items-center justify-between">
       <div class="flex items-center space-x-2">
         <span class="text-xl">⚙️</span>
         <h2 class="text-sm font-extrabold uppercase tracking-wider text-gray-900">
-          Sub-Assemblies Execution Chain
+          Subunits Execution Chain
         </h2>
         <span id="badge-total-subassemblies" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-200">
-          0 Stages
+          0 Subunits
         </span>
       </div>
       <div class="text-xs text-gray-500 font-medium">
-        Click any sub-assembly card to open its dedicated execution station & parameter entry.
+        Click any Subunit card to open its dedicated execution station & parameter entry.
       </div>
     </div>
 
@@ -165,13 +165,13 @@
   </main>
 
   <!-- ============================================================== -->
-  <!-- MODAL: ADD / EDIT SUB-ASSEMBLY (ADMIN ONLY)                    -->
+  <!-- MODAL: ADD / EDIT SUBUNIT (ADMIN ONLY)                         -->
   <!-- ============================================================== -->
   <div id="modal-subassembly" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-xl w-full shadow-2xl p-6 border border-gray-100 max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between mb-3 pb-3 border-b border-gray-100">
         <h3 id="modal-subassembly-title" class="text-base font-bold text-gray-900 flex items-center space-x-2">
-          <span>⚙️</span><span>Add Sub-Assembly</span>
+          <span>⚙️</span><span>Add Subunit</span>
         </h3>
         <button onclick="BuildPage.closeSubAssemblyModal()" class="text-gray-400 hover:text-gray-700 text-sm font-bold">✕</button>
       </div>
@@ -180,8 +180,8 @@
         <input type="hidden" id="sub-edit-key" value="">
 
         <div>
-          <label class="block font-bold text-gray-700 mb-1">Sub-Assembly Name <span class="text-rose-500">*</span></label>
-          <input type="text" id="sub-name" required placeholder="e.g. Optical Engine Sub-Assembly"
+          <label class="block font-bold text-gray-700 mb-1">Unit Name <span class="text-rose-500">*</span></label>
+          <input type="text" id="sub-name" required placeholder="e.g. Optical Engine Unit"
                  class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500">
         </div>
 
@@ -230,7 +230,7 @@
           </button>
           <button type="submit"
                   class="px-5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg font-bold shadow-sm">
-            Save Sub-Assembly
+            Save Unit
           </button>
         </div>
       </form>
@@ -247,7 +247,7 @@
           <h3 class="text-base font-bold text-gray-900 flex items-center space-x-2">
             <span>📦</span><span>Configure Bill of Materials (BoM)</span>
           </h3>
-          <p id="modal-bom-sub-name" class="text-xs text-gray-500 mt-0.5">Sub-Assembly: --</p>
+          <p id="modal-bom-sub-name" class="text-xs text-gray-500 mt-0.5">Unit: --</p>
         </div>
         <button onclick="BuildPage.closeBomModal()" class="text-gray-400 hover:text-gray-700 text-sm font-bold">✕</button>
       </div>
@@ -264,7 +264,7 @@
             <select id="bom-source-type" onchange="BuildPage.onBomSourceTypeChange()"
                     class="w-full px-3 py-2 border border-gray-300 rounded-lg font-semibold bg-white">
               <option value="procured">📥 Externally Procured Part (Store & Kit)</option>
-              <option value="subassembly_output">⚙️ Upstream Sub-Assembly Output</option>
+              <option value="subassembly_output">⚙️ Upstream Unit Output</option>
             </select>
           </div>
 
@@ -351,7 +351,7 @@
       </div>
 
       <div class="text-xs text-gray-600 mb-4 bg-amber-50 p-3 rounded-xl border border-amber-200">
-        Select which parameters from the 15-parameter global catalog must be verified or measured during this sub-assembly. These values will be carried forward continuously into subsequent stages.
+        Select which parameters from the 15-parameter global catalog must be verified or measured during this unit. These values will be carried forward continuously into subsequent stages.
       </div>
 
       <div id="params-checkbox-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs max-h-80 overflow-y-auto p-1">
@@ -420,8 +420,8 @@
   <div id="toast-container" class="fixed bottom-6 right-6 z-50 space-y-2"></div>
 
   <!-- Scripts -->
-  <script src="js/api.js"></script>
-  <script src="js/layout.js"></script>
+  <script src="js/api.js?v=20261206d"></script>
+  <script src="js/layout.js?v=20261206d"></script>
   <script src="js/build.js"></script>
   <script>
     document.addEventListener('DOMContentLoaded', () => {

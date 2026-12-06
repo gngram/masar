@@ -111,6 +111,34 @@ const StagePage = {
            (typeof AuthState !== 'undefined' && AuthState.isServerAdmin && AuthState.isServerAdmin());
   },
 
+  canWorkInCurrentStage: function() {
+    if (this.isAdmin()) return true;
+    if (typeof this.canWorkFromBackend === 'boolean') {
+      return this.canWorkFromBackend;
+    }
+    const user = (typeof AuthState !== 'undefined' && AuthState.getUser) ? AuthState.getUser() : null;
+    if (!user || !Array.isArray(user.roles) || !this.currentStage) return false;
+    const puIdNorm = String((this.currentPU && this.currentPU.id) || '').toLowerCase().trim();
+    const stageUpper = String(this.currentStage.stage_key || '').toUpperCase().trim();
+    const normStage = stageUpper.replace(/_/g, '-');
+    const parentUpper = String(this.currentStage.parent_stage_key || '').toUpperCase().trim();
+    const normParent = parentUpper.replace(/_/g, '-');
+
+    for (const r of user.roles) {
+      if (!r) continue;
+      const rPuId = typeof r === 'object' ? String(r.production_unit_id || '').toLowerCase().trim() : '';
+      if (rPuId && puIdNorm && rPuId !== puIdNorm) continue;
+      const roleStr = typeof r === 'string' ? r : (r.role || '');
+      const rUpper = roleStr.toUpperCase().trim();
+      if (rUpper === 'PU_ADMIN' || rUpper === 'SERVER_ADMIN' || rUpper === 'SERVER_SUPER_ADMIN') return true;
+      const unitPart = roleStr.includes(':') ? roleStr.split(':').slice(1).join(':').toUpperCase().trim() : rUpper;
+      const normUnit = unitPart.replace(/_/g, '-');
+      if (unitPart === stageUpper || normUnit === normStage) return true;
+      if (parentUpper && (unitPart === parentUpper || normUnit === normParent)) return true;
+    }
+    return false;
+  },
+
   loadStageData: async function() {
     try {
       const [stagesResp, usersResp, prodsResp, procResp, paramsResp] = await Promise.all([
@@ -124,6 +152,7 @@ const StagePage = {
       this.stages = (stagesResp.stages || []).sort((a, b) => (a.sequence_num || 0) - (b.sequence_num || 0));
       this.users = usersResp.users || [];
       this.finishedProducts = prodsResp.products || [];
+      this.canWorkFromBackend = (typeof prodsResp.can_work === 'boolean') ? prodsResp.can_work : undefined;
       this.procuredComponents = procResp.components || [];
       this.assignedParameters = paramsResp.parameters || [];
 
@@ -138,21 +167,32 @@ const StagePage = {
       const widgetsSection = document.getElementById('section-operational-widgets-deck');
       const regEl = document.getElementById('section-stage-products-registry');
       const wsEl = document.getElementById('section-receive-workspace');
+      const readonlyBanner = document.getElementById('stage-readonly-banner');
+      const canWork = this.canWorkInCurrentStage();
 
-      if (this.currentStage.unit_category === 'GROUP' || this.currentStage.unit_category === 'PARENT' || this.currentStage.is_group_unit) {
+      if (this.currentStage.is_composite_unit || this.currentStage.unit_category === 'COMPOSITE_UNIT' || this.currentStage.unit_category === 'GROUP' || this.currentStage.unit_category === 'PARENT' || this.currentStage.is_group_unit) {
         if (parentSection) parentSection.classList.remove('hidden');
         if (widgetsSection) widgetsSection.classList.add('hidden');
         if (regEl) regEl.classList.add('hidden');
         if (wsEl) wsEl.classList.add('hidden');
+        if (readonlyBanner) readonlyBanner.classList.add('hidden');
         this.renderParentStageView();
       } else {
         if (parentSection) parentSection.classList.add('hidden');
+        if (readonlyBanner) {
+          if (canWork) readonlyBanner.classList.add('hidden');
+          else readonlyBanner.classList.remove('hidden');
+        }
         if (widgetsSection) {
-          widgetsSection.classList.remove('hidden');
-          this.initWidgetsDeck();
+          if (canWork) {
+            widgetsSection.classList.remove('hidden');
+            this.initWidgetsDeck();
+          } else {
+            widgetsSection.classList.add('hidden');
+          }
         }
 
-        if (this.currentStageKey === 'RECEIVE') {
+        if (this.currentStageKey === 'RECEIVE' && canWork) {
           if (regEl) regEl.classList.add('hidden');
           await ReceiveWorkspace.init(this.currentPU, this.currentStage);
         } else {
@@ -187,12 +227,12 @@ const StagePage = {
     const heroName = document.getElementById('stage-hero-name');
     if (heroName) {
       let badgeHtml = '';
-      if (st.unit_category === 'GROUP' || st.unit_category === 'PARENT' || st.is_group_unit) {
-        badgeHtml = ` <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/40">🏛️ GROUP</span>`;
-      } else if (st.parent_stage_key) {
+      if (st.is_composite_unit || st.unit_category === 'COMPOSITE_UNIT' || st.unit_category === 'GROUP' || st.unit_category === 'PARENT' || st.is_group_unit) {
+        badgeHtml = ` <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/40">🏛️ COMPOSITE UNIT</span>`;
+      } else if (st.is_subunit || st.unit_category === 'SUBUNIT' || st.parent_stage_key) {
         const parentStage = (this.stages || []).find(s => s.stage_key === st.parent_stage_key);
         const parentLabel = parentStage ? parentStage.name : st.parent_stage_key;
-        badgeHtml = ` <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/20 text-purple-300 border border-purple-400/40">🧩 SUB-UNIT IN ${parentLabel.toUpperCase()}</span>`;
+        badgeHtml = ` <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/20 text-purple-300 border border-purple-400/40">🧩 SUBUNIT IN ${parentLabel.toUpperCase()}</span>`;
       } else {
         badgeHtml = ` <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-500/20 text-blue-300 border border-blue-400/40">⚙️ STANDALONE UNIT</span>`;
       }
@@ -256,57 +296,72 @@ const StagePage = {
   openBoMModal: async function(productId) {
     try {
       const resp = await AuthAPI.getFinishedProductBoM(this.currentPU.id, productId);
-      const prod = resp.product;
-      const bom = resp.bom || [];
+      const prod = (resp.product && typeof resp.product === 'object') ? resp.product : { product_name: resp.product || 'Component', product_code: '', serial_number: '' };
+      const bom = resp.bom || resp.bom_components || [];
 
       const modalTitle = document.getElementById('bom-modal-title');
       const modalSerial = document.getElementById('bom-modal-serial');
       const immContainer = document.getElementById('bom-modal-immutable-fields');
       const compContainer = document.getElementById('bom-modal-components-list');
 
-      if (modalTitle) modalTitle.textContent = `${prod.product_name} (${prod.product_code})`;
-      if (modalSerial) modalSerial.textContent = `SERIAL: ${prod.serial_number}`;
+      if (modalTitle) modalTitle.textContent = `${prod.product_name || 'Component'}${prod.product_code ? ` (${prod.product_code})` : ''}`;
+      if (modalSerial) modalSerial.textContent = `SERIAL: ${prod.serial_number || 'N/A'}${prod.stage_name ? ` • ${prod.stage_name}` : ''}`;
 
       // Immutable Fields
       if (immContainer) {
         const imm = prod.immutable_fields || {};
-        const entries = Object.entries(imm);
+        const entries = Object.entries(imm).filter(([k, v]) => v !== '' && v !== null && v !== undefined && !k.startsWith('source_'));
         if (entries.length === 0) {
           immContainer.innerHTML = `<span class="col-span-2 text-gray-400 italic">No custom immutable attributes recorded.</span>`;
         } else {
           immContainer.innerHTML = entries.map(([k, v]) => `
             <div class="p-2 bg-white rounded border border-gray-200">
-              <span class="text-gray-500 font-bold block text-[10px]">${k.replace(/_/g, ' ')}:</span>
-              <span class="font-mono text-gray-900 font-bold text-xs">${v}</span>
+              <span class="text-gray-500 font-bold block text-[10px]">${this._escapeHtml(k.replace(/_/g, ' '))}:</span>
+              <span class="font-mono text-gray-900 font-bold text-xs">${this._escapeHtml(v)}</span>
             </div>
           `).join('');
         }
       }
 
-      // BoM Component list
+      // Recursive Multi-Level BoM Component Tree
+      const renderBomNodes = (nodes, depth = 0) => {
+        return nodes.map((item, idx) => {
+          const children = Array.isArray(item.children) ? item.children : [];
+          const indentStyle = depth > 0 ? `margin-left: ${Math.min(depth, 4) * 18}px; border-left: 2px solid #c7d2fe;` : '';
+          const snVal = item.allocated_serial_number || item.serial_number || '';
+          const srcLabel = item.source_stage_name || item.source_stage_key || 'Master BoM';
+          const compName = item.component_name || item.name || item.item_code || 'Component';
+          return `
+            <div style="${indentStyle}" class="${depth > 0 ? 'pl-3 bg-indigo-50/20' : 'bg-white'}">
+              <div class="p-3 hover:bg-slate-50 transition-colors flex items-center justify-between gap-2">
+                <div class="flex items-center space-x-3 min-w-0">
+                  <div class="w-6 h-6 ${depth === 0 ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-purple-50 text-purple-700 border-purple-200'} font-mono font-bold text-[10px] flex items-center justify-center rounded border shrink-0">
+                    ${depth === 0 ? idx + 1 : '↳'}
+                  </div>
+                  <div class="min-w-0">
+                    <span class="font-bold text-gray-900 text-xs block truncate">${this._escapeHtml(compName)}</span>
+                    <span class="font-mono text-gray-500 block text-[10px]">
+                      Code: ${this._escapeHtml(item.item_code || 'N/A')} • Source: ${this._escapeHtml(srcLabel)} • Qty: ${this._escapeHtml(item.quantity || '1')}
+                    </span>
+                  </div>
+                </div>
+                <div class="text-right shrink-0">
+                  <span class="text-[9px] text-gray-500 uppercase font-bold block">Allocated Serial</span>
+                  <span class="font-mono font-bold text-[11px] ${snVal ? 'text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200' : 'text-gray-400 italic'}">
+                    ${this._escapeHtml(snVal || 'Unserialized')}
+                  </span>
+                </div>
+              </div>
+              ${children.length > 0 ? `<div class="divide-y divide-indigo-100/60 border-t border-indigo-100/60">${renderBomNodes(children, depth + 1)}</div>` : ''}
+            </div>`;
+        }).join('');
+      };
+
       if (compContainer) {
         if (bom.length === 0) {
-          compContainer.innerHTML = `<div class="p-4 text-center text-gray-400 italic">No sub-components assembled into this finished product.</div>`;
+          compContainer.innerHTML = `<div class="p-4 text-center text-gray-400 italic text-xs">No sub-components attached to this product's BoM.</div>`;
         } else {
-          compContainer.innerHTML = bom.map((item, idx) => `
-            <div class="p-3 bg-white hover:bg-slate-50 transition-colors flex items-center justify-between">
-              <div class="flex items-center space-x-3">
-                <div class="w-7 h-7 bg-indigo-50 text-indigo-700 font-mono font-bold text-xs flex items-center justify-center rounded border border-indigo-200">
-                  ${idx + 1}
-                </div>
-                <div>
-                  <span class="font-bold text-gray-900 text-xs">${item.component_name}</span>
-                  <span class="font-mono text-gray-500 block text-[10px]">Code: ${item.item_code} | Source: ${item.source_stage_key || 'Inventory'}</span>
-                </div>
-              </div>
-              <div class="text-right">
-                <span class="text-[10px] text-gray-500 uppercase font-bold block">Allocated Serial</span>
-                <span class="font-mono font-bold text-xs ${item.allocated_serial_number ? 'text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200' : 'text-gray-400 italic'}">
-                  ${item.allocated_serial_number || 'Unserialized'}
-                </span>
-              </div>
-            </div>
-          `).join('');
+          compContainer.innerHTML = renderBomNodes(bom, 0);
         }
       }
 
@@ -667,11 +722,12 @@ const StagePage = {
     const st = this.currentStage;
     const products = this.finishedProducts || [];
     const isAdmin = this.isAdmin();
+    const canWork = this.canWorkInCurrentStage();
     const stageKey = (this.currentStageKey || '').toUpperCase();
 
-    // Allow all operators on manufacturing/assembly stages to add finished products
+    // Strictly restrict Add Product / Receive Material to users assigned to this unit
     if (btnAddProd) {
-      if (stageKey !== 'RECEIVE') btnAddProd.classList.remove('hidden');
+      if (canWork && stageKey !== 'RECEIVE') btnAddProd.classList.remove('hidden');
       else btnAddProd.classList.add('hidden');
     }
     if (btnAddField) {
@@ -681,7 +737,7 @@ const StagePage = {
 
     // Receive Material Button visibility
     if (btnReceiveMat) {
-      if (stageKey === 'RECEIVE') {
+      if (canWork && stageKey === 'RECEIVE') {
         btnReceiveMat.classList.remove('hidden');
       } else {
         btnReceiveMat.classList.add('hidden');
@@ -897,9 +953,13 @@ const StagePage = {
 
       const isFaulty = p.inspection_status === 'FAULTY' || p.status === 'REJECTED';
       const isPending = p.status === 'PENDING_INSPECTION' || p.inspection_status === 'PENDING';
+      const isReserved = p.status === 'RESERVED';
+      const bomCount = typeof p.bom_count === 'number' ? p.bom_count : ((p.bom_components || []).length);
 
-      let statusBadge = `<span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">✅ OK</span>`;
-      if (isFaulty) {
+      let statusBadge = `<span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">✅ AVAILABLE</span>`;
+      if (isReserved) {
+        statusBadge = `<span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-purple-100 text-purple-900 border border-purple-300" title="Reserved for ${this._escapeHtml(p.reserved_for_stage || 'downstream unit')}">🔒 RESERVED (${this._escapeHtml(p.reserved_by_name || p.reserved_by || 'User')})</span>`;
+      } else if (isFaulty) {
         statusBadge = `<span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">❌ FAULTY</span>`;
       } else if (isPending) {
         statusBadge = `<span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">⏳ PENDING INSPECTION</span>`;
@@ -970,7 +1030,7 @@ const StagePage = {
             <div class="text-[10px] text-gray-400 mt-0.5">${dateStr}</div>
           </td>
           <td class="py-2.5 px-3 text-right space-x-1 whitespace-nowrap">
-            ${stageKey === 'VERIFY' || stageKey === 'VERIFY_STORE' || stageKey === 'INSPECT' || isPending ? `
+            ${canWork ? (stageKey === 'VERIFY' || stageKey === 'VERIFY_STORE' || stageKey === 'INSPECT' || isPending ? `
               <button onclick="StagePage.openInspectActionModal('${p.id}')"
                       class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold transition-all inline-flex items-center space-x-1 shadow-sm"
                       title="Perform Quality Inspection & Categorize Traceability">
@@ -982,8 +1042,8 @@ const StagePage = {
                       title="Perform Quality Inspection & Parameter Entry">
                 <span>🔍</span><span>Inspect</span>
               </button>
-            `}
-            ${isAdmin ? `
+            `) : ''}
+            ${canWork ? `
               <button onclick="StagePage.openEditProductPropertiesModal('${p.id}')"
                       class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded text-xs font-bold transition-all inline-flex items-center space-x-1"
                       title="Edit mutable properties">
@@ -991,8 +1051,9 @@ const StagePage = {
               </button>
             ` : ''}
             <button onclick="StagePage.openBoMModal('${p.id}')"
-                    class="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded text-xs font-bold transition-all inline-flex items-center space-x-1">
-              <span>🧬</span><span>BoM</span>
+                    class="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded text-xs font-bold transition-all inline-flex items-center space-x-1"
+                    title="View full component Bill of Materials">
+              <span>🧬</span><span>BoM${bomCount > 0 ? ` (${bomCount})` : ''}</span>
             </button>
           </td>
         </tr>
@@ -1273,21 +1334,6 @@ const StagePage = {
     if (modal) modal.classList.remove('hidden');
   },
 
-  onInspectVerdictChange: function() {
-    const radios = document.getElementsByName('inspect-verdict');
-    let verdict = 'OK';
-    radios.forEach(r => { if (r.checked) verdict = r.value; });
-
-    const defectGroup = document.getElementById('inspect-defect-reason-group');
-    if (defectGroup) {
-      if (verdict === 'FAULTY') {
-        defectGroup.classList.remove('hidden');
-      } else {
-        defectGroup.classList.add('hidden');
-      }
-    }
-  },
-
   submitInspectAction: async function(event) {
     if (event) event.preventDefault();
     const prodId = document.getElementById('inspect-product-id').value;
@@ -1448,11 +1494,382 @@ const StagePage = {
     if (modal) modal.classList.remove('hidden');
   },
 
-  openAddProductModal: function() {
+  _escapeHtml: function(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  },
+
+  openAddProductModal: async function() {
+    if (!this.canWorkInCurrentStage()) {
+      showToast('Read-only access: you are not assigned to work in this unit.', 'error');
+      return;
+    }
     const nameEl = document.getElementById('modal-product-stage-name');
     if (nameEl && this.currentStage) nameEl.textContent = this.currentStage.name;
 
-    // Reset base inputs
+    this.availableInputItems = [];
+    this.availableInputSource = 'BOM';
+    this.previousStagesInfo = [];
+    this.selectedInputItem = null;
+    this.selectedInputItems = [];
+    this.selectedReservedIds = new Set();
+
+    const pickerSec = document.getElementById('newprod-input-picker-section');
+    const entryForm = document.getElementById('newprod-entry-form');
+    const filterInp = document.getElementById('newprod-input-filter');
+    const listEl = document.getElementById('newprod-input-list');
+    const badgeEl = document.getElementById('newprod-input-source-badge');
+    const countEl = document.getElementById('newprod-input-count');
+    const continueBtn = document.getElementById('btn-newprod-continue-reserved');
+
+    if (pickerSec) pickerSec.classList.remove('hidden');
+    if (entryForm) entryForm.classList.add('hidden');
+    if (filterInp) filterInp.value = '';
+    if (continueBtn) continueBtn.classList.add('hidden');
+    if (badgeEl) {
+      badgeEl.textContent = 'Loading inputs...';
+      badgeEl.className = 'text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200';
+    }
+    if (listEl) {
+      listEl.innerHTML = `<div class="p-6 text-center text-xs text-gray-400">Loading available input components...</div>`;
+    }
+    if (countEl) countEl.textContent = '';
+
+    const modal = document.getElementById('modal-add-stage-product');
+    if (modal) modal.classList.remove('hidden');
+
+    await this._loadAvailableInputsIntoModal('');
+    if (filterInp) setTimeout(() => filterInp.focus(), 50);
+  },
+
+  _loadAvailableInputsIntoModal: async function(currentFilter) {
+    const listEl = document.getElementById('newprod-input-list');
+    const badgeEl = document.getElementById('newprod-input-source-badge');
+    try {
+      const resp = (typeof AuthAPI !== 'undefined' && typeof AuthAPI.getStageAvailableInputs === 'function')
+        ? await AuthAPI.getStageAvailableInputs(this.currentPU.id, this.currentStageKey)
+        : await apiFetch(`/auth/production-units/${this.currentPU.id}/stages/${encodeURIComponent(this.currentStageKey)}/available-inputs`);
+      this.availableInputItems = Array.isArray(resp.items) ? resp.items : [];
+      this.availableInputSource = resp.input_source || 'BOM';
+      this.previousStagesInfo = Array.isArray(resp.source_stages)
+        ? resp.source_stages
+        : (Array.isArray(resp.previous_stages) ? resp.previous_stages : []);
+
+      // Keep only still-valid reserved selections
+      const myReservedIds = new Set(
+        this.availableInputItems.filter(it => it.reserved_by_me).map(it => it.id)
+      );
+      this.selectedReservedIds = new Set(
+        Array.from(this.selectedReservedIds || []).filter(id => myReservedIds.has(id))
+      );
+
+      if (badgeEl) {
+        if (this.availableInputSource === 'PREVIOUS_STAGE') {
+          const prevNames = this.previousStagesInfo.map(s => s.name).join(', ') || 'Source Unit';
+          badgeEl.textContent = `Inputs from Source Unit(s): ${prevNames}`;
+          badgeEl.className = 'text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200';
+        } else {
+          badgeEl.textContent = 'Master BoM (First Operational Unit)';
+          badgeEl.className = 'text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200';
+        }
+      }
+
+      this.renderAddProductInputList(currentFilter || '');
+    } catch (err) {
+      console.error('Failed to load available inputs:', err);
+      if (listEl) {
+        listEl.innerHTML = `<div class="p-5 text-center text-xs text-red-600">Failed to load input components: ${this._escapeHtml(err.message)}</div>`;
+      }
+    }
+  },
+
+  reserveInputComponent: async function(productId) {
+    try {
+      const fn = (typeof AuthAPI !== 'undefined' && AuthAPI.reserveStageComponent)
+        ? AuthAPI.reserveStageComponent(this.currentPU.id, this.currentStageKey, productId)
+        : apiFetch(`/auth/production-units/${this.currentPU.id}/stages/${encodeURIComponent(this.currentStageKey)}/reserve/${productId}`, { method: 'POST' });
+      const res = await fn;
+      showToast(res.message || 'Component reserved and assigned to you', 'success');
+      if (!this.selectedReservedIds) this.selectedReservedIds = new Set();
+      this.selectedReservedIds.add(productId);
+      const q = document.getElementById('newprod-input-filter')?.value || '';
+      await this._loadAvailableInputsIntoModal(q);
+    } catch (err) {
+      showToast('Reserve failed: ' + err.message, 'error');
+    }
+  },
+
+  releaseInputComponent: async function(productId) {
+    try {
+      const fn = (typeof AuthAPI !== 'undefined' && AuthAPI.releaseStageComponent)
+        ? AuthAPI.releaseStageComponent(this.currentPU.id, this.currentStageKey, productId)
+        : apiFetch(`/auth/production-units/${this.currentPU.id}/stages/${encodeURIComponent(this.currentStageKey)}/release/${productId}`, { method: 'POST' });
+      const res = await fn;
+      showToast(res.message || 'Reservation released', 'info');
+      if (this.selectedReservedIds) this.selectedReservedIds.delete(productId);
+      const q = document.getElementById('newprod-input-filter')?.value || '';
+      await this._loadAvailableInputsIntoModal(q);
+    } catch (err) {
+      showToast('Release failed: ' + err.message, 'error');
+    }
+  },
+
+  toggleReservedInputSelection: function(productId, isChecked) {
+    if (!this.selectedReservedIds) this.selectedReservedIds = new Set();
+    if (isChecked) this.selectedReservedIds.add(productId);
+    else this.selectedReservedIds.delete(productId);
+    this._updateContinueReservedButton();
+  },
+
+  _updateContinueReservedButton: function() {
+    const continueBtn = document.getElementById('btn-newprod-continue-reserved');
+    if (!continueBtn) return;
+    if (this.availableInputSource !== 'PREVIOUS_STAGE') {
+      continueBtn.classList.add('hidden');
+      return;
+    }
+    const count = this.selectedReservedIds ? this.selectedReservedIds.size : 0;
+    continueBtn.classList.remove('hidden');
+    continueBtn.disabled = count === 0;
+    continueBtn.textContent = `Continue with Selected (${count}) →`;
+  },
+
+  proceedWithSelectedInputs: async function() {
+    const selectedIds = Array.from(this.selectedReservedIds || []);
+    if (selectedIds.length === 0) {
+      showToast('Please reserve and select at least one input component first.', 'error');
+      return;
+    }
+    const chosenItems = (this.availableInputItems || []).filter(it => selectedIds.includes(it.id));
+    if (chosenItems.length === 0) return;
+    this.selectedInputItems = chosenItems;
+    const primaryIdx = (this.availableInputItems || []).indexOf(chosenItems[0]);
+    await this.selectAddProductInput(primaryIdx, chosenItems);
+  },
+
+  filterAddProductInputs: function(query) {
+    this.renderAddProductInputList(query || '');
+  },
+
+  renderAddProductInputList: function(query) {
+    const listEl = document.getElementById('newprod-input-list');
+    const countEl = document.getElementById('newprod-input-count');
+    if (!listEl) return;
+
+    const q = String(query || '').trim().toLowerCase();
+    const allItems = this.availableInputItems || [];
+    const filtered = q
+      ? allItems.filter(it => {
+          const hay = `${it.name || ''} ${it.item_code || ''} ${it.serial_number || ''} ${it.internal_component_id || ''} ${it.category || ''} ${it.stage_name || ''} ${it.reserved_by_name || ''}`.toLowerCase();
+          return hay.includes(q);
+        })
+      : allItems;
+
+    if (countEl) {
+      countEl.textContent = `Showing ${filtered.length} of ${allItems.length} component(s)`;
+    }
+    this._updateContinueReservedButton();
+
+    if (allItems.length === 0) {
+      if (this.availableInputSource === 'PREVIOUS_STAGE') {
+        const prevNames = (this.previousStagesInfo || []).map(s => s.name).join(', ') || 'source unit';
+        listEl.innerHTML = `
+          <div class="p-6 text-center space-y-1.5">
+            <div class="text-2xl">📭</div>
+            <div class="text-xs font-bold text-gray-700">No unconsumed outputs available from ${this._escapeHtml(prevNames)}</div>
+            <div class="text-[11px] text-gray-500">Complete and save items in <strong>${this._escapeHtml(prevNames)}</strong> first so they can be reserved here.</div>
+          </div>`;
+      } else {
+        listEl.innerHTML = `<div class="p-6 text-center text-xs text-gray-500">No input components found in the Master BoM.</div>`;
+      }
+      return;
+    }
+
+    if (filtered.length === 0) {
+      listEl.innerHTML = `<div class="p-6 text-center text-xs text-gray-500">No input components match "<strong>${this._escapeHtml(query)}</strong>".</div>`;
+      return;
+    }
+
+    listEl.innerHTML = filtered.map(item => {
+      const origIdx = allItems.indexOf(item);
+      const isPrev = item.source_type === 'PREVIOUS_STAGE';
+      const snBadge = item.serial_number
+        ? `<span class="px-1.5 py-0.5 rounded font-mono bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px]">SN: ${this._escapeHtml(item.serial_number)}</span>`
+        : '';
+
+      if (!isPrev) {
+        // First operational unit: Master BoM 1-click selection
+        const subMeta = `${this._escapeHtml(item.category || 'Component')} • Unit: ${this._escapeHtml(item.unit || 'pcs')}${item.manufacturer ? ' • ' + this._escapeHtml(item.manufacturer) : ''}`;
+        return `
+          <button type="button" onclick="StagePage.selectAddProductInput(${origIdx})"
+                  class="w-full text-left px-3.5 py-2.5 hover:bg-indigo-50/70 transition-colors flex items-center justify-between gap-3 bg-white">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center space-x-2 flex-wrap gap-y-1">
+                <span class="px-2 py-0.5 rounded font-mono font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px]">
+                  ${this._escapeHtml(item.item_code || 'N/A')}
+                </span>
+                <span class="font-bold text-gray-900 text-xs truncate">${this._escapeHtml(item.name || item.item_code)}</span>
+              </div>
+              <div class="text-[10px] text-gray-500 mt-0.5 truncate">${subMeta}</div>
+            </div>
+            <span class="shrink-0 text-xs font-bold text-indigo-600">Select →</span>
+          </button>`;
+      }
+
+      // Downstream unit: Reserve -> Assigned to User -> Select 1 or multiple for BoM
+      const isReserved = item.status === 'RESERVED';
+      const isMine = Boolean(item.reserved_by_me);
+      const isChecked = isMine && this.selectedReservedIds && this.selectedReservedIds.has(item.id);
+      const subMeta = `From ${this._escapeHtml(item.stage_name || item.stage_key)} • Status: ${this._escapeHtml(item.status || 'AVAILABLE')}`;
+
+      let rightControls = '';
+      if (!isReserved) {
+        rightControls = `
+          <button type="button" onclick="StagePage.reserveInputComponent('${item.id}')"
+                  class="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold shadow-xs transition-colors">
+            🔒 Reserve
+          </button>`;
+      } else if (isMine) {
+        rightControls = `
+          <div class="flex items-center space-x-2">
+            <span class="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200 text-[10px] font-bold">✓ Reserved by You</span>
+            <button type="button" onclick="StagePage.releaseInputComponent('${item.id}')"
+                    class="px-2 py-1 text-[10px] font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200 rounded-lg transition-colors">
+              Release
+            </button>
+          </div>`;
+      } else {
+        rightControls = `
+          <span class="px-2.5 py-1 rounded-lg bg-gray-100 text-gray-500 border border-gray-200 text-[10px] font-bold">
+            🔒 Reserved by ${this._escapeHtml(item.reserved_by_name || item.reserved_by || 'Another User')}
+          </span>`;
+      }
+
+      return `
+        <div class="px-3.5 py-2.5 flex items-center justify-between gap-3 ${isMine ? 'bg-purple-50/40' : (isReserved ? 'bg-gray-50/70 opacity-75' : 'bg-white hover:bg-slate-50')} transition-colors">
+          <div class="flex items-center space-x-2.5 min-w-0 flex-1">
+            ${isMine ? `
+              <input type="checkbox" ${isChecked ? 'checked' : ''}
+                     onchange="StagePage.toggleReservedInputSelection('${item.id}', this.checked)"
+                     class="rounded border-purple-400 text-indigo-600 focus:ring-indigo-500 shrink-0 cursor-pointer"
+                     title="Include this reserved component in your assembly BoM">
+            ` : `<span class="w-4 shrink-0 text-center text-[11px]">${isReserved ? '🔒' : '📦'}</span>`}
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center space-x-2 flex-wrap gap-y-1">
+                <span class="px-2 py-0.5 rounded font-mono font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px]">
+                  ${this._escapeHtml(item.item_code || 'N/A')}
+                </span>
+                <span class="font-bold text-gray-900 text-xs truncate">${this._escapeHtml(item.name || item.item_code)}</span>
+                ${snBadge}
+              </div>
+              <div class="text-[10px] text-gray-500 mt-0.5 truncate">${subMeta}</div>
+            </div>
+          </div>
+          <div class="shrink-0">${rightControls}</div>
+        </div>`;
+    }).join('');
+  },
+
+  clearSelectedAddProductInput: function() {
+    this.selectedInputItem = null;
+    const pickerSec = document.getElementById('newprod-input-picker-section');
+    const entryForm = document.getElementById('newprod-entry-form');
+    const filterInp = document.getElementById('newprod-input-filter');
+    if (entryForm) entryForm.classList.add('hidden');
+    if (pickerSec) pickerSec.classList.remove('hidden');
+    this._updateContinueReservedButton();
+    if (filterInp) setTimeout(() => filterInp.focus(), 50);
+  },
+
+  selectAddProductInput: async function(itemIndex, multiItems = null) {
+    const item = (this.availableInputItems || [])[itemIndex];
+    if (!item) return;
+    this.selectedInputItem = item;
+    this.selectedInputItems = Array.isArray(multiItems) && multiItems.length > 0 ? multiItems : [item];
+
+    const pickerSec = document.getElementById('newprod-input-picker-section');
+    const entryForm = document.getElementById('newprod-entry-form');
+    if (pickerSec) pickerSec.classList.add('hidden');
+    if (entryForm) entryForm.classList.remove('hidden');
+
+    // Update Selected Input Banner
+    const originEl = document.getElementById('newprod-selected-input-origin');
+    const selCodeEl = document.getElementById('newprod-selected-input-code');
+    const selNameEl = document.getElementById('newprod-selected-input-name');
+    const selSnEl = document.getElementById('newprod-selected-input-sn');
+    const bomChipsEl = document.getElementById('newprod-selected-bom-chips');
+
+    if (originEl) {
+      if (this.selectedInputItems.length > 1) {
+        originEl.textContent = `${this.selectedInputItems.length} Reserved Input Components Attached to BoM`;
+      } else {
+        originEl.textContent = item.source_type === 'PREVIOUS_STAGE'
+          ? `Selected Reserved Input from ${item.stage_name || item.stage_key}`
+          : 'Selected Input Component (Master BoM)';
+      }
+    }
+    if (selCodeEl) selCodeEl.textContent = item.item_code || '';
+    if (selNameEl) selNameEl.textContent = this.selectedInputItems.length > 1 ? `${item.name} (+${this.selectedInputItems.length - 1} more)` : (item.name || '');
+    if (selSnEl) {
+      if (item.serial_number && this.selectedInputItems.length === 1) {
+        selSnEl.textContent = `SN: ${item.serial_number}`;
+        selSnEl.classList.remove('hidden');
+      } else {
+        selSnEl.classList.add('hidden');
+      }
+    }
+    if (bomChipsEl) {
+      if (this.selectedInputItems.length > 1) {
+        bomChipsEl.classList.remove('hidden');
+        bomChipsEl.innerHTML = this.selectedInputItems.map(it => `
+          <span class="px-2 py-0.5 rounded bg-white border border-indigo-200 text-[10px] font-mono text-indigo-800">
+            ${this._escapeHtml(it.item_code)} • ${this._escapeHtml(it.serial_number || it.name)}
+          </span>
+        `).join('');
+      } else {
+        bomChipsEl.classList.add('hidden');
+        bomChipsEl.innerHTML = '';
+      }
+    }
+
+    // Output Product Choice (for stages that define explicit outputs like assemblies/kits)
+    const outputItems = (this.currentStage && Array.isArray(this.currentStage.output_items)) ? this.currentStage.output_items : [];
+    const choiceSec = document.getElementById('newprod-output-choice-section');
+    const choiceSel = document.getElementById('newprod-output-choice');
+
+    let defaultOutName = item.name || '';
+    let defaultOutCode = item.item_code || '';
+
+    if (outputItems.length > 0 && choiceSec && choiceSel) {
+      choiceSec.classList.remove('hidden');
+      const matchingOut = outputItems.find(o => String(o.item_code || '').toUpperCase() === String(item.item_code || '').toUpperCase());
+      const optionsHtml = [
+        `<option value="__INPUT__">Keep Selected Input: ${this._escapeHtml(item.item_code)} — ${this._escapeHtml(item.name)}</option>`,
+        ...outputItems.map((o, i) => `<option value="${i}">Stage Output: ${this._escapeHtml(o.item_code)} — ${this._escapeHtml(o.name)}</option>`)
+      ].join('');
+      choiceSel.innerHTML = optionsHtml;
+
+      if (matchingOut) {
+        choiceSel.value = String(outputItems.indexOf(matchingOut));
+        defaultOutName = matchingOut.name || item.name;
+        defaultOutCode = matchingOut.item_code || item.item_code;
+      } else if (item.source_type === 'PREVIOUS_STAGE') {
+        // Default to the stage's first defined output (e.g. Sub-assembly or Kit output)
+        choiceSel.value = '0';
+        defaultOutName = outputItems[0].name || item.name;
+        defaultOutCode = outputItems[0].item_code || item.item_code;
+      } else {
+        choiceSel.value = '__INPUT__';
+      }
+    } else if (choiceSec) {
+      choiceSec.classList.add('hidden');
+    }
+
+    // Populate base fields
     const pName = document.getElementById('newprod-name');
     const pCode = document.getElementById('newprod-code');
     const pSerial = document.getElementById('newprod-serial');
@@ -1460,52 +1877,89 @@ const StagePage = {
     const pStorage = document.getElementById('newprod-storage');
     const pMfg = document.getElementById('newprod-manufacturer');
 
-    if (pName) pName.value = this.currentStage ? (this.currentStage.output_product_name || '') : '';
-    if (pCode) pCode.value = this.currentStage ? (this.currentStage.output_product_code || '') : '';
+    if (pName) pName.value = defaultOutName;
+    if (pCode) pCode.value = defaultOutCode;
     if (pSerial) pSerial.value = '';
-    if (pQty) pQty.value = '1';
-    if (pStorage) pStorage.value = '';
-    if (pMfg) pMfg.value = '';
+    if (pQty) pQty.value = item.quantity || '1';
+    if (pStorage) pStorage.value = item.storage_location || '';
+    if (pMfg) pMfg.value = item.manufacturer || '';
 
-    // Multiple outputs handling
-    const multiSec = document.getElementById('newprod-multi-outputs-section');
-    const multiContainer = document.getElementById('newprod-multi-outputs-container');
-    const singleSec = document.getElementById('newprod-single-output-section');
+    // Render Stage Assigned Properties (TrackingParameters)
+    const paramsSec = document.getElementById('newprod-assigned-params-section');
+    const paramsContainer = document.getElementById('newprod-assigned-params-container');
+    const assignedParams = Array.isArray(this.assignedParameters) ? this.assignedParameters : [];
+    const upstreamParams = (item.parameter_values && typeof item.parameter_values === 'object') ? item.parameter_values : {};
+    const upstreamImm = (item.immutable_fields && typeof item.immutable_fields === 'object') ? item.immutable_fields : {};
 
-    const outputItems = (this.currentStage && Array.isArray(this.currentStage.output_items)) ? this.currentStage.output_items : [];
+    let needsNextId = false;
+    if (paramsSec && paramsContainer) {
+      if (assignedParams.length > 0) {
+        paramsSec.classList.remove('hidden');
+        paramsContainer.innerHTML = assignedParams.map((p, idx) => {
+          const pKey = p.param_key || '';
+          const pNameLbl = p.name || pKey;
+          const unitBadge = p.unit ? ` <span class="text-[10px] text-gray-400 font-normal">(${this._escapeHtml(p.unit)})</span>` : '';
+          const critBadge = p.is_critical ? ` <span class="text-[9px] px-1 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200 font-bold">Critical</span>` : '';
 
-    if (outputItems.length > 0 && multiSec && multiContainer) {
-      multiSec.classList.remove('hidden');
-      if (singleSec) singleSec.classList.add('hidden');
+          // Carry forward value from previous stage or selected BoM component
+          let initialVal = upstreamParams[pKey] ?? upstreamImm[pKey] ?? p.default_value ?? '';
+          if (!initialVal && pKey === 'internal_pn') initialVal = item.item_code || '';
+          if (!initialVal && pKey === 'manufacturer') initialVal = item.manufacturer || '';
+          if (!initialVal && pKey === 'serial_number' && item.serial_number) initialVal = item.serial_number;
+          if (!initialVal && pKey === 'quantity') initialVal = item.quantity || '1';
+          if (!initialVal && pKey === 'storage_location') initialVal = item.storage_location || '';
+          if (pKey === 'internal_component_id' && !initialVal) needsNextId = true;
 
-      multiContainer.innerHTML = outputItems.map((item, idx) => `
-        <div class="flex items-center justify-between p-2.5 bg-white rounded-lg border border-gray-200 shadow-2xs gap-3">
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center space-x-2">
-              <span class="px-2 py-0.5 rounded font-mono font-bold bg-purple-50 text-purple-800 border border-purple-200 text-[10px]">
-                ${item.item_code}
-              </span>
-              <span class="font-bold text-gray-800 text-xs truncate" title="${item.name}">${item.name}</span>
-            </div>
-            <div class="text-[10px] text-gray-400 font-mono mt-0.5">Unit: ${item.unit || 'pcs'}</div>
-          </div>
-          <div class="flex items-center space-x-2 shrink-0">
+          const inputId = `newprod-param-${idx}`;
+          const dType = String(p.data_type || 'TEXT').toUpperCase();
+          const opts = Array.isArray(p.options) ? p.options : [];
+          let controlHtml = '';
+
+          if (opts.length > 0) {
+            const optHtml = ['<option value="">-- Select --</option>'].concat(
+              opts.map(opt => `<option value="${this._escapeHtml(opt)}" ${String(initialVal) === String(opt) ? 'selected' : ''}>${this._escapeHtml(opt)}</option>`)
+            ).join('');
+            controlHtml = `<select id="${inputId}" data-param-key="${this._escapeHtml(pKey)}" class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">${optHtml}</select>`;
+          } else if (dType === 'BOOLEAN') {
+            controlHtml = `
+              <select id="${inputId}" data-param-key="${this._escapeHtml(pKey)}" class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                <option value="">-- Select --</option>
+                <option value="Yes" ${String(initialVal).toLowerCase() === 'yes' || String(initialVal).toLowerCase() === 'true' ? 'selected' : ''}>Yes / Pass</option>
+                <option value="No" ${String(initialVal).toLowerCase() === 'no' || String(initialVal).toLowerCase() === 'false' ? 'selected' : ''}>No / Fail</option>
+              </select>`;
+          } else if (dType === 'NUMBER') {
+            controlHtml = `<input type="number" step="any" id="${inputId}" data-param-key="${this._escapeHtml(pKey)}" value="${this._escapeHtml(initialVal)}" placeholder="Enter ${this._escapeHtml(pNameLbl)}" class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">`;
+          } else if (dType === 'DATE') {
+            controlHtml = `<input type="date" id="${inputId}" data-param-key="${this._escapeHtml(pKey)}" value="${this._escapeHtml(initialVal)}" class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">`;
+          } else {
+            controlHtml = `<input type="text" id="${inputId}" data-param-key="${this._escapeHtml(pKey)}" value="${this._escapeHtml(initialVal)}" placeholder="Enter ${this._escapeHtml(pNameLbl)}" class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">`;
+          }
+
+          return `
             <div>
-              <input type="number" min="0" step="any" placeholder="Qty"
-                     class="stage-multi-output-qty w-20 px-2 py-1 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-purple-500 font-mono text-center"
-                     data-code="${item.item_code}" data-name="${item.name}" data-unit="${item.unit || 'pcs'}">
-            </div>
-            <div>
-              <input type="text" placeholder="Auto SN"
-                     class="stage-multi-output-serial w-28 px-2 py-1 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-purple-500 font-mono"
-                     data-code="${item.item_code}">
-            </div>
-          </div>
-        </div>
-      `).join('');
-    } else {
-      if (multiSec) multiSec.classList.add('hidden');
-      if (singleSec) singleSec.classList.remove('hidden');
+              <label class="block text-xs font-bold text-gray-700 mb-1" for="${inputId}">${this._escapeHtml(pNameLbl)}${unitBadge}${critBadge}</label>
+              ${controlHtml}
+            </div>`;
+        }).join('');
+      } else {
+        paramsSec.classList.add('hidden');
+        paramsContainer.innerHTML = '';
+      }
+    }
+
+    // Auto-fill widget-prefixed internal_component_id if applicable
+    if (needsNextId && AuthAPI.getStageNextComponentId) {
+      try {
+        const nextIdResp = await AuthAPI.getStageNextComponentId(this.currentPU.id, this.currentStageKey);
+        if (nextIdResp && nextIdResp.next_id) {
+          const icidInput = paramsContainer?.querySelector('[data-param-key="internal_component_id"]');
+          if (icidInput && !icidInput.value) {
+            icidInput.value = nextIdResp.next_id;
+          }
+        }
+      } catch (e) {
+        console.warn('Could not pre-fetch next component ID:', e);
+      }
     }
 
     // Render dynamic custom fields inputs
@@ -1520,8 +1974,8 @@ const StagePage = {
         dynSection.classList.remove('hidden');
         dynContainer.innerHTML = dynamicFields.map((f, i) => `
           <div>
-            <label class="block text-xs font-bold text-gray-700 mb-1" for="dynfield-${i}">${f}</label>
-            <input type="text" id="dynfield-${i}" data-field-name="${f}" placeholder="Enter ${f}"
+            <label class="block text-xs font-bold text-gray-700 mb-1" for="dynfield-${i}">${this._escapeHtml(f)}</label>
+            <input type="text" id="dynfield-${i}" data-field-name="${this._escapeHtml(f)}" placeholder="Enter ${this._escapeHtml(f)}"
                    class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
           </div>
         `).join('');
@@ -1530,19 +1984,56 @@ const StagePage = {
         dynContainer.innerHTML = '';
       }
     }
+  },
 
-    const modal = document.getElementById('modal-add-stage-product');
-    if (modal) modal.classList.remove('hidden');
+  onAddProductOutputChoiceChange: function(val) {
+    const pName = document.getElementById('newprod-name');
+    const pCode = document.getElementById('newprod-code');
+    if (!this.selectedInputItem) return;
+    if (val === '__INPUT__') {
+      if (pName) pName.value = this.selectedInputItem.name || '';
+      if (pCode) pCode.value = this.selectedInputItem.item_code || '';
+      return;
+    }
+    const outputItems = (this.currentStage && Array.isArray(this.currentStage.output_items)) ? this.currentStage.output_items : [];
+    const chosen = outputItems[parseInt(val, 10)];
+    if (chosen) {
+      if (pName) pName.value = chosen.name || '';
+      if (pCode) pCode.value = chosen.item_code || '';
+    }
   },
 
   submitAddProduct: async function(event) {
     if (event) event.preventDefault();
 
+    const name = document.getElementById('newprod-name')?.value?.trim() || '';
+    const code = (document.getElementById('newprod-code')?.value?.trim() || '').toUpperCase();
+    const serial = document.getElementById('newprod-serial')?.value?.trim() || '';
+    const qty = document.getElementById('newprod-quantity')?.value?.trim() || '1';
     const storage = document.getElementById('newprod-storage')?.value?.trim() || 'Cleanroom Storage Bay';
     const mfg = document.getElementById('newprod-manufacturer')?.value?.trim() || 'TII In-House Assembly';
 
+    if (!name || !code) {
+      showToast('Output product name and code are required', 'error');
+      return;
+    }
+
     const user = AuthState.getUser();
     const createdBy = (user && (user.full_name || user.email)) || localStorage.getItem('masar_user_full_name') || localStorage.getItem('masar_user_email') || 'Operator';
+
+    // Gather stage assigned properties
+    const parameterValues = {};
+    const paramsContainer = document.getElementById('newprod-assigned-params-container');
+    if (paramsContainer) {
+      const controls = paramsContainer.querySelectorAll('[data-param-key]');
+      controls.forEach(ctrl => {
+        const pKey = ctrl.getAttribute('data-param-key');
+        const pVal = (ctrl.value || '').trim();
+        if (pKey && pVal !== '') {
+          parameterValues[pKey] = pVal;
+        }
+      });
+    }
 
     // Gather dynamic custom fields
     const dynamicFields = {};
@@ -1558,92 +2049,66 @@ const StagePage = {
       });
     }
 
-    const multiSec = document.getElementById('newprod-multi-outputs-section');
-    const isMultiMode = multiSec && !multiSec.classList.contains('hidden');
-
-    if (isMultiMode) {
-      const qtyInputs = document.querySelectorAll('.stage-multi-output-qty');
-      const itemsToProduce = [];
-
-      qtyInputs.forEach(inp => {
-        const q = parseFloat(inp.value);
-        if (!isNaN(q) && q > 0) {
-          const code = inp.getAttribute('data-code');
-          const name = inp.getAttribute('data-name');
-          const unit = inp.getAttribute('data-unit') || 'pcs';
-          const snInp = document.querySelector(`.stage-multi-output-serial[data-code="${code}"]`);
-          const sn = (snInp && snInp.value.trim()) || `SN-${code}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-
-          itemsToProduce.push({
-            product_code: code,
-            product_name: name,
-            serial_number: sn,
-            quantity: q,
-            unit: unit,
-            immutable_fields: {
-              'Quantity': String(q),
-              'Unit': unit,
-              'Storage Location': storage,
-              'Manufacturer': mfg,
-              ...dynamicFields
-            }
-          });
-        }
-      });
-
-      if (itemsToProduce.length === 0) {
-        showToast('Please enter a quantity for at least one output product', 'error');
-        return;
-      }
-
-      try {
-        await AuthAPI.createFinishedProduct(this.currentPU.id, this.currentStageKey, {
-          items: itemsToProduce,
-          created_by: createdBy
-        });
-        this.closeModals();
-        showToast(`Produced ${itemsToProduce.length} output item(s) successfully`, 'success');
-        await this.loadFinishedProducts();
-      } catch (err) {
-        console.error('Failed to add products:', err);
-        showToast('Failed to add products: ' + err.message, 'error');
-      }
-      return;
-    }
-
-    // Single output fallback mode
-    const name = document.getElementById('newprod-name').value.trim();
-    const code = document.getElementById('newprod-code').value.trim().toUpperCase();
-    const serial = document.getElementById('newprod-serial').value.trim();
-    const qty = document.getElementById('newprod-quantity').value.trim() || '1';
-
-    if (!name || !code) {
-      showToast('Product name and code are required', 'error');
-      return;
-    }
-
     const immutable = {
       'Quantity': qty,
       'Storage Location': storage,
       'Manufacturer': mfg,
+      ...parameterValues,
       ...dynamicFields
     };
+
+    const bomComponents = [];
+    const reservedProductIds = [];
+    const selectedList = (Array.isArray(this.selectedInputItems) && this.selectedInputItems.length > 0)
+      ? this.selectedInputItems
+      : (this.selectedInputItem ? [this.selectedInputItem] : []);
+
+    selectedList.forEach((sel, idx) => {
+      if (idx === 0) {
+        immutable.source_item_code = sel.item_code || '';
+        immutable.source_item_name = sel.name || '';
+        if (sel.source_type === 'PREVIOUS_STAGE') {
+          immutable.source_product_id = sel.id;
+          immutable.source_stage_key = sel.stage_key || '';
+          if (sel.serial_number) immutable.source_serial_number = sel.serial_number;
+        }
+      }
+      if (sel.source_type === 'PREVIOUS_STAGE' && sel.id) {
+        reservedProductIds.push(sel.id);
+      }
+      bomComponents.push({
+        item_code: sel.item_code || '',
+        component_name: sel.name || '',
+        name: sel.name || '',
+        source_type: sel.source_type || 'BOM',
+        source_product_id: sel.source_type === 'PREVIOUS_STAGE' ? sel.id : null,
+        source_stage_key: sel.stage_key || '',
+        serial_number: sel.serial_number || '',
+        allocated_serial_number: sel.serial_number || '',
+        quantity: sel.quantity || qty
+      });
+    });
 
     try {
       const payload = {
         product_name: name,
         product_code: code,
         created_by: createdBy,
+        component_origin: reservedProductIds.length > 0 ? 'STAGE_OUTPUT' : 'PROCURED',
         immutable_fields: immutable,
-        bom_components: []
+        parameter_values: parameterValues,
+        bom_components: bomComponents,
+        reserved_product_ids: reservedProductIds
       };
       if (serial) {
         payload.serial_number = serial;
+      } else if (parameterValues.internal_component_id) {
+        payload.internal_component_id = parameterValues.internal_component_id;
       }
 
       await AuthAPI.createFinishedProduct(this.currentPU.id, this.currentStageKey, payload);
       this.closeModals();
-      showToast('Product added to stage registry successfully', 'success');
+      showToast(`Saved '${name}' as output of ${this.currentStage ? this.currentStage.name : this.currentStageKey}`, 'success');
       await this.loadFinishedProducts();
     } catch (err) {
       console.error('Failed to add product:', err);
@@ -1738,11 +2203,14 @@ const StagePage = {
     if (storageInput) storageInput.value = imm['Storage Location'] || imm['storage'] || imm['Storage'] || '';
     if (mfrInput) mfrInput.value = imm['Manufacturer'] || imm['manufacturer'] || imm['Manufacture'] || '';
 
-    // Render dynamic custom fields
+    // Render dynamic custom fields & stage assigned properties with mutability enforcement
     if (dynContainer) {
       const customFields = (this.currentStage && Array.isArray(this.currentStage.custom_fields)) ? this.currentStage.custom_fields : [];
+      const assignedParams = (this.currentStage && Array.isArray(this.currentStage.assigned_parameters)) ? this.currentStage.assigned_parameters : [];
+      const mutableParams = (this.currentStage && Array.isArray(this.currentStage.mutable_parameters)) ? this.currentStage.mutable_parameters : [];
       const standardKeys = ['quantity', 'storage location', 'storage', 'manufacturer', 'manufacture'];
-      const dynamicFields = customFields.filter(f => !standardKeys.includes(f.toLowerCase().trim()));
+      const combinedFields = Array.from(new Set([...customFields, ...assignedParams]));
+      const dynamicFields = combinedFields.filter(f => !standardKeys.includes(f.toLowerCase().trim()));
 
       if (dynamicFields.length === 0) {
         dynContainer.innerHTML = `<p class="col-span-2 text-[11px] text-gray-400 italic">No additional dynamic fields configured for this stage.</p>`;
@@ -1750,12 +2218,21 @@ const StagePage = {
         dynContainer.innerHTML = dynamicFields.map(field => {
           const fieldId = `editprod-field-${field.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase()}`;
           const currentVal = imm[field] || '';
+          const normField = field.toLowerCase().trim();
+          const isAlwaysImmutable = normField === 'internal_component_id' || normField === 'serial_number';
+          const isMutable = !isAlwaysImmutable && (mutableParams.length === 0 || mutableParams.includes(field) || mutableParams.includes(normField));
           return `
             <div>
-              <label class="block text-xs font-bold text-gray-700 mb-1" for="${fieldId}">${field}</label>
+              <label class="flex items-center justify-between text-xs font-bold text-gray-700 mb-1" for="${fieldId}">
+                <span>${field}</span>
+                <span class="text-[9px] font-mono px-1.5 py-0.2 rounded ${isMutable ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-slate-100 text-slate-500 border border-slate-200'}">
+                  ${isMutable ? 'Mutable' : '🔒 Immutable'}
+                </span>
+              </label>
               <input type="text" id="${fieldId}" data-field-name="${field}" value="${currentVal}"
+                     ${isMutable ? '' : 'readonly'}
                      placeholder="Enter ${field} value"
-                     class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-medium">
+                     class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-medium ${isMutable ? 'bg-white' : 'bg-slate-100 text-gray-500 cursor-not-allowed'}">
             </div>
           `;
         }).join('');
@@ -1853,7 +2330,9 @@ const StagePage = {
     const grid = document.getElementById('parent-child-units-grid');
     if (!grid) return;
 
-    const children = (this.stages || []).filter(s => s.parent_stage_key === this.currentStageKey);
+    const children = (this.stages || [])
+      .filter(s => s.parent_stage_key === this.currentStageKey)
+      .sort((a, b) => ((a.sequence_num ?? 0) - (b.sequence_num ?? 0)) || String(a.id || '').localeCompare(String(b.id || '')));
 
     if (children.length === 0) {
       grid.innerHTML = `
@@ -1894,7 +2373,7 @@ const StagePage = {
           <div>
             <div class="flex items-center justify-between mb-1.5">
               <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                Step ${child.sequence_num || '--'}: ${child.stage_key}
+                Stage ${child.sequence_num || '--'}: ${child.stage_key}
               </span>
               <span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
                 UNIT IN GROUP
@@ -1999,6 +2478,12 @@ const StagePage = {
     const displayEl = document.getElementById('widget-autotag-display');
     if (displayEl) {
       displayEl.textContent = uniqueTag;
+    }
+
+    // Auto-populate any empty internal_component_id input with the widget-prefixed unique tag
+    const icidInput = document.querySelector('input[data-field-name="internal_component_id"], #addprod-field-internal_component_id');
+    if (icidInput && !icidInput.value) {
+      icidInput.value = uniqueTag;
     }
 
     // Update printer preview
@@ -2107,7 +2592,7 @@ const StagePage = {
         </div>
         <div>
           <strong>${matchedBom.name}</strong> (${matchedBom.component_id || matchedBom.part_number || 'N/A'})
-          <span class="block text-[10px] text-emerald-700 mt-0.5">Required Quantity: ${matchedBom.quantity_required || 1} | Sub-assembly: ${matchedBom.is_subassembly ? 'Yes' : 'No'}</span>
+          <span class="block text-[10px] text-emerald-700 mt-0.5">Required Quantity: ${matchedBom.quantity_required || 1} | Unit: ${matchedBom.is_subassembly ? 'Yes' : 'No'}</span>
         </div>
       `;
       const printCode = document.getElementById('widget-print-preview-code');

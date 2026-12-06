@@ -64,7 +64,7 @@
           </span>
         </div>
         <p id="pu-customization-desc" class="text-xs text-gray-500 max-w-2xl">
-          Customize the Bill of Materials (BoM) components and stage/sub-assembly units for this production facility.
+          Customize the Bill of Materials (BoM) components and Composite Units, Standalone Units, and Subunits for this production facility.
         </p>
       </div>
       <div class="flex items-center space-x-3 text-xs">
@@ -95,7 +95,7 @@
         <button id="tab-btn-stages" onclick="switchSettingsTab('stages')"
                 class="masar-tab-btn-v w-full px-4 py-3 rounded-xl text-xs font-bold text-left flex items-center space-x-2 transition-all">
           <span class="text-base">🏭</span>
-          <span class="flex-1">Stages & Sub-Assembly Units</span>
+          <span class="flex-1">Units & Subunits</span>
         </button>
       </aside>
 
@@ -185,47 +185,47 @@
           </div>
         </div>
 
-        <!-- 2. Stage & Sub-Assembly Customization Tab -->
+        <!-- 2. Composite Units, Standalone Units & Subunits Customization Tab -->
         <div id="tab-pane-stages" class="hidden space-y-6">
 
-          <!-- View 1: High-Level Stages Cards View (3 Columns) -->
+          <!-- View 1: High-Level Units Cards View (3 Columns) -->
           <div id="stages-view-overview" class="space-y-6">
             <div class="bg-slate-50/60 border border-gray-200 rounded-xl p-5 space-y-4">
               <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-3">
                 <div>
                   <h3 class="text-sm font-bold text-gray-900 flex items-center space-x-2">
                     <span>🏭</span>
-                    <span>Pipeline Stages &amp; Build Sub-Assembly Units</span>
+                    <span>Composite Units, Standalone Units &amp; Subunits</span>
                   </h3>
                   <p class="text-xs text-gray-500 mt-0.5">
-                    High-level manufacturing stages in sequential order. Click any unit to customize its BoM inputs, output, and properties.
+                    Top-level Composite Units and Standalone Units in sequential order. Click any unit to customize its Subunits, BoM inputs, outputs, and properties.
                   </p>
                 </div>
                 <button onclick="openAddStagePage('pipeline')" class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-xs flex items-center space-x-1.5 shadow-sm transition-colors">
-                  <span>+</span><span>Define High-Level Stage</span>
+                  <span>+</span><span>Define Unit</span>
                 </button>
               </div>
 
-              <!-- High Level Stages 3-Column Grid -->
+              <!-- High Level Units 3-Column Grid -->
               <div id="high-level-stages-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 pt-1">
                 <div class="col-span-3 py-8 text-center text-gray-400 italic">
-                  Loading high-level stages...
+                  Loading units...
                 </div>
               </div>
             </div>
           </div>
 
-          <!-- View 2: Inventory Sub-Units Cards View (3 Columns) (Level 1) -->
+          <!-- View 2: Inventory Subunits Cards View (3 Columns) (Level 1) -->
           <div id="stages-view-inventory" class="hidden space-y-6">
             <div class="bg-slate-50/60 border border-gray-200 rounded-xl p-5 space-y-4">
               <!-- Breadcrumb Navigation -->
               <div class="flex items-center space-x-2 text-xs text-gray-500 border-b border-gray-200 pb-3">
                 <button type="button" onclick="showStagesOverviewView()" class="hover:text-indigo-600 font-bold flex items-center space-x-1 text-indigo-600">
-                  <span>←</span><span>High-Level Stages</span>
+                  <span>←</span><span>System Units</span>
                 </button>
                 <span>/</span>
                 <span class="font-bold text-gray-800 uppercase tracking-wider text-[11px]">
-                  Inventory Unit (Level 1: Sub-Units)
+                  Inventory Composite Unit (Level 1: Subunits)
                 </span>
               </div>
 
@@ -233,37 +233,37 @@
                 <div>
                   <h3 class="text-sm font-bold text-gray-900 flex items-center space-x-2">
                     <span>📦</span>
-                    <span>Inventory Stage: Intake &amp; Storage Units</span>
+                    <span>Inventory Composite Unit: Subunits</span>
                   </h3>
                   <p class="text-xs text-gray-500 mt-0.5">
-                    Component intake, quality inspection verification, and conforming stock storage. Click any card to customize its individual inputs, output product, and tracked properties.
+                    Component intake, quality inspection verification, and conforming stock storage Subunits. Click any card to customize its individual inputs, output product, and tracked properties.
                   </p>
                 </div>
                 <button onclick="openAddStagePage('inventory_subunit')" class="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-xs flex items-center space-x-1.5 shadow-sm transition-colors">
-                  <span>+</span><span>Define Inventory Sub-Unit</span>
+                  <span>+</span><span>Define Inventory Subunit</span>
                 </button>
               </div>
 
-              <!-- Inventory Sub-Units 3-Column Grid -->
+              <!-- Inventory Subunits 3-Column Grid -->
               <div id="inventory-subunits-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 pt-1">
                 <div class="col-span-3 py-8 text-center text-gray-400 italic">
-                  Loading inventory sub-units...
+                  Loading inventory subunits...
                 </div>
               </div>
             </div>
           </div>
 
-          <!-- View 3: Build Sub-Assemblies & Assemblies Cards View (3 Columns) (Level 1) -->
+          <!-- View 3: Build Subunits Cards View (3 Columns) (Level 1) -->
           <div id="stages-view-build" class="hidden space-y-6">
             <div class="bg-slate-50/60 border border-gray-200 rounded-xl p-5 space-y-4">
               <!-- Breadcrumb Navigation -->
               <div class="flex items-center space-x-2 text-xs text-gray-500 border-b border-gray-200 pb-3">
                 <button type="button" onclick="showStagesOverviewView()" class="hover:text-indigo-600 font-bold flex items-center space-x-1 text-indigo-600">
-                  <span>←</span><span>High-Level Stages</span>
+                  <span>←</span><span>System Units</span>
                 </button>
                 <span>/</span>
                 <span id="build-view-breadcrumb-title" class="font-bold text-gray-800 uppercase tracking-wider text-[11px]">
-                  Build Unit (Level 1: Sub-Assemblies &amp; Assemblies)
+                  Composite Unit (Level 1: Subunits)
                 </span>
               </div>
 
@@ -271,26 +271,26 @@
                 <div>
                   <h3 class="text-sm font-bold text-gray-900 flex items-center space-x-2">
                     <span>⚙️</span>
-                    <span id="build-view-header-title">Build Stage: Sub-Assemblies &amp; Assemblies</span>
+                    <span id="build-view-header-title">Composite Unit: Subunits</span>
                   </h3>
                   <p class="text-xs text-gray-500 mt-0.5" id="build-view-header-subtitle">
-                    Sub-assembly and assembly units operating under Build. Click any card to customize its individual inputs, output product, and tracked properties.
+                    Subunits operating under this Composite Unit. Click any card to customize its individual inputs, output product, and tracked properties.
                   </p>
                 </div>
                 <div class="flex items-center space-x-2">
-                  <button id="btn-customize-top-build" type="button" onclick="customizeTopLevelBuildUnit()" class="px-3.5 py-1.5 bg-slate-700 hover:bg-slate-800 text-white font-bold rounded-lg text-xs flex items-center space-x-1.5 shadow-sm transition-colors" title="Customize Top-Level Build Stage (Naming, Coding, Order, Properties)">
-                    <span>✏️</span><span>Customize Top-Level Build Unit</span>
+                  <button id="btn-customize-top-build" type="button" onclick="customizeTopLevelBuildUnit()" class="px-3.5 py-1.5 bg-slate-700 hover:bg-slate-800 text-white font-bold rounded-lg text-xs flex items-center space-x-1.5 shadow-sm transition-colors" title="Customize Composite Unit (Naming, Coding, Order)">
+                    <span>✏️</span><span>Customize Composite Unit</span>
                   </button>
                   <button type="button" onclick="openAddStagePage('subassembly')" class="px-3.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-lg text-xs flex items-center space-x-1.5 shadow-sm transition-colors">
-                    <span>+</span><span>Define Sub-Assembly Unit</span>
+                    <span>+</span><span>Define Subunit</span>
                   </button>
                 </div>
               </div>
 
-              <!-- Build Sub-Assemblies 3-Column Grid -->
+              <!-- Subunits 3-Column Grid -->
               <div id="build-subassemblies-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 pt-1">
                 <div class="col-span-3 py-8 text-center text-gray-400 italic">
-                  Loading sub-assemblies and assemblies...
+                  Loading subunits...
                 </div>
               </div>
             </div>
@@ -333,10 +333,10 @@
                     </div>
                     <div>
                       <label class="block font-semibold text-gray-700 mb-1">
-                        Unit / Stage Display Name <span class="text-rose-500">*</span>
-                        <span class="text-[10px] text-gray-400 font-normal">(e.g. Optical Engine Sub-Assembly)</span>
+                        Unit Display Name <span class="text-rose-500">*</span>
+                        <span class="text-[10px] text-gray-400 font-normal">(e.g. Optical Engine Subunit)</span>
                       </label>
-                      <input type="text" id="stage-name-input" maxlength="128" required placeholder="e.g. Optical Engine Sub-Assembly" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                      <input type="text" id="stage-name-input" maxlength="128" required placeholder="e.g. Optical Engine Subunit" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
                     </div>
                   </div>
 
@@ -346,8 +346,9 @@
                         Classification <span class="text-rose-500">*</span>
                       </label>
                       <select id="unit-category-input" onchange="handleUnitCategoryChange(this.value)" class="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none font-bold text-gray-800">
-                        <option value="GROUP">🏛️ Group</option>
-                        <option value="UNIT">⚙️ Unit</option>
+                        <option value="COMPOSITE_UNIT">🏛️ Composite Unit</option>
+                        <option value="STANDALONE_UNIT">⚙️ Standalone Unit</option>
+                        <option value="SUBUNIT">🧩 Subunit</option>
                       </select>
                     </div>
                     <div>
@@ -355,7 +356,7 @@
                       <input type="number" id="stage-sequence-input" min="1" max="999" value="10" required class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none font-mono">
                     </div>
                     <div id="stage-parent-container" class="hidden">
-                      <label class="block font-semibold text-gray-700 mb-1">Parent Group <span class="text-gray-400 font-normal">(Optional)</span></label>
+                      <label class="block font-semibold text-gray-700 mb-1">Parent Composite Unit <span class="text-gray-400 font-normal">(For Subunits)</span></label>
                       <select id="stage-parent-input" onchange="handleParentGroupChange(this.value)" class="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none">
                         <option value="">-- None (Standalone Unit) --</option>
                       </select>
@@ -368,30 +369,30 @@
                   </div>
                 </div>
 
-                <!-- Notice: High-Level Group Unit Constraint (No inputs, outputs, or properties) -->
+                <!-- Notice: Composite Unit Constraint (No inputs, outputs, or properties) -->
                 <div id="parent-unit-notice" class="hidden bg-amber-50 border-2 border-amber-300 rounded-xl p-4 text-xs text-amber-900 space-y-1.5 shadow-xs">
                   <div class="flex items-center space-x-2 font-bold text-amber-900 text-sm">
                     <span class="text-lg">🏛️</span>
-                    <span>High-Level Group Unit Notice:</span>
+                    <span>Composite Unit Notice:</span>
                   </div>
                   <p class="text-[11px] text-amber-800 leading-relaxed">
-                    This unit is configured as a <strong>High-Level Group Unit</strong>—a group of units grouped together (e.g. <strong>Inventory</strong> grouping multiple intake and storage units; or <strong>Sub-Assemblies</strong> grouping multiple modular sub-assemblies).
-                    <strong>The group will not have any spec to track inputs, outputs, or properties. It is purely units grouped together.</strong>
-                    All manufacturing work, BoM inputs, outputs, property tracking specifications, and operational tools are defined directly in the constituent units.
+                    This entity is configured as a <strong>Composite Unit</strong>—a higher-level container that coordinates multiple <strong>Subunits</strong> (e.g. <strong>Incoming Inspection</strong> coordinating intake and inspection Subunits; or <strong>Main Assembly</strong> coordinating build Subunits).
+                    <strong>A Composite Unit does not track inputs, outputs, properties, or widgets directly.</strong>
+                    All operational specs, BoM inputs, outputs, property tracking specifications, and tools are defined in its constituent Subunits or Standalone Units.
                   </p>
                 </div>
 
-                <!-- Constituent Units in this Group (Group Members) -->
+                <!-- Subunits in this Composite Unit -->
                 <div id="group-members-section" class="hidden bg-white border-2 border-amber-200 rounded-xl p-5 space-y-3 shadow-xs text-xs">
                   <div class="flex items-center justify-between border-b border-amber-100 pb-2.5">
                     <div>
                       <h4 class="font-bold text-gray-900 text-xs flex items-center space-x-1.5">
-                        <span>🧩</span><span>Constituent Units in this Group</span>
+                        <span>🧩</span><span>Subunits in this Composite Unit</span>
                       </h4>
-                      <p class="text-[11px] text-gray-500 mt-0.5">The operational units grouped together inside this high-level group container.</p>
+                      <p class="text-[11px] text-gray-500 mt-0.5">The individual functional Subunits coordinated by this Composite Unit.</p>
                     </div>
                     <button type="button" onclick="handleAddUnitIntoCurrentGroup()" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold shadow-xs transition-colors flex items-center space-x-1">
-                      <span>➕</span><span>Add Unit into this Group</span>
+                      <span>➕</span><span>Add Subunit</span>
                     </button>
                   </div>
                   <div id="group-members-list" class="space-y-2">
@@ -404,92 +405,37 @@
                   <div class="flex items-center justify-between border-b border-gray-100 pb-3">
                     <div>
                       <h4 class="font-bold text-gray-900 text-xs flex items-center space-x-1.5">
-                        <span>📥</span><span>Input Materials (Selected from BoM Superset)</span>
+                        <span>🔗</span><span>Input Source Units</span>
                       </h4>
-                      <p class="text-[11px] text-gray-500 mt-0.5">Specify components and materials consumed when executing this unit.</p>
+                      <p class="text-[11px] text-gray-500 mt-0.5">All finished products of the selected source unit(s) become selectable inputs for this unit. Master BoM is used automatically only for the first operational unit.</p>
                     </div>
                     <span class="text-[11px] font-mono text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200" id="stage-inputs-count-badge">
-                      0 Materials Added
+                      0 Sources Selected
                     </span>
                   </div>
 
-                  <!-- Searchable Multi-Select Input Materials Bar -->
-                  <div class="flex flex-wrap md:flex-nowrap gap-2 items-start bg-slate-50 p-3 rounded-xl border border-slate-200 relative">
-                    <!-- Searchable Multi-Select Dropdown Container -->
-                    <div class="relative flex-1 min-w-[280px]" id="stage-input-multiselect-container">
-                      <button type="button" id="stage-input-multiselect-trigger" onclick="toggleInputDropdown(event)"
-                              class="w-full flex items-center justify-between px-3 py-2 border border-gray-300 rounded-lg bg-white hover:bg-slate-50 focus:ring-2 focus:ring-indigo-500 focus:outline-none text-xs font-medium text-left shadow-2xs transition-colors">
-                        <div class="flex items-center space-x-2 truncate min-w-0">
-                          <span class="text-indigo-600 shrink-0">📥</span>
-                          <span id="stage-input-trigger-label" class="text-gray-700 truncate font-semibold">Select Input Components from BoM...</span>
-                        </div>
-                        <div class="flex items-center space-x-1.5 ml-2 shrink-0">
-                          <span id="stage-input-selected-count-badge" class="hidden px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700">0</span>
-                          <span id="stage-input-chevron" class="text-gray-400 text-[10px] transition-transform">▼</span>
-                        </div>
-                      </button>
-
-                      <!-- Dropdown Popover Panel -->
-                      <div id="stage-input-dropdown-panel" class="hidden absolute left-0 right-0 top-full mt-1 bg-white border border-gray-300 rounded-xl shadow-2xl z-50 p-3 space-y-2.5 text-xs max-w-full">
-                        <!-- Search / Filter Input -->
-                        <div class="relative">
-                          <span class="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-gray-400">🔍</span>
-                          <input type="text" id="stage-input-search-box" oninput="handleInputSearch(this.value)"
-                                 placeholder="Type to filter components by code or name..."
-                                 class="w-full pl-8 pr-7 py-1.5 border border-gray-300 rounded-lg text-xs bg-slate-50 focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none">
-                          <button type="button" onclick="clearInputSearch()" id="stage-input-clear-search-btn" class="hidden absolute inset-y-0 right-0 pr-2 flex items-center text-gray-400 hover:text-gray-600 font-bold text-xs" title="Clear filter">✕</button>
-                        </div>
-
-                        <!-- Toolbar: Select All / Clear / Counter -->
-                        <div class="flex items-center justify-between text-[11px] text-gray-500 border-b border-gray-100 pb-1.5">
-                          <div class="flex items-center space-x-2">
-                            <button type="button" onclick="selectAllFilteredInputs()" class="text-indigo-600 hover:text-indigo-800 font-semibold hover:underline">Select All Filtered</button>
-                            <span>•</span>
-                            <button type="button" onclick="clearAllSelectedInputs()" class="text-rose-600 hover:text-rose-800 font-semibold hover:underline">Deselect All</button>
-                          </div>
-                          <span id="stage-input-selection-summary" class="font-mono text-[10px] text-gray-400">0 of 0 selected</span>
-                        </div>
-
-                        <!-- Scrollable options list -->
-                        <div id="stage-input-options-list" class="max-h-56 overflow-y-auto space-y-1 divide-y divide-gray-50">
-                          <!-- Populated dynamically with checkboxes -->
-                        </div>
-
-                        <!-- Dropdown Footer Action -->
-                        <div class="pt-2 border-t border-gray-100 flex items-center justify-between">
-                          <span class="text-[11px] text-gray-400 italic">Select multiple to add together</span>
-                          <div class="flex items-center space-x-2">
-                            <button type="button" onclick="toggleInputDropdown(false)" class="px-2.5 py-1 text-gray-600 hover:text-gray-800 hover:bg-gray-100 rounded text-xs font-semibold">Done</button>
-                            <button type="button" onclick="addSelectedStageInputMaterials()" id="stage-input-add-btn" class="px-3 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-xs">
-                              + Add Selected (0)
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-
-                      <!-- Hidden fallback select for backward compatibility -->
-                      <select id="stage-new-input-comp" class="hidden">
-                        <option value="">-- Select Master BoM Component --</option>
-                      </select>
+                  <!-- Notice shown ONLY for the very first operational unit -->
+                  <div id="stage-first-unit-bom-notice" class="hidden p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 space-y-1">
+                    <div class="font-bold text-xs flex items-center space-x-1.5">
+                      <span>📦</span><span>Master BoM (Automatic Input Source — First Operational Unit)</span>
                     </div>
-
-                    <div class="flex items-center space-x-2 shrink-0">
-                      <div title="Default quantity for selected items">
-                        <input type="number" id="stage-new-input-qty" min="0.01" step="any" value="1" placeholder="Qty" class="w-20 px-3 py-2 border border-gray-300 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none">
-                      </div>
-                      <div title="Default unit">
-                        <input type="text" id="stage-new-input-unit" value="pcs" placeholder="Unit" class="w-20 px-3 py-2 border border-gray-300 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none">
-                      </div>
-                      <button type="button" onclick="addSelectedStageInputMaterials()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-xs transition-colors shrink-0 shadow-sm flex items-center space-x-1" title="Add Selected Materials">
-                        <span>+</span><span id="stage-input-main-add-btn-label">Add Material(s)</span>
-                      </button>
-                    </div>
+                    <p class="text-[11px] text-emerald-800 leading-relaxed">
+                      Because this is the <strong>first operational unit</strong> in the system, all active Master BoM components are automatically available as its inputs. No source units are required.
+                    </p>
                   </div>
 
-                  <div id="stage-inputs-container" class="space-y-2 pt-1">
-                    <p class="text-gray-400 italic text-[11px] text-center py-4 bg-slate-50/50 rounded-lg border border-dashed border-gray-200" id="stage-inputs-empty-msg">
-                      No input materials added yet. Select a component from the BoM superset above.
-                    </p>
+                  <!-- Source Unit Multi-Select Checklist (for all intermediate / downstream operational units) -->
+                  <div id="stage-sources-picker-wrapper" class="space-y-2.5">
+                    <div class="relative">
+                      <span class="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-gray-400">🔍</span>
+                      <input type="text" id="stage-sources-search-box" oninput="filterStageSourceOptions(this.value)"
+                             placeholder="Filter available source units by name or key..."
+                             class="w-full pl-8 pr-3 py-1.5 border border-gray-300 rounded-lg text-xs bg-slate-50 focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                    </div>
+
+                    <div id="stage-sources-checklist" class="max-h-56 overflow-y-auto border border-gray-200 rounded-xl divide-y divide-gray-100 bg-slate-50/40">
+                      <!-- Populated dynamically with executable units -->
+                    </div>
                   </div>
                 </div>
 
@@ -511,7 +457,7 @@
                       <h4 class="font-bold text-gray-900 text-xs flex items-center space-x-1.5">
                         <span>📤</span><span>Yielded Output Products (Multiple Outputs Supported)</span>
                       </h4>
-                      <p class="text-[11px] text-gray-500 mt-0.5">Define one or more finished products or subassemblies produced by this unit.</p>
+                      <p class="text-[11px] text-gray-500 mt-0.5">Define one or more finished products or units produced by this unit.</p>
                     </div>
                     <span class="text-[11px] font-semibold text-purple-700 bg-purple-50 px-2 py-0.5 rounded border border-purple-200" id="stage-outputs-count-badge">
                       0 Outputs Defined
@@ -852,10 +798,10 @@
     </div>
   </footer>
 
-  <script src="js/api.js"></script>
-  <script src="js/layout.js"></script>
-  <script src="js/app.js"></script>
-  <script src="js/settings.js"></script>
+  <script src="js/api.js?v=20261206d"></script>
+  <script src="js/layout.js?v=20261206d"></script>
+  <script src="js/app.js?v=20261206"></script>
+  <script src="js/settings.js?v=20261206"></script>
   <script>
     function switchSettingsTab(tab, preserveSubView = false) {
       ['bom', 'stages'].forEach(t => {

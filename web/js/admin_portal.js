@@ -109,9 +109,14 @@ const AdminPortal = {
       }
     } else {
       if (!isServerAdmin && typeof AuthState !== 'undefined' && AuthState.refreshUser) {
-        const u = AuthState.getUser();
-        if (!u || !u.roles || u.roles.length === 0) {
-          await AuthState.refreshUser();
+        const refreshed = await AuthState.refreshUser();
+        if (!refreshed) {
+          if (loginSection) loginSection.classList.remove('hidden');
+          if (adminSection) adminSection.classList.add('hidden');
+          if (tenantSection) tenantSection.classList.add('hidden');
+          if (puSelectionSection) puSelectionSection.classList.add('hidden');
+          this.updateHeaderAuthStatus(null);
+          return;
         }
       }
       if (adminSection) adminSection.classList.add('hidden');
@@ -198,16 +203,31 @@ const AdminPortal = {
     if (errEl) errEl.classList.add('hidden');
     if (successEl) successEl.classList.add('hidden');
 
+    const activeCls = ['active', 'bg-white', 'text-indigo-700', 'shadow-sm', 'border-indigo-200'];
+    const inactiveCls = ['text-gray-500', 'hover:text-gray-800', 'border-transparent'];
+
     if (tab === 'register') {
-      if (tabSignin) tabSignin.classList.remove('active');
-      if (tabRegister) tabRegister.classList.add('active');
+      if (tabSignin) {
+        tabSignin.classList.remove(...activeCls);
+        tabSignin.classList.add(...inactiveCls);
+      }
+      if (tabRegister) {
+        tabRegister.classList.remove(...inactiveCls);
+        tabRegister.classList.add(...activeCls);
+      }
       if (formSignin) formSignin.classList.add('hidden');
       if (formRegister) formRegister.classList.remove('hidden');
       const emailInput = document.getElementById('invite-reg-email');
       if (emailInput) emailInput.focus();
     } else {
-      if (tabRegister) tabRegister.classList.remove('active');
-      if (tabSignin) tabSignin.classList.add('active');
+      if (tabRegister) {
+        tabRegister.classList.remove(...activeCls);
+        tabRegister.classList.add(...inactiveCls);
+      }
+      if (tabSignin) {
+        tabSignin.classList.remove(...inactiveCls);
+        tabSignin.classList.add(...activeCls);
+      }
       if (formRegister) formRegister.classList.add('hidden');
       if (formSignin) formSignin.classList.remove('hidden');
       const emailInput = document.getElementById('login-email');
@@ -342,14 +362,6 @@ const AdminPortal = {
         submitBtn.innerHTML = `<span>Sign In</span><span class="text-xs">→</span>`;
       }
     }
-  },
-
-  quickFillLogin: function(email, password) {
-    const emailEl = document.getElementById('login-email');
-    const passEl = document.getElementById('login-password');
-    if (emailEl) emailEl.value = email;
-    if (passEl) passEl.value = password;
-    this.handleLoginSubmit();
   },
 
   signOut: function() {
@@ -978,6 +990,11 @@ const AdminPortal = {
                         class="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded text-[11px] font-bold transition-all inline-flex items-center space-x-1">
                   <span>➕</span><span>Assign Units</span>
                 </button>
+                <button onclick="AdminPortal.openResetPasswordModal('${pu.id}', '${u.id}', '${(u.full_name || u.email).replace(/'/g, "\\'")}', '${(u.email || '').replace(/'/g, "\\'")}')"
+                        class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded text-[11px] font-bold transition-all inline-flex items-center space-x-1"
+                        title="Reset password for this user">
+                  <span>🔑</span><span>Reset Password</span>
+                </button>
                 <button onclick="AdminPortal.removeUserFromPU('${pu.id}', '${u.id}', '${(u.full_name || u.email).replace(/'/g, "\\'")}')"
                         class="px-2.5 py-1 bg-white hover:bg-rose-50 text-rose-600 hover:text-rose-700 border border-rose-200 hover:border-rose-300 rounded text-[11px] font-bold shadow-sm transition-all inline-flex items-center space-x-1">
                   <span>🗑️</span><span>Remove</span>
@@ -1103,10 +1120,6 @@ const AdminPortal = {
         </div>
       `;
     }
-  },
-
-  backToProductionUnits: function() {
-    this.loadProductionUnits();
   },
 
   renderAdminBreadcrumbs: function(crumbs) {
@@ -1427,8 +1440,8 @@ const AdminPortal = {
       if (st.asm_type === 'RECEIVER' || st.assembly_type === 'RECEIVER' || st.stage_key.startsWith('RCV_')) {
         return `<span class="px-1.5 py-0.2 rounded text-[9px] font-mono bg-blue-100 text-blue-800 border border-blue-200">Receiver (Bob)</span>`;
       }
-      if (st.is_subassembly || st.stage_key.startsWith('BUILD_')) {
-        return `<span class="px-1.5 py-0.2 rounded text-[9px] font-mono bg-amber-100 text-amber-800 border border-amber-200">Sub-Assembly</span>`;
+      if (st.is_subunit || st.is_subassembly || st.stage_key.startsWith('BUILD_')) {
+        return `<span class="px-1.5 py-0.2 rounded text-[9px] font-mono bg-amber-100 text-amber-800 border border-amber-200">Unit</span>`;
       }
       return `<span class="px-1.5 py-0.2 rounded text-[9px] font-mono bg-slate-100 text-slate-700 border border-slate-200">Seq ${st.sequence_num || 0}</span>`;
     };
@@ -1861,10 +1874,93 @@ const AdminPortal = {
     }
   },
 
+  openResetPasswordModal: function(puId, userId, userName, userEmail) {
+    const modal = document.getElementById('modal-admin-reset-password');
+    if (!modal) return;
+    document.getElementById('reset-pass-pu-id').value = puId || '';
+    document.getElementById('reset-pass-user-id').value = userId || '';
+    const nameEl = document.getElementById('reset-pass-user-name');
+    const emailEl = document.getElementById('reset-pass-user-email');
+    if (nameEl) nameEl.textContent = userName || userEmail || 'User';
+    if (emailEl) emailEl.textContent = userEmail || '';
+    const newInp = document.getElementById('reset-pass-new');
+    const confirmInp = document.getElementById('reset-pass-confirm');
+    const errEl = document.getElementById('reset-pass-error');
+    if (newInp) newInp.value = '';
+    if (confirmInp) confirmInp.value = '';
+    if (errEl) {
+      errEl.textContent = '';
+      errEl.classList.add('hidden');
+    }
+    modal.classList.remove('hidden');
+    if (newInp) setTimeout(() => newInp.focus(), 50);
+  },
+
+  generateRandomPasswordForReset: function() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$';
+    let pw = 'Msr';
+    for (let i = 0; i < 9; i++) {
+      pw += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    const newInp = document.getElementById('reset-pass-new');
+    const confirmInp = document.getElementById('reset-pass-confirm');
+    if (newInp) newInp.value = pw;
+    if (confirmInp) confirmInp.value = pw;
+  },
+
+  handleAdminResetPasswordSubmit: async function(e) {
+    if (e) e.preventDefault();
+    const puId = document.getElementById('reset-pass-pu-id')?.value || '';
+    const userId = document.getElementById('reset-pass-user-id')?.value || '';
+    const newPass = document.getElementById('reset-pass-new')?.value?.trim() || '';
+    const confirmPass = document.getElementById('reset-pass-confirm')?.value?.trim() || '';
+    const errEl = document.getElementById('reset-pass-error');
+    const submitBtn = document.getElementById('reset-pass-submit-btn');
+
+    if (errEl) errEl.classList.add('hidden');
+    if (newPass.length < 8) {
+      if (errEl) {
+        errEl.textContent = 'Password must be at least 8 characters long.';
+        errEl.classList.remove('hidden');
+      }
+      return;
+    }
+    if (newPass !== confirmPass) {
+      if (errEl) {
+        errEl.textContent = 'New password and confirmation do not match.';
+        errEl.classList.remove('hidden');
+      }
+      return;
+    }
+
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Resetting...';
+    }
+    try {
+      const res = await AuthAPI.resetUserPassword(puId, userId, newPass);
+      this.closeAllModals();
+      showToast(res.message || 'User password reset successfully.', 'success');
+      if (this.selectedPU) {
+        await this.loadPUUsers(this.selectedPU);
+      }
+    } catch (err) {
+      if (errEl) {
+        errEl.textContent = err.message || 'Failed to reset password.';
+        errEl.classList.remove('hidden');
+      }
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Reset Password';
+      }
+    }
+  },
+
   closeAllModals: function() {
     [
       'modal-add-org', 'modal-add-pu', 'modal-edit-pu', 'modal-add-bu', 'modal-add-pu-admin', 'modal-add-bu-admin',
-      'modal-confirm-delete', 'modal-invite-pu-user', 'modal-add-user-role'
+      'modal-confirm-delete', 'modal-invite-pu-user', 'modal-add-user-role', 'modal-admin-reset-password'
     ].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.classList.add('hidden');

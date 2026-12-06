@@ -522,6 +522,356 @@ class IdentityTests(TestCase):
         )
         self.assertEqual(res_404.status_code, 404)
 
+    def test_deleted_user_cannot_login_or_access_units_with_old_token(self):
+        from identity.models import ApiToken
+
+        # 1. Log in as existing tenant user and verify access
+        login_res = self.client.post('/api/v1/identity/login', {
+            'email': 'engineer@tii.ae',
+            'password': 'UserPass123!'
+        }, content_type='application/json')
+        self.assertEqual(login_res.status_code, 200)
+        token = login_res.json()['token']
+
+        me_res = self.client.get('/api/v1/auth/me', HTTP_AUTHORIZATION=f'Bearer {token}')
+        self.assertEqual(me_res.status_code, 200)
+
+        pu_res = self.client.get('/api/v1/auth/my-production-units', HTTP_AUTHORIZATION=f'Bearer {token}')
+        self.assertEqual(pu_res.status_code, 200)
+        self.assertEqual(len(pu_res.json()['production_units']), 1)
+
+        # 2. Delete user from PU via Admin Console endpoint
+        del_res = self.client.delete(f'/api/v1/auth/production-units/{self.pu.id}/users/{self.user.id}')
+        self.assertEqual(del_res.status_code, 200)
+
+        # 3. Verify user, roles, and tokens are completely cleaned from DB
+        self.assertFalse(TenantUser.objects.filter(id=self.user.id).exists())
+        self.assertFalse(UserRole.objects.filter(user_id=self.user.id).exists())
+        self.assertFalse(ApiToken.objects.filter(token=token).exists())
+
+        # 4. Verify deleted user cannot log in again
+        relogin_res = self.client.post('/api/v1/identity/login', {
+            'email': 'engineer@tii.ae',
+            'password': 'UserPass123!'
+        }, content_type='application/json')
+        self.assertEqual(relogin_res.status_code, 401)
+
+        # 5. Verify old Bearer token is rejected (even if X-Bypass-Token is also sent)
+        me_after = self.client.get(
+            '/api/v1/auth/me',
+            HTTP_AUTHORIZATION=f'Bearer {token}',
+            HTTP_X_BYPASS_TOKEN='masar-dev-bypass-secret-token-2026',
+        )
+        self.assertEqual(me_after.status_code, 401)
+
+        pu_after = self.client.get(
+            '/api/v1/auth/my-production-units',
+            HTTP_AUTHORIZATION=f'Bearer {token}',
+            HTTP_X_BYPASS_TOKEN='masar-dev-bypass-secret-token-2026',
+        )
+        self.assertEqual(pu_after.status_code, 401)
+
+    def test_stage_available_inputs_and_stage_to_stage_flow(self):
+        from identity.models import MasterBomComponent
+
+        # Set up sequential Incoming Inspection (01.01 -> 01.02 -> 01.03) -> Kitting (02) -> Parallel Sub-assembly (03.01, 03.02)
+        PipelineStage.objects.create(production_unit=self.pu, stage_key='INCOMING', name='Incoming Inspection', sequence_num=1, unit_category='COMPOSITE_UNIT')
+        PipelineStage.objects.create(production_unit=self.pu, stage_key='ITP-01.01', name='Incoming identity and condition', parent_stage_key='INCOMING', sequence_num=1, unit_category='SUBUNIT', is_subassembly=True)
+        PipelineStage.objects.create(production_unit=self.pu, stage_key='ITP-01.02', name='Critical incoming inspection', parent_stage_key='INCOMING', sequence_num=2, unit_category='SUBUNIT', is_subassembly=True)
+        PipelineStage.objects.create(production_unit=self.pu, stage_key='ITP-01.03', name='Inventory release', parent_stage_key='INCOMING', sequence_num=3, unit_category='SUBUNIT', is_subassembly=True)
+        PipelineStage.objects.create(production_unit=self.pu, stage_key='ITP-02', name='Kitting', sequence_num=2, unit_category='STANDALONE_UNIT')
+        PipelineStage.objects.create(production_unit=self.pu, stage_key='ITP-03', name='Sub-assembly', sequence_num=3, unit_category='COMPOSITE_UNIT')
+        PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='ITP-03.01', name='Source Baseplate', parent_stage_key='ITP-03', sequence_num=1,
+            unit_category='SUBUNIT', is_subassembly=True,
+            output_items=[{'item_code': 'QKD-ASM-SBP', 'name': 'Source Baseplate Sub-Assembly'}],
+        )
+        PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='ITP-03.02', name='Source LHS Panel', parent_stage_key='ITP-03', sequence_num=2,
+            unit_category='SUBUNIT', is_subassembly=True,
+            output_items=[{'item_code': 'QKD-ASM-SLH', 'name': 'Source LHS Panel Sub-Assembly'}],
+        )
+
+        MasterBomComponent.objects.create(production_unit=self.pu, component_id='QKD-OPT-SPD', component_name='SPD Detector', category='Optics', unit='pcs')
+        MasterBomComponent.objects.create(production_unit=self.pu, component_id='QKD-ELC-SBC', component_name='Single Board Computer', category='Electronics', unit='pcs')
+
+        # 1. First stage (ITP-01.01) returns Master BoM components and supports name filter
+        res_01 = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.01/available-inputs')
+        self.assertEqual(res_01.status_code, 200)
+        d01 = res_01.json()
+        self.assertEqual(d01['input_source'], 'BOM')
+        self.assertEqual(len(d01['items']), 2)
+
+        res_01_q = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.01/available-inputs?q=detector')
+        self.assertEqual(len(res_01_q.json()['items']), 1)
+        self.assertEqual(res_01_q.json()['items'][0]['item_code'], 'QKD-OPT-SPD')
+
+        # 2. Save selected BoM component as output of ITP-01.01
+        create_01 = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.01/products',
+            {
+                'product_code': 'QKD-OPT-SPD',
+                'product_name': 'SPD Detector',
+                'serial_number': 'SN-SPD-001',
+                'parameter_values': {'po_number': 'PO-2026-01', 'packaging_condition': 'OK'},
+                'immutable_fields': {'Quantity': '1', 'po_number': 'PO-2026-01'},
+                'bom_components': [{'item_code': 'QKD-OPT-SPD', 'name': 'SPD Detector', 'source_type': 'BOM'}],
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(create_01.status_code, 201)
+        prod_01_id = create_01.json()['id']
+
+        # 3. Next stage (ITP-01.02) sees ITP-01.01 output as its input
+        res_02 = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.02/available-inputs')
+        self.assertEqual(res_02.status_code, 200)
+        d02 = res_02.json()
+        self.assertEqual(d02['input_source'], 'PREVIOUS_STAGE')
+        self.assertEqual(len(d02['items']), 1)
+        self.assertEqual(d02['items'][0]['id'], prod_01_id)
+
+        # 4. Save in ITP-01.02 carrying forward the same serial_number -> must not crash with UNIQUE collision
+        create_02 = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.02/products',
+            {
+                'product_code': 'QKD-OPT-SPD',
+                'product_name': 'SPD Detector',
+                'serial_number': 'SN-SPD-001',
+                'parameter_values': {'thermal_stability': 'Pass'},
+                'immutable_fields': {'source_product_id': prod_01_id, 'source_stage_key': 'ITP-01.01'},
+                'bom_components': [{'item_code': 'QKD-OPT-SPD', 'name': 'SPD Detector', 'source_type': 'PREVIOUS_STAGE', 'source_product_id': prod_01_id}],
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(create_02.status_code, 201)
+        prod_02_id = create_02.json()['id']
+
+        # 5. Consumed prod_01 is removed from active lists, and ITP-01.03 sees prod_02 as input
+        res_02_after = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.02/available-inputs')
+        self.assertEqual(len(res_02_after.json()['items']), 0)
+
+        res_03 = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.03/available-inputs')
+        self.assertEqual(res_03.json()['input_source'], 'PREVIOUS_STAGE')
+        self.assertEqual(res_03.json()['items'][0]['id'], prod_02_id)
+
+        # 6. Parallel subunits ITP-03.01 and ITP-03.02 both look at ITP-02 as previous stage
+        res_0302 = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-03.02/available-inputs')
+        self.assertEqual(res_0302.json()['previous_stages'][0]['stage_key'], 'ITP-02')
+
+    def test_strict_unit_permissions_reservation_consumption_and_recursive_bom(self):
+        # Create stages: ITP-02 (Kitting) -> ITP-03.01 (Sub-Assembly) -> ITP-04.01 (Main Assembly)
+        PipelineStage.objects.create(production_unit=self.pu, stage_key='ITP-02', name='Kitting', sequence_num=1, unit_category='STANDALONE_UNIT')
+        PipelineStage.objects.create(production_unit=self.pu, stage_key='ITP-03', name='Sub-assembly', sequence_num=2, unit_category='COMPOSITE_UNIT')
+        PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='ITP-03.01', name='Source Baseplate', parent_stage_key='ITP-03',
+            sequence_num=1, unit_category='SUBUNIT', is_subassembly=True, source_stages=['ITP-02']
+        )
+        PipelineStage.objects.create(production_unit=self.pu, stage_key='ITP-04', name='Main Assembly', sequence_num=3, unit_category='COMPOSITE_UNIT')
+        PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='ITP-04.01', name='Sender Main Assembly', parent_stage_key='ITP-04',
+            sequence_num=1, unit_category='SUBUNIT', is_subassembly=True, source_stages=['ITP-03.01']
+        )
+
+        # Create 3 operators: userA (ITP-03.01), userC (ITP-03.01), userB (ITP-04.01)
+        def _make_op(email, name, role):
+            u = TenantUser.objects.create(email=email, full_name=name, is_active=True)
+            u.set_password('Pass123!')
+            u.save()
+            UserRole.objects.create(user=u, role=role, production_unit=self.pu)
+            login = self.client.post('/api/v1/identity/login', {'email': email, 'password': 'Pass123!'}, content_type='application/json')
+            return u, login.json()['token']
+
+        _, tok_a = _make_op('op.a@tii.ae', 'Op A', 'Operator:ITP-03.01')
+        _, tok_c = _make_op('op.c@tii.ae', 'Op C', 'Operator:ITP-03.01')
+        _, tok_b = _make_op('op.b@tii.ae', 'Op B', 'Operator:ITP-04.01')
+
+        # Seed 2 finished components in ITP-02 (via admin/dev-bypass)
+        c1 = StageFinishedProduct.objects.create(
+            production_unit=self.pu, stage_key='ITP-02', serial_number='QKD-KIT-001',
+            product_code='QKD-OPT-LSR', product_name='Laser Module', status='AVAILABLE', created_by='Admin'
+        )
+        c2 = StageFinishedProduct.objects.create(
+            production_unit=self.pu, stage_key='ITP-02', serial_number='QKD-KIT-002',
+            product_code='QKD-ELC-SBC', product_name='SBC Board', status='AVAILABLE', created_by='Admin'
+        )
+
+        # 1. Strict unit permission: Op A (ITP-03.01) can READ ITP-02 & ITP-04.01, but CANNOT work in them (403)
+        read_02 = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-02/products', HTTP_AUTHORIZATION=f'Bearer {tok_a}')
+        self.assertEqual(read_02.status_code, 200)
+        self.assertFalse(read_02.json()['can_work'])
+        self.assertEqual(len(read_02.json()['products']), 2)
+
+        write_04_by_a = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-04.01/products',
+            {'product_code': 'QKD-SYS-SRC', 'product_name': 'Unauthorized Main'},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {tok_a}',
+        )
+        self.assertEqual(write_04_by_a.status_code, 403)
+
+        edit_02_by_a = self.client.put(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-02/products/{c1.id}',
+            {'properties': {'storage_location': 'Bay X'}},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {tok_a}',
+        )
+        self.assertEqual(edit_02_by_a.status_code, 403)
+
+        # 2. Reservation: Op A reserves c1 & c2 for ITP-03.01
+        r1 = self.client.post(f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-03.01/reserve/{c1.id}', HTTP_AUTHORIZATION=f'Bearer {tok_a}')
+        r2 = self.client.post(f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-03.01/reserve/{c2.id}', HTTP_AUTHORIZATION=f'Bearer {tok_a}')
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r2.status_code, 200)
+
+        # Op C cannot reserve or release or consume Op A's reserved component
+        r1_c = self.client.post(f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-03.01/reserve/{c1.id}', HTTP_AUTHORIZATION=f'Bearer {tok_c}')
+        self.assertEqual(r1_c.status_code, 409)
+        rel_c = self.client.post(f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-03.01/release/{c1.id}', HTTP_AUTHORIZATION=f'Bearer {tok_c}')
+        self.assertEqual(rel_c.status_code, 403)
+        consume_c = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-03.01/products',
+            {'product_code': 'QKD-ASM-SBP', 'product_name': 'Stolen Sub', 'reserved_product_ids': [str(c1.id)]},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {tok_c}',
+        )
+        self.assertEqual(consume_c.status_code, 409)
+
+        # 3. Op A finishes Source Baseplate Sub-Assembly using c1 & c2 -> attached to BoM & removed from all active lists
+        sub_res = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-03.01/products',
+            {
+                'product_code': 'QKD-ASM-SBP',
+                'product_name': 'Source Baseplate Sub-Assembly',
+                'reserved_product_ids': [str(c1.id), str(c2.id)],
+            },
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {tok_a}',
+        )
+        self.assertEqual(sub_res.status_code, 201)
+        sub_id = sub_res.json()['id']
+        self.assertEqual(sub_res.json()['consumed_count'], 2)
+        self.assertEqual(sub_res.json()['bom_count'], 2)
+
+        # c1 & c2 are now CONSUMED and gone from ITP-02 products list and ITP-03.01 available inputs
+        list_02_after = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-02/products', HTTP_AUTHORIZATION=f'Bearer {tok_a}')
+        self.assertEqual(len(list_02_after.json()['products']), 0)
+        avail_03_after = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-03.01/available-inputs', HTTP_AUTHORIZATION=f'Bearer {tok_a}')
+        self.assertEqual(len(avail_03_after.json()['items']), 0)
+
+        # 4. Op B reserves the Sub-Assembly and finishes Sender Main Assembly -> recursive BoM shows Sub-Assembly + c1 & c2
+        res_sub_b = self.client.post(f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-04.01/reserve/{sub_id}', HTTP_AUTHORIZATION=f'Bearer {tok_b}')
+        self.assertEqual(res_sub_b.status_code, 200)
+        main_res = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-04.01/products',
+            {
+                'product_code': 'QKD-SYS-SRC',
+                'product_name': 'Sender Main Assembly',
+                'reserved_product_ids': [sub_id],
+            },
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {tok_b}',
+        )
+        self.assertEqual(main_res.status_code, 201)
+        main_id = main_res.json()['id']
+
+        # Sub-Assembly is now removed from ITP-03.01 active list
+        list_03_after = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-03.01/products', HTTP_AUTHORIZATION=f'Bearer {tok_a}')
+        self.assertEqual(len(list_03_after.json()['products']), 0)
+
+        # Recursive BoM of Main Assembly is viewable by ANY user (e.g. Op A in read-only mode)
+        bom_res = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/products/{main_id}/bom', HTTP_AUTHORIZATION=f'Bearer {tok_a}')
+        self.assertEqual(bom_res.status_code, 200)
+        bom_data = bom_res.json()
+        self.assertEqual(bom_data['product']['product_code'], 'QKD-SYS-SRC')
+        self.assertEqual(len(bom_data['bom']), 1)
+        self.assertEqual(bom_data['bom'][0]['item_code'], 'QKD-ASM-SBP')
+        self.assertEqual(len(bom_data['bom'][0]['children']), 2)
+        child_codes = {ch['item_code'] for ch in bom_data['bom'][0]['children']}
+        self.assertEqual(child_codes, {'QKD-OPT-LSR', 'QKD-ELC-SBC'})
+
+    def test_admin_reset_password_and_user_change_password(self):
+        # 1. Log in as admin and as regular user
+        admin_tok = self.client.post('/api/v1/identity/login', {
+            'email': 'admin@tii.ae', 'password': 'AdminPass123!'
+        }, content_type='application/json').json()['token']
+
+        user_tok_1 = self.client.post('/api/v1/identity/login', {
+            'email': 'engineer@tii.ae', 'password': 'UserPass123!'
+        }, content_type='application/json').json()['token']
+
+        # 2. Regular user CANNOT reset passwords (403)
+        forbid_res = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/users/{self.user.id}/reset-password',
+            {'new_password': 'HackedPassword1!'},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {user_tok_1}',
+        )
+        self.assertEqual(forbid_res.status_code, 403)
+
+        # 3. Admin resets user's password -> old token revoked, new password works
+        short_res = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/users/{self.user.id}/reset-password',
+            {'new_password': 'short'},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {admin_tok}',
+        )
+        self.assertEqual(short_res.status_code, 400)
+
+        reset_res = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/users/{self.user.id}/reset-password',
+            {'new_password': 'ResetPassword99!'},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {admin_tok}',
+        )
+        self.assertEqual(reset_res.status_code, 200)
+
+        # Old token must be revoked (401)
+        me_old = self.client.get('/api/v1/auth/me', HTTP_AUTHORIZATION=f'Bearer {user_tok_1}')
+        self.assertEqual(me_old.status_code, 401)
+
+        # User logs in with reset password (create 2 sessions to verify other-session revocation)
+        user_tok_2 = self.client.post('/api/v1/identity/login', {
+            'email': 'engineer@tii.ae', 'password': 'ResetPassword99!'
+        }, content_type='application/json').json()['token']
+        user_tok_3 = self.client.post('/api/v1/identity/login', {
+            'email': 'engineer@tii.ae', 'password': 'ResetPassword99!'
+        }, content_type='application/json').json()['token']
+
+        # 4. Self-service password change: wrong current password rejected (400)
+        bad_cur = self.client.post(
+            '/api/v1/auth/change-password',
+            {'current_password': 'WrongPassword!', 'new_password': 'NewUserPass88!', 'confirm_password': 'NewUserPass88!'},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {user_tok_2}',
+        )
+        self.assertEqual(bad_cur.status_code, 400)
+
+        # Valid password change succeeds, preserves current session (user_tok_2), revokes other session (user_tok_3)
+        chg_ok = self.client.post(
+            '/api/v1/auth/change-password',
+            {'current_password': 'ResetPassword99!', 'new_password': 'NewUserPass88!', 'confirm_password': 'NewUserPass88!'},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {user_tok_2}',
+        )
+        self.assertEqual(chg_ok.status_code, 200)
+
+        self.assertEqual(self.client.get('/api/v1/auth/me', HTTP_AUTHORIZATION=f'Bearer {user_tok_2}').status_code, 200)
+        self.assertEqual(self.client.get('/api/v1/auth/me', HTTP_AUTHORIZATION=f'Bearer {user_tok_3}').status_code, 401)
+
+        # New password works for fresh login, old password rejected
+        self.assertEqual(
+            self.client.post('/api/v1/identity/login', {'email': 'engineer@tii.ae', 'password': 'ResetPassword99!'}, content_type='application/json').status_code,
+            401,
+        )
+        self.assertEqual(
+            self.client.post('/api/v1/identity/login', {'email': 'engineer@tii.ae', 'password': 'NewUserPass88!'}, content_type='application/json').status_code,
+            200,
+        )
+
+
+
+
+
 
 
 

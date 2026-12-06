@@ -15,8 +15,6 @@ const DEFAULT_STAGES = [
 ];
 
 const MasarLayout = {
-  currentPreset: null,
-  presets: [],
   productionUnits: [],
 
   async init() {
@@ -30,6 +28,7 @@ const MasarLayout = {
 
     this.injectSidebar();
     this.injectCustomizerModal();
+    this.injectChangePasswordModal();
     this.loadCustomization();
     await this.loadProductionUnits();
   },
@@ -82,6 +81,9 @@ const MasarLayout = {
         <a href="dashboard.html" class="sidebar-item ${currentPath === 'dashboard.html' ? 'active' : ''}">
           <span class="sidebar-icon">📊</span><span class="sidebar-label">Dashboard</span>
         </a>
+        <a id="sidebar-traceability-chain-link" href="pipeline.html" class="sidebar-item ${currentPath === 'pipeline.html' ? 'active' : ''}" title="Traceability Chain">
+          <span class="sidebar-icon">🔗</span><span class="sidebar-label">Traceability Chain</span>
+        </a>
 
         <!-- Production Units Section -->
         <div class="sidebar-label px-3 pt-3 pb-1 text-[10px] font-bold text-gray-400 uppercase tracking-wider border-t border-gray-800 flex items-center justify-between">
@@ -93,13 +95,19 @@ const MasarLayout = {
         </div>
       </div>
 
-      <!-- Workspace Settings Footer -->
-      <div class="p-3 border-t border-gray-800 text-[11px] text-gray-400 flex items-center justify-between">
-        <div class="sidebar-label truncate">
-          <span class="text-gray-400 block text-[9px] uppercase font-bold">Workspace:</span>
-          <span class="font-bold text-gray-200">Masar Industrial</span>
+      <!-- Account & Workspace Settings Footer -->
+      <div class="p-2 border-t border-gray-800 space-y-1.5">
+        <button onclick="MasarLayout.openChangePasswordModal()" class="w-full sidebar-item bg-slate-800/80 text-gray-200 hover:bg-indigo-600/30 hover:text-white border border-gray-700/80 font-semibold py-1.5 text-xs justify-start" title="Change Your Password">
+          <span class="sidebar-icon">🔑</span>
+          <span class="sidebar-label">Change Password</span>
+        </button>
+        <div class="px-1 pt-1 text-[11px] text-gray-400 flex items-center justify-between">
+          <div class="sidebar-label truncate">
+            <span class="text-gray-400 block text-[9px] uppercase font-bold">Workspace:</span>
+            <span class="font-bold text-gray-200">Masar Industrial</span>
+          </div>
+          <button onclick="MasarLayout.openCustomizer()" class="text-indigo-400 hover:text-indigo-300 text-xs" title="Customize View">⚙️</button>
         </div>
-        <button onclick="MasarLayout.openCustomizer()" class="text-indigo-400 hover:text-indigo-300 text-xs" title="Customize View">⚙️</button>
       </div>
     `;
 
@@ -173,7 +181,6 @@ const MasarLayout = {
       const roleStr = typeof r === 'string' ? r : (r.role || '');
       if (!roleStr) continue;
       const rUpper = roleStr.toUpperCase();
-      const rolePart = roleStr.includes(':') ? (roleStr.split(':')[0] || 'Operator') : 'Operator';
       const unitPart = roleStr.includes(':') ? roleStr.split(':').slice(1).join(':').toUpperCase() : rUpper;
       const normUnitPart = unitPart.replace(/_/g, '-');
 
@@ -200,6 +207,13 @@ const MasarLayout = {
 
   async loadProductionUnits() {
     try {
+      if (typeof AuthState !== 'undefined' && AuthState.getToken && AuthState.getToken() && AuthState.refreshUser) {
+        const refreshed = await AuthState.refreshUser().catch(() => null);
+        if (!refreshed) {
+          window.location.href = 'index.html';
+          return;
+        }
+      }
       let pus = [];
       if (typeof AuthAPI !== 'undefined' && AuthAPI.getMyProductionUnits) {
         const myRes = await AuthAPI.getMyProductionUnits().catch(() => null);
@@ -207,14 +221,12 @@ const MasarLayout = {
           pus = myRes.production_units;
         }
       }
-      if (pus.length === 0 && typeof AuthAPI !== 'undefined' && AuthAPI.listDedicatedProductionUnits) {
+      const isServerAdmin = typeof AuthState !== 'undefined' && AuthState.isServerAdmin && AuthState.isServerAdmin();
+      if (pus.length === 0 && isServerAdmin && typeof AuthAPI !== 'undefined' && AuthAPI.listDedicatedProductionUnits) {
         const allRes = await AuthAPI.listDedicatedProductionUnits().catch(() => null);
         if (allRes && (allRes.production_units || allRes.data)) {
           pus = allRes.production_units || allRes.data;
         }
-      }
-      if (typeof AuthState !== 'undefined' && AuthState.refreshUser) {
-        await AuthState.refreshUser().catch(() => null);
       }
       this.productionUnits = pus;
 
@@ -295,6 +307,12 @@ const MasarLayout = {
     const activePuId = urlParams.get('pu') || sessionStorage.getItem('masar_active_tenant_pu_id') || (this.productionUnits[0] && this.productionUnits[0].id);
     const currentStage = urlParams.get('stage') || '';
     const isServerAdmin = typeof AuthState !== 'undefined' && AuthState.isServerAdmin && AuthState.isServerAdmin();
+
+    const traceLink = document.getElementById('sidebar-traceability-chain-link');
+    if (traceLink && activePuId) {
+      traceLink.href = `pipeline.html?pu=${encodeURIComponent(activePuId)}`;
+      traceLink.onclick = () => sessionStorage.setItem('masar_active_tenant_pu_id', activePuId);
+    }
 
     let expandedPus = [];
     try {
@@ -626,6 +644,124 @@ const MasarLayout = {
     // Immediately re-render sidebar tree to reflect changes
     this.renderProductionUnitsTree();
     this.closeCustomizer();
+  },
+
+  injectChangePasswordModal() {
+    if (document.getElementById('modal-change-password')) return;
+    const div = document.createElement('div');
+    div.id = 'modal-change-password';
+    div.className = 'hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4';
+    div.innerHTML = `
+      <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl p-6 border border-gray-100 text-gray-800">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="text-base font-bold text-gray-900 flex items-center space-x-2">
+            <span>🔑</span><span>Change Password</span>
+          </h3>
+          <button type="button" onclick="MasarLayout.closeChangePasswordModal()" class="text-gray-400 hover:text-gray-600 text-lg font-bold">✕</button>
+        </div>
+        <p class="text-xs text-gray-500 mb-4">
+          Update your account password. Other active sessions will be signed out automatically.
+        </p>
+
+        <div id="chgpass-error" class="hidden mb-3 p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-rose-700 text-xs font-semibold"></div>
+        <div id="chgpass-success" class="hidden mb-3 p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-700 text-xs font-semibold"></div>
+
+        <form onsubmit="MasarLayout.handleChangePasswordSubmit(event)" class="space-y-3.5">
+          <div>
+            <label class="block text-xs font-bold text-gray-700 mb-1" for="chgpass-current">Current Password *</label>
+            <input type="password" id="chgpass-current" required autocomplete="current-password"
+                   placeholder="Enter current password"
+                   class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-gray-700 mb-1" for="chgpass-new">New Password * <span class="text-[10px] font-normal text-gray-400">(min 8 chars)</span></label>
+            <input type="password" id="chgpass-new" required minlength="8" autocomplete="new-password"
+                   placeholder="Enter new password"
+                   class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-gray-700 mb-1" for="chgpass-confirm">Confirm New Password *</label>
+            <input type="password" id="chgpass-confirm" required minlength="8" autocomplete="new-password"
+                   placeholder="Re-enter new password"
+                   class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          </div>
+          <div class="flex items-center justify-end space-x-2 pt-3 border-t border-gray-100">
+            <button type="button" onclick="MasarLayout.closeChangePasswordModal()" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-600 hover:bg-gray-50">Cancel</button>
+            <button type="submit" id="chgpass-submit-btn" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-sm">
+              Update Password
+            </button>
+          </div>
+        </form>
+      </div>
+    `;
+    document.body.appendChild(div);
+  },
+
+  openChangePasswordModal() {
+    this.injectChangePasswordModal();
+    const modal = document.getElementById('modal-change-password');
+    if (!modal) return;
+    ['chgpass-current', 'chgpass-new', 'chgpass-confirm'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+    const errEl = document.getElementById('chgpass-error');
+    const okEl = document.getElementById('chgpass-success');
+    if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
+    if (okEl) { okEl.textContent = ''; okEl.classList.add('hidden'); }
+    modal.classList.remove('hidden');
+    const curInp = document.getElementById('chgpass-current');
+    if (curInp) setTimeout(() => curInp.focus(), 50);
+  },
+
+  closeChangePasswordModal() {
+    const modal = document.getElementById('modal-change-password');
+    if (modal) modal.classList.add('hidden');
+  },
+
+  async handleChangePasswordSubmit(e) {
+    if (e) e.preventDefault();
+    const curPass = document.getElementById('chgpass-current')?.value || '';
+    const newPass = document.getElementById('chgpass-new')?.value || '';
+    const confirmPass = document.getElementById('chgpass-confirm')?.value || '';
+    const errEl = document.getElementById('chgpass-error');
+    const okEl = document.getElementById('chgpass-success');
+    const btn = document.getElementById('chgpass-submit-btn');
+
+    if (errEl) errEl.classList.add('hidden');
+    if (okEl) okEl.classList.add('hidden');
+
+    if (newPass.trim().length < 8) {
+      if (errEl) { errEl.textContent = 'New password must be at least 8 characters long.'; errEl.classList.remove('hidden'); }
+      return;
+    }
+    if (newPass !== confirmPass) {
+      if (errEl) { errEl.textContent = 'New password and confirmation do not match.'; errEl.classList.remove('hidden'); }
+      return;
+    }
+
+    if (btn) { btn.disabled = true; btn.textContent = 'Updating...'; }
+    try {
+      const fn = (typeof AuthAPI !== 'undefined' && AuthAPI.changePassword)
+        ? AuthAPI.changePassword(curPass, newPass, confirmPass)
+        : apiFetch('/auth/change-password', { method: 'POST', body: { current_password: curPass, new_password: newPass, confirm_password: confirmPass } });
+      const res = await fn;
+      if (okEl) {
+        okEl.textContent = res.message || 'Password changed successfully.';
+        okEl.classList.remove('hidden');
+      }
+      if (typeof showToast === 'function') {
+        showToast(res.message || 'Password changed successfully.', 'success');
+      }
+      setTimeout(() => this.closeChangePasswordModal(), 900);
+    } catch (err) {
+      if (errEl) {
+        errEl.textContent = err.message || 'Failed to change password.';
+        errEl.classList.remove('hidden');
+      }
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Update Password'; }
+    }
   }
 };
 

@@ -122,7 +122,6 @@ class PurchaseOrderReceiveView(APIView):
     """POST /api/v1/procurement/orders/<po_id>/receive: Record receipt against a Purchase Order."""
     def post(self, request, po_id):
         from identity.models import ProductionUnit, StageFinishedProduct
-        from django.utils import timezone
 
         # 1. Look up Purchase Order by UUID or PO number
         po = None
@@ -204,7 +203,7 @@ class PurchaseOrderReceiveView(APIView):
                     while StageFinishedProduct.objects.filter(serial_number=unit_sn).exists():
                         unit_sn = f"SN-{item_code}-{uuid.uuid4().hex[:6].upper()}-{str(idx + 1).zfill(2)}"
 
-                    prod = StageFinishedProduct.objects.create(
+                    StageFinishedProduct.objects.create(
                         production_unit=pu,
                         stage_key='RECEIVE',
                         serial_number=unit_sn,

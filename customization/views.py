@@ -1,12 +1,11 @@
 import os
 import json
-import shutil
 from django.http import JsonResponse
 from rest_framework.views import APIView
 from rest_framework import status
 from django.db import transaction, models
 from identity.models import (
-    MasterBomComponent, ComponentPropertyDefinition
+    MasterBomComponent, ComponentPropertyDefinition, UnitCategory
 )
 
 def api_response(success=True, data=None, error=None, status_code=200):
@@ -307,11 +306,10 @@ class ComponentPropertyDefinitionDetailView(APIView):
         return api_response(data={"message": f"Property '{property_key}' deleted successfully"})
 
 def serialize_customization_stage(s):
-    category = s.unit_category
-    if category in ('GROUP', 'PARENT') or s.assembly_type in ('BUILD_UNIT', 'GROUP_CONTAINER') or s.stage_key in ('BUILD', 'INVENTORY', 'INCOMING_INSPECTION', 'SUBASSEMBLY', 'MAIN_ASSEMBLY', 'PRODUCTION_TEST'):
-        category = 'GROUP'
-    else:
-        category = 'UNIT'
+    category = s.resolve_unit_category()
+    is_composite = (category == UnitCategory.COMPOSITE_UNIT)
+    is_subunit = (category == UnitCategory.SUBUNIT)
+    is_standalone = (category == UnitCategory.STANDALONE_UNIT)
 
     default_widgets = {
         "tag_printer": {
@@ -331,15 +329,19 @@ def serialize_customization_stage(s):
             "verify_against_bom": True,
         },
     }
-    # Strictly enforce: Groups are just defined - no widgets, inputs, outputs, or property specs
-    is_group = (category == 'GROUP')
-    parent_key = '' if is_group else (s.parent_stage_key or '')
-    bom_inputs = [] if is_group else (s.bom_inputs or [])
-    output_items = [] if is_group else (s.output_items or [])
-    out_code = '' if is_group else s.output_product_code
-    out_name = '' if is_group else s.output_product_name
-    assigned_params = [] if is_group else (s.assigned_parameters or [])
-    widgets = {} if is_group else (s.enabled_widgets if (s.enabled_widgets and isinstance(s.enabled_widgets, dict)) else default_widgets)
+    # Strictly enforce: Composite Units coordinate Subunits and hold no widgets, inputs, outputs, or property specs
+    from identity.views import _get_first_operational_stage_key
+    first_op_key = _get_first_operational_stage_key(s.production_unit) if s.production_unit_id else ''
+    is_first_op = (not is_composite and s.stage_key == first_op_key)
+    parent_key = '' if is_composite else (s.parent_stage_key or '')
+    bom_inputs = []
+    source_stages = [] if (is_composite or is_first_op) else (s.source_stages or [])
+    output_items = [] if is_composite else (s.output_items or [])
+    out_code = '' if is_composite else s.output_product_code
+    out_name = '' if is_composite else s.output_product_name
+    assigned_params = [] if is_composite else (s.assigned_parameters or [])
+    mutable_params = [] if is_composite else (s.mutable_parameters or [])
+    widgets = {} if is_composite else (s.enabled_widgets if (s.enabled_widgets and isinstance(s.enabled_widgets, dict)) else default_widgets)
 
     return {
         "id": str(s.id),
@@ -348,18 +350,25 @@ def serialize_customization_stage(s):
         "sequence_num": s.sequence_num,
         "description": s.description,
         "assembly_type": s.assembly_type,
-        "is_subassembly": bool(parent_key) if not is_group else False,
         "parent_stage_key": parent_key,
         "unit_category": category,
-        "is_group_unit": is_group,
-        "is_standalone": (not is_group and not parent_key),
-        "is_subunit": (not is_group and bool(parent_key)),
+        # Standardized flags
+        "is_composite_unit": is_composite,
+        "is_standalone_unit": is_standalone,
+        "is_subunit": is_subunit,
+        "is_first_operational_unit": is_first_op,
+        # Backward-compatible legacy aliases
+        "is_group_unit": is_composite,
+        "is_standalone": is_standalone,
+        "is_subassembly": is_subunit,
         "enabled_widgets": widgets,
         "output_product_name": out_name,
         "output_product_code": out_code,
         "output_items": output_items,
         "bom_inputs": bom_inputs,
+        "source_stages": source_stages,
         "assigned_parameters": assigned_params,
+        "mutable_parameters": mutable_params,
         "created_at": s.created_at.isoformat(),
     }
 
@@ -516,9 +525,22 @@ def ensure_default_stages(pu):
 
     for item in default_stages:
         skey = item["stage_key"]
+        raw_cat = (item.get("unit_category") or "").strip().upper()
+        parent_key = (item.get("parent_stage_key") or "").strip()
+        if (
+            raw_cat in UnitCategory.COMPOSITE_ALIASES
+            or item.get("assembly_type") in UnitCategory.LEGACY_COMPOSITE_ASSEMBLY_TYPES
+            or skey in UnitCategory.LEGACY_COMPOSITE_KEYS
+        ):
+            canonical_cat = UnitCategory.COMPOSITE_UNIT
+        elif raw_cat in UnitCategory.SUBUNIT_ALIASES or bool(parent_key):
+            canonical_cat = UnitCategory.SUBUNIT
+        else:
+            canonical_cat = UnitCategory.STANDALONE_UNIT
+
         st = PipelineStage.objects.filter(production_unit=pu, stage_key=skey).first()
         if not st:
-            default_widgets = {} if item["unit_category"] == "GROUP" else {
+            default_widgets = {} if canonical_cat == UnitCategory.COMPOSITE_UNIT else {
                 "tag_printer": {"enabled": True, "label_size": "standard_sticker", "include_qr": True, "include_barcode": True},
                 "auto_tag_generator": {"enabled": True, "prefix": f"{skey[:3]}-", "digits": 5, "include_date": True},
                 "tag_scanner": {"enabled": True, "verify_against_bom": True},
@@ -529,23 +551,24 @@ def ensure_default_stages(pu):
                 name=item["name"],
                 sequence_num=item["sequence_num"],
                 description=item["description"],
-                is_subassembly=item["is_subassembly"],
+                is_subassembly=(canonical_cat == UnitCategory.SUBUNIT),
                 assembly_type=item["assembly_type"],
-                unit_category=item.get("unit_category", "UNIT"),
-                parent_stage_key=item["parent_stage_key"],
-                assigned_parameters=item.get("assigned_parameters", []),
-                bom_inputs=item.get("bom_inputs", []),
-                output_items=item.get("output_items", []),
-                output_product_code=item.get("output_product_code", ""),
-                output_product_name=item.get("output_product_name", ""),
+                unit_category=canonical_cat,
+                parent_stage_key='' if canonical_cat == UnitCategory.COMPOSITE_UNIT else parent_key,
+                assigned_parameters=[] if canonical_cat == UnitCategory.COMPOSITE_UNIT else item.get("assigned_parameters", []),
+                bom_inputs=[] if canonical_cat == UnitCategory.COMPOSITE_UNIT else item.get("bom_inputs", []),
+                output_items=[] if canonical_cat == UnitCategory.COMPOSITE_UNIT else item.get("output_items", []),
+                output_product_code='' if canonical_cat == UnitCategory.COMPOSITE_UNIT else item.get("output_product_code", ""),
+                output_product_name='' if canonical_cat == UnitCategory.COMPOSITE_UNIT else item.get("output_product_name", ""),
                 enabled_widgets=default_widgets,
             )
         else:
             changed = False
-            if not st.unit_category or st.unit_category in ('PARENT', 'CHILD', 'CHILD_ONLY'):
-                st.unit_category = "GROUP" if st.unit_category in ('PARENT', 'GROUP') or st.stage_key in ('BUILD', 'INVENTORY', 'INCOMING_INSPECTION', 'SUBASSEMBLY', 'MAIN_ASSEMBLY', 'PRODUCTION_TEST') else "UNIT"
+            resolved = st.resolve_unit_category()
+            if st.unit_category != resolved:
+                st.unit_category = resolved
                 changed = True
-            if st.unit_category == 'GROUP':
+            if st.unit_category == UnitCategory.COMPOSITE_UNIT:
                 if st.bom_inputs or st.output_items or st.output_product_code or st.output_product_name or st.assigned_parameters or st.custom_fields or st.enabled_widgets or st.parent_stage_key:
                     st.bom_inputs = []
                     st.output_items = []
@@ -563,15 +586,11 @@ def ensure_default_stages(pu):
     # Backfill any remaining stages for this PU
     for st in PipelineStage.objects.filter(production_unit=pu):
         changed = False
-        cat = st.unit_category
-        if cat in ('GROUP', 'PARENT') or st.assembly_type in ('BUILD_UNIT', 'GROUP_CONTAINER') or st.stage_key in ('BUILD', 'INVENTORY', 'INCOMING_INSPECTION', 'SUBASSEMBLY', 'MAIN_ASSEMBLY', 'PRODUCTION_TEST'):
-            normalized_cat = 'GROUP'
-        else:
-            normalized_cat = 'UNIT'
+        normalized_cat = st.resolve_unit_category()
         if st.unit_category != normalized_cat:
             st.unit_category = normalized_cat
             changed = True
-        if st.unit_category == 'GROUP':
+        if st.unit_category == UnitCategory.COMPOSITE_UNIT:
             if st.bom_inputs or st.output_items or st.output_product_code or st.output_product_name or st.assigned_parameters or st.custom_fields or st.enabled_widgets or st.parent_stage_key:
                 st.bom_inputs = []
                 st.output_items = []
@@ -625,12 +644,12 @@ class StageCustomizationListView(APIView):
             pu = ProductionUnit.objects.filter(id=pu_id).first()
             if pu:
                 ensure_default_stages(pu)
-            stages = PipelineStage.objects.filter(production_unit_id=pu_id).order_by('sequence_num')
+            stages = PipelineStage.objects.filter(production_unit_id=pu_id).order_by('sequence_num', 'id')
         else:
             active_pu = ProductionUnit.objects.first()
             if active_pu:
                 ensure_default_stages(active_pu)
-                stages = PipelineStage.objects.filter(production_unit=active_pu).order_by('sequence_num')
+                stages = PipelineStage.objects.filter(production_unit=active_pu).order_by('sequence_num', 'id')
             else:
                 stages = []
 
@@ -668,54 +687,72 @@ class StageCustomizationListView(APIView):
             out_code = out_items[0].get('item_code', '')
             out_name = out_items[0].get('name', '')
         bom_inputs = request.data.get('bom_inputs', [])
+        source_stages = request.data.get('source_stages', [])
         assigned_params = request.data.get('assigned_parameters', [])
+        mutable_params = request.data.get('mutable_parameters', [])
 
-        unit_category = request.data.get('unit_category', '').strip().upper()
-        if unit_category in ('GROUP', 'PARENT'):
-            unit_category = 'GROUP'
-        elif unit_category in ('UNIT', 'CHILD', 'CHILD_ONLY', 'STANDALONE'):
-            unit_category = 'UNIT'
-        elif not unit_category:
-            unit_category = 'GROUP' if (not is_sub and not request.data.get('parent_stage_key') and 'BUILD' in skey) else 'UNIT'
+        raw_category = request.data.get('unit_category', '').strip().upper()
+        parent_input = request.data.get('parent_stage_key', '').strip().upper()
+        if raw_category in UnitCategory.COMPOSITE_ALIASES:
+            unit_category = UnitCategory.COMPOSITE_UNIT
+        elif raw_category in UnitCategory.SUBUNIT_ALIASES:
+            unit_category = UnitCategory.SUBUNIT
+        elif raw_category in UnitCategory.STANDALONE_ALIASES:
+            unit_category = UnitCategory.SUBUNIT if (parent_input or is_sub) else UnitCategory.STANDALONE_UNIT
+        elif not raw_category:
+            if not is_sub and not parent_input and 'BUILD' in skey:
+                unit_category = UnitCategory.COMPOSITE_UNIT
+            elif is_sub or parent_input:
+                unit_category = UnitCategory.SUBUNIT
+            else:
+                unit_category = UnitCategory.STANDALONE_UNIT
+        else:
+            return api_response(
+                success=False,
+                error=f"Invalid unit category '{raw_category}'. Must be 'COMPOSITE_UNIT', 'STANDALONE_UNIT', or 'SUBUNIT'.",
+                status_code=status.HTTP_400_BAD_REQUEST
+            )
 
-        if unit_category not in ('GROUP', 'UNIT'):
-            return api_response(success=False, error=f"Invalid unit category '{unit_category}'. Must be 'GROUP' or 'UNIT'.", status_code=status.HTTP_400_BAD_REQUEST)
-
-        # STRICT VALIDATION: Groups are just defined - cannot define inputs, outputs, property tracking specs, or widgets
-        if unit_category == 'GROUP':
-            has_inputs = bool(bom_inputs)
+        # STRICT VALIDATION: Composite Units coordinate Subunits and cannot define inputs, outputs, property specs, or widgets
+        if unit_category == UnitCategory.COMPOSITE_UNIT:
+            has_inputs = bool(bom_inputs) or bool(source_stages)
             has_outputs = bool(out_items or out_code or out_name)
             has_params = bool(assigned_params)
             has_fields = bool(request.data.get('custom_fields'))
             if has_inputs or has_outputs or has_params or has_fields:
                 return api_response(
                     success=False,
-                    error="High-level group units are purely containers of grouped units (e.g. Inventory, Sub-Assemblies) and cannot define inputs, outputs, or property tracking specifications. All specs must be defined in the constituent units.",
+                    error="Composite Units are containers that coordinate Subunits and cannot define inputs, outputs, or property tracking specifications. All specs must be defined in their constituent Subunits or Standalone Units.",
                     status_code=status.HTTP_400_BAD_REQUEST
                 )
             bom_inputs = []
+            source_stages = []
             out_items = []
             out_code = ''
             out_name = ''
             assigned_params = []
+            mutable_params = []
             parent_stage_key = ''
             is_sub = False
-            assembly_type = 'GROUP_CONTAINER'
+            assembly_type = 'COMPOSITE_UNIT'
             enabled_widgets = {}
-        else:  # UNIT
-            parent_stage_key = request.data.get('parent_stage_key', '').strip().upper()
-            if not parent_stage_key and is_sub:
+        else:  # STANDALONE_UNIT or SUBUNIT
+            parent_stage_key = parent_input
+            if not parent_stage_key and (is_sub or unit_category == UnitCategory.SUBUNIT):
                 fallback_parent = PipelineStage.objects.filter(
                     production_unit=pu, stage_key__in=['SUBASSEMBLY', 'MAIN_ASSEMBLY', 'BUILD']
-                ).first() or PipelineStage.objects.filter(production_unit=pu, unit_category='GROUP').first()
+                ).first() or PipelineStage.objects.filter(
+                    production_unit=pu, unit_category__in=UnitCategory.COMPOSITE_ALIASES
+                ).first()
                 parent_stage_key = fallback_parent.stage_key if fallback_parent else 'SUBASSEMBLY'
             if parent_stage_key:
                 parent_stage = PipelineStage.objects.filter(production_unit=pu, stage_key=parent_stage_key).first()
                 if not parent_stage:
-                    return api_response(success=False, error=f"Parent group stage '{parent_stage_key}' does not exist in this production unit", status_code=status.HTTP_404_NOT_FOUND)
-                # Ensure parent is a GROUP
-                if parent_stage.unit_category not in ('GROUP', 'PARENT'):
-                    parent_stage.unit_category = 'GROUP'
+                    return api_response(success=False, error=f"Parent Composite Unit '{parent_stage_key}' does not exist in this production unit", status_code=status.HTTP_404_NOT_FOUND)
+                # Ensure parent is a COMPOSITE_UNIT
+                if parent_stage.unit_category not in UnitCategory.COMPOSITE_ALIASES:
+                    parent_stage.unit_category = UnitCategory.COMPOSITE_UNIT
+                    parent_stage.assembly_type = 'COMPOSITE_UNIT'
                     parent_stage.bom_inputs = []
                     parent_stage.output_items = []
                     parent_stage.output_product_code = ''
@@ -724,11 +761,13 @@ class StageCustomizationListView(APIView):
                     parent_stage.custom_fields = []
                     parent_stage.enabled_widgets = {}
                     parent_stage.save()
+                unit_category = UnitCategory.SUBUNIT
                 is_sub = True
-                assembly_type = "BUILD_SUBASSEMBLY" if parent_stage_key in ("SUBASSEMBLY", "MAIN_ASSEMBLY", "BUILD") else "SUB_UNIT"
+                assembly_type = 'SUBUNIT'
             else:
+                unit_category = UnitCategory.STANDALONE_UNIT
                 is_sub = False
-                assembly_type = "STANDARD_STAGE"
+                assembly_type = 'STANDALONE_UNIT'
             enabled_widgets = request.data.get('enabled_widgets', {})
             if not enabled_widgets:
                 enabled_widgets = {
@@ -751,8 +790,10 @@ class StageCustomizationListView(APIView):
                 output_product_code=out_code,
                 output_product_name=out_name,
                 output_items=out_items if isinstance(out_items, list) else [],
-                bom_inputs=bom_inputs if isinstance(bom_inputs, list) else [],
+                bom_inputs=[],
+                source_stages=[str(k).strip() for k in source_stages if str(k).strip()] if isinstance(source_stages, list) else [],
                 assigned_parameters=assigned_params if isinstance(assigned_params, list) else [],
+                mutable_parameters=mutable_params if isinstance(mutable_params, list) else [],
                 enabled_widgets=enabled_widgets if isinstance(enabled_widgets, dict) else {}
             )
         return api_response(data=serialize_customization_stage(stage), status_code=status.HTTP_201_CREATED)
@@ -787,16 +828,25 @@ class StageCustomizationDetailView(APIView):
 
             if 'unit_category' in request.data:
                 new_cat = request.data['unit_category'].strip().upper()
-                if new_cat in ('GROUP', 'PARENT'): new_cat = 'GROUP'
-                elif new_cat in ('UNIT', 'CHILD', 'CHILD_ONLY', 'STANDALONE'): new_cat = 'UNIT'
-                if new_cat not in ('GROUP', 'UNIT'):
-                    return api_response(success=False, error=f"Invalid unit category '{new_cat}'. Must be 'GROUP' or 'UNIT'.", status_code=status.HTTP_400_BAD_REQUEST)
+                if new_cat in UnitCategory.COMPOSITE_ALIASES:
+                    new_cat = UnitCategory.COMPOSITE_UNIT
+                elif new_cat in UnitCategory.SUBUNIT_ALIASES:
+                    new_cat = UnitCategory.SUBUNIT
+                elif new_cat in UnitCategory.STANDALONE_ALIASES:
+                    parent_after = request.data.get('parent_stage_key', stage.parent_stage_key).strip().upper()
+                    new_cat = UnitCategory.SUBUNIT if parent_after else UnitCategory.STANDALONE_UNIT
+                else:
+                    return api_response(
+                        success=False,
+                        error=f"Invalid unit category '{new_cat}'. Must be 'COMPOSITE_UNIT', 'STANDALONE_UNIT', or 'SUBUNIT'.",
+                        status_code=status.HTTP_400_BAD_REQUEST
+                    )
                 stage.unit_category = new_cat
 
-            # STRICT VALIDATION: Groups are just defined - cannot have inputs, outputs, parameters, or widgets
-            if stage.unit_category in ('GROUP', 'PARENT'):
-                stage.unit_category = 'GROUP'
-                has_inputs = ('bom_inputs' in request.data and bool(request.data['bom_inputs']))
+            # STRICT VALIDATION: Composite Units coordinate Subunits and cannot have inputs, outputs, parameters, or widgets
+            if stage.unit_category in UnitCategory.COMPOSITE_ALIASES:
+                stage.unit_category = UnitCategory.COMPOSITE_UNIT
+                has_inputs = ('bom_inputs' in request.data and bool(request.data['bom_inputs'])) or ('source_stages' in request.data and bool(request.data['source_stages']))
                 has_outputs = ('output_items' in request.data and bool(request.data['output_items']))
                 has_out_code = bool(request.data.get('output_product_code'))
                 has_out_name = bool(request.data.get('output_product_name'))
@@ -805,23 +855,30 @@ class StageCustomizationDetailView(APIView):
                 if has_inputs or has_outputs or has_out_code or has_out_name or has_params or has_fields:
                     return api_response(
                         success=False,
-                        error="High-level group units are purely containers of grouped units (e.g. Inventory, Sub-Assemblies) and cannot define inputs, outputs, or property tracking specifications. All specs must be defined in the constituent units.",
+                        error="Composite Units are containers that coordinate Subunits and cannot define inputs, outputs, or property tracking specifications. All specs must be defined in their constituent Subunits or Standalone Units.",
                         status_code=status.HTTP_400_BAD_REQUEST
                     )
                 stage.bom_inputs = []
+                stage.source_stages = []
                 stage.output_items = []
                 stage.output_product_code = ''
                 stage.output_product_name = ''
                 stage.assigned_parameters = []
+                stage.mutable_parameters = []
                 stage.custom_fields = []
                 stage.enabled_widgets = {}
                 stage.parent_stage_key = ''
                 stage.is_subassembly = False
-            else:  # UNIT
-                stage.unit_category = 'UNIT'
+                stage.assembly_type = 'COMPOSITE_UNIT'
+            else:  # STANDALONE_UNIT or SUBUNIT
                 if 'parent_stage_key' in request.data:
                     stage.parent_stage_key = request.data['parent_stage_key'].strip().upper()
-                stage.is_subassembly = bool(stage.parent_stage_key)
+                if stage.parent_stage_key:
+                    stage.unit_category = UnitCategory.SUBUNIT
+                    stage.is_subassembly = True
+                else:
+                    stage.unit_category = UnitCategory.STANDALONE_UNIT
+                    stage.is_subassembly = False
                 if 'enabled_widgets' in request.data:
                     stage.enabled_widgets = request.data['enabled_widgets'] if isinstance(request.data['enabled_widgets'], dict) else {}
 
@@ -830,7 +887,7 @@ class StageCustomizationDetailView(APIView):
             if 'description' in request.data: stage.description = request.data['description']
             if 'assembly_type' in request.data: stage.assembly_type = request.data['assembly_type'].strip()
 
-            if stage.unit_category not in ('PARENT', 'GROUP'):
+            if stage.unit_category not in UnitCategory.COMPOSITE_ALIASES:
                 if 'output_items' in request.data:
                     stage.output_items = request.data['output_items'] if isinstance(request.data['output_items'], list) else []
                     if stage.output_items and len(stage.output_items) > 0:
@@ -839,8 +896,12 @@ class StageCustomizationDetailView(APIView):
                         stage.output_product_name = first.get('name', '')
                 if 'output_product_code' in request.data: stage.output_product_code = request.data['output_product_code'].strip()
                 if 'output_product_name' in request.data: stage.output_product_name = request.data['output_product_name'].strip()
-                if 'bom_inputs' in request.data: stage.bom_inputs = request.data['bom_inputs'] if isinstance(request.data['bom_inputs'], list) else []
+                stage.bom_inputs = []
+                if 'source_stages' in request.data:
+                    raw_srcs = request.data['source_stages']
+                    stage.source_stages = [str(k).strip() for k in raw_srcs if str(k).strip() and str(k).strip() != stage.stage_key] if isinstance(raw_srcs, list) else []
                 if 'assigned_parameters' in request.data: stage.assigned_parameters = request.data['assigned_parameters'] if isinstance(request.data['assigned_parameters'], list) else []
+                if 'mutable_parameters' in request.data: stage.mutable_parameters = request.data['mutable_parameters'] if isinstance(request.data['mutable_parameters'], list) else []
 
             stage.save()
         return api_response(data=serialize_customization_stage(stage))
@@ -858,26 +919,50 @@ class StageCustomizationDetailView(APIView):
 
 
 class StageReorderView(APIView):
-    """POST /api/v1/settings/stages/reorder: swap or sequential reorder of stages."""
+    """POST /api/v1/settings/stages/reorder: swap or explicitly reorder peer stages or subunits."""
     def post(self, request):
-        from identity.models import PipelineStage, ProductionUnit
-        pu_id = request.data.get('pu_id')
+        from identity.models import PipelineStage
+
+        ordered_ids = request.data.get('ordered_ids')
+        if ordered_ids and isinstance(ordered_ids, list):
+            stages_by_id = {
+                str(s.id): s
+                for s in PipelineStage.objects.filter(id__in=ordered_ids)
+            }
+            ordered_stages = [stages_by_id[str(sid)] for sid in ordered_ids if str(sid) in stages_by_id]
+            if not ordered_stages:
+                return api_response(success=False, error="No valid stages found for ordered_ids", status_code=status.HTTP_404_NOT_FOUND)
+            pu = ordered_stages[0].production_unit
+            parent_key = ordered_stages[0].parent_stage_key
+            if any(s.production_unit_id != pu.id or s.parent_stage_key != parent_key for s in ordered_stages):
+                return api_response(
+                    success=False,
+                    error="All reordered items must belong to the same production unit and parent container",
+                    status_code=status.HTTP_400_BAD_REQUEST
+                )
+            with transaction.atomic():
+                for idx, st in enumerate(ordered_stages, start=1):
+                    st.sequence_num = idx
+                    st.save(update_fields=['sequence_num'])
+            all_stages = PipelineStage.objects.filter(production_unit=pu).order_by('sequence_num', 'id')
+            return api_response(data=[serialize_customization_stage(s) for s in all_stages])
+
         stage_id = request.data.get('stage_id')
         direction = request.data.get('direction', 'up').lower()
 
         if not stage_id:
-            return api_response(success=False, error="stage_id is required", status_code=status.HTTP_400_BAD_REQUEST)
+            return api_response(success=False, error="stage_id or ordered_ids is required", status_code=status.HTTP_400_BAD_REQUEST)
 
         stage = PipelineStage.objects.filter(id=stage_id).first()
         if not stage:
             return api_response(success=False, error="Stage not found", status_code=status.HTTP_404_NOT_FOUND)
 
         pu = stage.production_unit
-        # Reorder peer stages (e.g. all top-level root stages, or subassemblies under same parent)
+        # Reorder peer units within the same container (all top-level units when parent_stage_key == '',
+        # or all constituent Subunits sharing the same parent_stage_key)
         peers = list(PipelineStage.objects.filter(
             production_unit=pu,
             parent_stage_key=stage.parent_stage_key,
-            is_subassembly=stage.is_subassembly
         ).order_by('sequence_num', 'id'))
 
         idx = next((i for i, s in enumerate(peers) if s.id == stage.id), -1)
@@ -886,19 +971,14 @@ class StageReorderView(APIView):
 
         target_idx = idx - 1 if direction in ['up', 'earlier', 'left'] else idx + 1
         if 0 <= target_idx < len(peers):
-            peer = peers[target_idx]
-            s1_seq = stage.sequence_num
-            s2_seq = peer.sequence_num
-            if s1_seq == s2_seq:
-                s1_seq = idx + 1
-                s2_seq = target_idx + 1
+            peers[idx], peers[target_idx] = peers[target_idx], peers[idx]
             with transaction.atomic():
-                stage.sequence_num = s2_seq
-                peer.sequence_num = s1_seq
-                stage.save()
-                peer.save()
+                for pos, p_stage in enumerate(peers, start=1):
+                    if p_stage.sequence_num != pos:
+                        p_stage.sequence_num = pos
+                        p_stage.save(update_fields=['sequence_num'])
 
-        all_stages = PipelineStage.objects.filter(production_unit=pu).order_by('sequence_num')
+        all_stages = PipelineStage.objects.filter(production_unit=pu).order_by('sequence_num', 'id')
         return api_response(data=[serialize_customization_stage(s) for s in all_stages])
 
 

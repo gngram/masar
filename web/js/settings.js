@@ -472,6 +472,9 @@ async function deleteComponentProperty(key) {
    ========================================================================== */
 let stagesList = [];
 let currentStageInputs = [];
+let currentStageSources = [];
+let currentEditingIsFirstUnit = false;
+let currentEditingStageKey = '';
 let currentStageOutputs = [];
 let currentView = 'overview'; // 'overview', 'inventory', 'build', 'customize'
 let currentCustomizationContext = 'overview'; // 'overview', 'inventory', or 'build'
@@ -592,7 +595,14 @@ async function customizeTopLevelBuildUnit(stageIdOrKey = null) {
   }
 }
 
+function compareStagesByOrder(a, b) {
+  const seqDiff = (a.sequence_num ?? 0) - (b.sequence_num ?? 0);
+  if (seqDiff !== 0) return seqDiff;
+  return String(a.id || '').localeCompare(String(b.id || ''));
+}
+
 async function reorderStage(event, stageId, direction) {
+  if (event && event.preventDefault) event.preventDefault();
   if (event && event.stopPropagation) event.stopPropagation();
   try {
     const res = await SettingsAPI.reorderCustomizationStages(stageId, direction, currentPuId);
@@ -602,10 +612,18 @@ async function reorderStage(event, stageId, direction) {
       await loadCustomizationStages();
     }
     renderStagesOverview();
-    showToast('Stage reordered successfully', 'success');
+    if (currentView === 'inventory') {
+      renderInventorySubunits();
+    } else if (currentView === 'build') {
+      renderBuildSubassemblies(currentActiveBuildStageKey);
+    } else if (currentView === 'customize') {
+      const currentKey = document.getElementById('stage-key-input')?.value.trim().toUpperCase();
+      if (currentKey) renderGroupMembers(currentKey);
+    }
+    showToast('Order updated successfully', 'success');
   } catch (err) {
-    console.error('Failed to reorder stage:', err);
-    showToast('Failed to reorder stage: ' + err.message, 'error');
+    console.error('Failed to reorder unit:', err);
+    showToast('Failed to reorder unit: ' + err.message, 'error');
   }
 }
 
@@ -616,7 +634,7 @@ function renderStagesOverview() {
 
   // Filter high-level stages: root stages where parent_stage_key is empty and not subassembly
   const highLevel = stagesList.filter(s => !s.parent_stage_key && !s.is_subassembly);
-  highLevel.sort((a, b) => (a.sequence_num || 0) - (b.sequence_num || 0));
+  highLevel.sort(compareStagesByOrder);
 
   if (highLevel.length === 0) {
     grid.innerHTML = `
@@ -629,20 +647,19 @@ function renderStagesOverview() {
     return;
   }
 
-  // Count inventory sub-units & build sub-assemblies
-  const topBuild = getTopLevelBuildStage();
-  const buildKey = topBuild ? topBuild.stage_key : 'BUILD';
+  // Count inventory subunits
   const invSubCount = stagesList.filter(s => s.parent_stage_key === 'INVENTORY' || ['RECEIVE', 'VERIFY', 'SCAN', 'VERIFY_STORE', 'INSPECT', 'STORE', 'STORE_KIT'].includes(s.stage_key)).length;
-  const buildSubCount = stagesList.filter(s => s.parent_stage_key === buildKey || (s.is_subassembly && s.parent_stage_key !== 'INVENTORY')).length;
 
   grid.innerHTML = highLevel.map((st, idx) => {
     const isInventory = st.stage_key === 'INVENTORY';
     const isBuild = isTopLevelBuildStage(st);
-    const isGroup = st.unit_category === 'GROUP' || st.unit_category === 'PARENT' || isBuild || isInventory;
-    const isSubunit = !isGroup && Boolean(st.parent_stage_key);
-    const isStandalone = !isGroup && !st.parent_stage_key;
-    const icon = STAGE_ICONS[st.stage_key] || (isBuild ? '⚙️' : (isInventory ? '📦' : (isGroup ? '🏛️' : (isSubunit ? '🧩' : '⚡'))));
-    const inputsCount = (st.bom_inputs || []).length;
+    const isComposite = st.is_composite_unit || st.unit_category === 'COMPOSITE_UNIT' || st.unit_category === 'GROUP' || st.unit_category === 'PARENT' || isBuild || isInventory;
+    const isSubunit = !isComposite && (st.is_subunit || st.unit_category === 'SUBUNIT' || Boolean(st.parent_stage_key));
+    const isStandalone = !isComposite && !isSubunit;
+    const icon = STAGE_ICONS[st.stage_key] || (isBuild ? '⚙️' : (isInventory ? '📦' : (isComposite ? '🏛️' : (isSubunit ? '🧩' : '⚡'))));
+    const sourceLabel = st.is_first_operational_unit
+      ? 'Master BoM'
+      : `${(st.source_stages || []).length} src`;
     const outputsCount = (st.output_items || []).length;
     const propsCount = (st.assigned_parameters || []).length;
     const isFirst = idx === 0;
@@ -664,16 +681,16 @@ function renderStagesOverview() {
           <div class="flex items-center justify-between mb-3 text-xs">
             <div class="flex items-center space-x-1.5">
               <span class="px-2.5 py-0.5 rounded-full font-bold text-[10px] bg-slate-100 text-slate-700 border border-slate-200 font-mono">
-                Step ${st.sequence_num || (idx + 1)}
+                Stage ${st.sequence_num || (idx + 1)}
               </span>
               <!-- 1-Click Reorder Controls -->
               <div class="flex items-center space-x-0.5 bg-slate-100 p-0.5 rounded-md border border-slate-200 text-[10px]" title="Reorder Stage Sequence">
                 <button type="button" onclick="reorderStage(event, '${st.id}', 'up')"
                         class="px-1.5 py-0.5 hover:bg-white rounded transition-colors ${isFirst ? 'opacity-30 cursor-not-allowed text-gray-400' : 'text-gray-700 hover:text-indigo-600 font-bold'}"
-                        ${isFirst ? 'disabled' : ''} title="Move Earlier (Step Up)">◀</button>
+                        ${isFirst ? 'disabled' : ''} title="Move Earlier (Stage Up)">◀</button>
                 <button type="button" onclick="reorderStage(event, '${st.id}', 'down')"
                         class="px-1.5 py-0.5 hover:bg-white rounded transition-colors ${isLast ? 'opacity-30 cursor-not-allowed text-gray-400' : 'text-gray-700 hover:text-indigo-600 font-bold'}"
-                        ${isLast ? 'disabled' : ''} title="Move Later (Step Down)">▶</button>
+                        ${isLast ? 'disabled' : ''} title="Move Later (Stage Down)">▶</button>
               </div>
             </div>
 
@@ -698,12 +715,12 @@ function renderStagesOverview() {
                   ${st.name}
                 </h4>
               </div>
-              <span class="px-2 py-0.5 rounded text-[9px] font-bold ${isGroup ? 'bg-amber-100 text-amber-900 border border-amber-300' : (isSubunit ? 'bg-purple-100 text-purple-800 border border-purple-200' : 'bg-slate-100 text-slate-700 border border-slate-200')}">
-                ${isGroup ? '🏛️ Group' : (isSubunit ? `🧩 Sub-Unit (${escapeHtml(st.parent_stage_key)})` : '⚙️ Standalone Unit')}
+              <span class="px-2 py-0.5 rounded text-[9px] font-bold ${isComposite ? 'bg-amber-100 text-amber-900 border border-amber-300' : (isSubunit ? 'bg-purple-100 text-purple-800 border border-purple-200' : 'bg-slate-100 text-slate-700 border border-slate-200')}">
+                ${isComposite ? '🏛️ Composite Unit' : (isSubunit ? `🧩 Subunit (${escapeHtml(st.parent_stage_key)})` : '⚙️ Standalone Unit')}
               </span>
             </div>
             <p class="text-xs text-gray-500 line-clamp-2 leading-relaxed">
-              ${st.description || (isGroup ? 'Logical group of units (no inputs, outputs, or property specs)' : 'Manufacturing workstation')}
+              ${st.description || (isComposite ? 'Composite Unit coordinating constituent Subunits (no direct inputs, outputs, or property specs)' : 'Standalone Unit workstation')}
             </p>
           </div>
         </div>
@@ -713,41 +730,41 @@ function renderStagesOverview() {
           ${isInventory ? `
             <div class="mb-4 p-3 bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200/80 rounded-xl">
               <div class="flex items-center space-x-1.5 text-blue-900 font-bold text-xs">
-                <span>📦</span><span>Group: Inventory</span>
+                <span>📦</span><span>Composite Unit: Inventory</span>
               </div>
               <p class="text-[11px] text-blue-700 mt-1 font-medium">
-                Groups <strong>${invSubCount || 3}</strong> constituent units: Receive, Verify, Scan
+                Coordinates <strong>${invSubCount || 3}</strong> Subunits: Receive, Verify, Scan
               </p>
             </div>
           ` : (isBuild ? `
             <div class="mb-4 p-3 bg-gradient-to-r from-purple-50 to-indigo-50 border border-purple-200/80 rounded-xl">
               <div class="flex items-center justify-between">
                 <div class="flex items-center space-x-1.5 text-purple-900 font-bold text-xs">
-                  <span>⚙️</span><span>Group: Sub-Assemblies</span>
+                  <span>⚙️</span><span>Composite Unit</span>
                 </div>
-                <span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-bold">Group</span>
+                <span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-bold">Composite Unit</span>
               </div>
               <p class="text-[11px] text-purple-700 mt-1 font-medium">
-                Groups <strong>${buildSubCount}</strong> constituent units &amp; modular sub-assemblies
+                Coordinates <strong>${childCount}</strong> Subunits
               </p>
             </div>
-          ` : (isGroup ? `
+          ` : (isComposite ? `
             <div class="mb-4 p-3 bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200/80 rounded-xl">
               <div class="flex items-center justify-between">
                 <div class="flex items-center space-x-1.5 text-amber-900 font-bold text-xs">
-                  <span>🏛️</span><span>Group</span>
+                  <span>🏛️</span><span>Composite Unit</span>
                 </div>
-                <span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">${childCount} Constituent Units</span>
+                <span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">${childCount} Subunits</span>
               </div>
               <p class="text-[11px] text-amber-800 mt-1 font-medium">
-                Groups <strong>${childCount}</strong> units. Groups are just defined; all work specs and widgets are defined in constituent units.
+                Coordinates <strong>${childCount}</strong> Subunits. All operational specs and widgets are defined in its constituent Subunits.
               </p>
             </div>
           ` : `
             <div class="mb-2 grid grid-cols-2 gap-2 text-[11px]">
               <div class="p-2 bg-slate-50 border border-slate-100 rounded-lg">
                 <span class="text-gray-400 block text-[9px] uppercase font-bold">Work BoM</span>
-                <span class="font-bold text-gray-800">${inputsCount} in / ${outputsCount} out</span>
+                <span class="font-bold text-gray-800">${sourceLabel} / ${outputsCount} out</span>
               </div>
               <div class="p-2 bg-slate-50 border border-slate-100 rounded-lg">
                 <span class="text-gray-400 block text-[9px] uppercase font-bold">Properties</span>
@@ -774,19 +791,19 @@ function renderStagesOverview() {
             ` : (isBuild ? `
               <button type="button" onclick="event.stopPropagation(); showUnitCustomizationView('${st.id}', 'overview')"
                       class="font-bold text-purple-700 hover:text-purple-900 flex items-center space-x-1 text-xs"
-                      title="Customize Top-Level Build Unit: ${escapeHtml(st.name)} (${escapeHtml(st.stage_key)})">
-                <span>✏️</span><span>Customize Group</span>
+                      title="Customize Composite Unit: ${escapeHtml(st.name)} (${escapeHtml(st.stage_key)})">
+                <span>✏️</span><span>Customize Composite</span>
               </button>
               <button type="button" onclick="event.stopPropagation(); showBuildSubassembliesView('${st.stage_key}')"
                        class="px-2.5 py-1 bg-purple-50 hover:bg-purple-100 text-purple-700 font-bold rounded-lg border border-purple-200 text-xs flex items-center space-x-1 transition-colors">
-                <span>Sub-Assemblies (${buildSubCount})</span><span>→</span>
+                <span>Subunits (${childCount})</span><span>→</span>
               </button>
-            ` : (isGroup ? `
+            ` : (isComposite ? `
               <span class="font-bold text-amber-800 flex items-center space-x-1 group-hover:translate-x-1 transition-transform">
-                <span>Explore Constituent Units (${childCount})</span><span>→</span>
+                <span>Explore Subunits (${childCount})</span><span>→</span>
               </span>
               <span class="text-[10px] text-amber-700 font-mono font-semibold px-2 py-0.5 rounded bg-amber-100">
-                Group
+                Composite Unit
               </span>
             ` : `
               <span class="font-bold text-gray-700 group-hover:text-indigo-600 flex items-center space-x-1 group-hover:translate-x-1 transition-transform">
@@ -810,7 +827,7 @@ function renderInventorySubunits() {
   if (!grid) return;
 
   const subunits = stagesList.filter(s => s.parent_stage_key === 'INVENTORY' || ['RECEIVE', 'VERIFY', 'SCAN', 'VERIFY_STORE', 'INSPECT', 'STORE', 'STORE_KIT'].includes(s.stage_key));
-  subunits.sort((a, b) => (a.sequence_num || 0) - (b.sequence_num || 0));
+  subunits.sort(compareStagesByOrder);
 
   if (subunits.length === 0) {
     grid.innerHTML = `
@@ -823,15 +840,17 @@ function renderInventorySubunits() {
     return;
   }
 
-  grid.innerHTML = subunits.map(s => {
+  grid.innerHTML = subunits.map((s, idx) => {
     const isReceive = s.stage_key === 'RECEIVE';
     const isVerify = s.stage_key === 'VERIFY' || s.stage_key === 'VERIFY_STORE' || s.stage_key === 'INSPECT';
     const isScan = s.stage_key === 'SCAN' || s.stage_key === 'STORE' || s.stage_key === 'STORE_KIT';
     const icon = STAGE_ICONS[s.stage_key] || (isVerify ? '🔍' : (isScan ? '🏷️' : '📦'));
-    const inputsCount = (s.bom_inputs || []).length;
+    const inputsCount = s.is_first_operational_unit ? 'Master BoM' : `${(s.source_stages || []).length} src`;
     const propsCount = (s.assigned_parameters || []).length;
+    const isFirst = idx === 0;
+    const isLast = idx === subunits.length - 1;
 
-    let subLabel = 'Inventory Sub-Unit';
+    let subLabel = 'Inventory Subunit';
     if (isReceive) subLabel = '1.1 Intake / Receive';
     else if (isVerify) subLabel = '1.2 Verify';
     else if (isScan) subLabel = '1.3 Scan';
@@ -842,9 +861,19 @@ function renderInventorySubunits() {
         <div>
           <!-- Top Row -->
           <div class="flex items-center justify-between mb-3 text-xs">
-            <span class="px-2 py-0.5 rounded font-bold text-[10px] bg-slate-100 text-slate-700 border border-slate-200 font-mono">
-              Step 1.${s.sequence_num || 1}
-            </span>
+            <div class="flex items-center space-x-1.5">
+              <span class="px-2 py-0.5 rounded font-bold text-[10px] bg-slate-100 text-slate-700 border border-slate-200 font-mono">
+                Stage 1.${s.sequence_num || (idx + 1)}
+              </span>
+              <div class="flex items-center space-x-0.5 bg-slate-100 p-0.5 rounded-md border border-slate-200 text-[10px]" title="Reorder Subunit Sequence">
+                <button type="button" onclick="reorderStage(event, '${s.id}', 'up')"
+                        class="px-1.5 py-0.5 hover:bg-white rounded transition-colors ${isFirst ? 'opacity-30 cursor-not-allowed text-gray-400' : 'text-gray-700 hover:text-blue-600 font-bold'}"
+                        ${isFirst ? 'disabled' : ''} title="Move Earlier">◀</button>
+                <button type="button" onclick="reorderStage(event, '${s.id}', 'down')"
+                        class="px-1.5 py-0.5 hover:bg-white rounded transition-colors ${isLast ? 'opacity-30 cursor-not-allowed text-gray-400' : 'text-gray-700 hover:text-blue-600 font-bold'}"
+                        ${isLast ? 'disabled' : ''} title="Move Later">▶</button>
+              </div>
+            </div>
             <span class="px-2 py-0.5 rounded font-bold text-[10px] bg-blue-100 text-blue-800 border border-blue-200">
               ${subLabel}
             </span>
@@ -941,55 +970,67 @@ function renderBuildSubassemblies(buildStageKey = null) {
 
   if (topBuild) {
     if (breadcrumbTitle) {
-      breadcrumbTitle.textContent = `${topBuild.name} (${topBuild.stage_key}) - Level 1: Sub-Assemblies`;
+      breadcrumbTitle.textContent = `${topBuild.name} (${topBuild.stage_key}) - Level 1: Units`;
     }
     if (headerTitle) {
-      headerTitle.textContent = `${topBuild.name} (${topBuild.stage_key}): Sub-Assemblies`;
+      headerTitle.textContent = `${topBuild.name} (${topBuild.stage_key}): Units`;
     }
     if (headerSubtitle) {
-      headerSubtitle.textContent = `Modular sub-assembly units operating under ${topBuild.name}. Click any card to customize individual inputs, outputs, and parameters.`;
+      headerSubtitle.textContent = `Modular units operating under ${topBuild.name}. Click any card to customize individual inputs, outputs, and parameters.`;
     }
     if (btnCustTop) {
       btnCustTop.onclick = (e) => {
         if (e && e.stopPropagation) e.stopPropagation();
         showUnitCustomizationView(topBuild.id, 'build');
       };
-      btnCustTop.title = `Customize Top-Level Build Stage: ${topBuild.name} (${topBuild.stage_key})`;
+      btnCustTop.title = `Customize Composite Unit: ${topBuild.name} (${topBuild.stage_key})`;
     }
   }
 
-  // Filter sub-assemblies and assemblies under this build stage
-  const subassemblies = stagesList.filter(s => s.parent_stage_key === parentKey || s.parent_stage_key === 'BUILD' || (s.is_subassembly && s.parent_stage_key !== 'INVENTORY' && !['RECEIVE', 'VERIFY', 'SCAN', 'VERIFY_STORE', 'INSPECT', 'STORE', 'STORE_KIT'].includes(s.stage_key)));
-  subassemblies.sort((a, b) => (a.sequence_num || 0) - (b.sequence_num || 0));
+  // Filter subunits strictly belonging to this composite unit so ordering operates on true siblings
+  const subassemblies = stagesList.filter(s => s.parent_stage_key === parentKey);
+  subassemblies.sort(compareStagesByOrder);
 
   if (subassemblies.length === 0) {
     grid.innerHTML = `
       <div class="col-span-3 py-10 text-center text-gray-400 bg-white rounded-2xl border border-dashed border-gray-200">
         <span class="text-3xl block mb-2">⚙️</span>
-        <p class="font-bold text-gray-700 text-sm">No sub-assemblies or assemblies defined under ${topBuild ? topBuild.name : 'Build'} yet.</p>
-        <p class="text-xs text-gray-400 mt-1">Click "+ Define Sub-Assembly Unit" to add modular build units.</p>
+        <p class="font-bold text-gray-700 text-sm">No units defined under ${topBuild ? topBuild.name : 'Composite Unit'} yet.</p>
+        <p class="text-xs text-gray-400 mt-1">Click "+ Define Subunit" to add modular units.</p>
       </div>
     `;
     return;
   }
 
-  grid.innerHTML = subassemblies.map(s => {
+  grid.innerHTML = subassemblies.map((s, idx) => {
     const isMainAssembly = s.stage_key.includes('MAIN') || s.stage_key.includes('INTEGRATION');
-    const inputsCount = (s.bom_inputs || []).length;
+    const inputsCount = s.is_first_operational_unit ? 'Master BoM' : `${(s.source_stages || []).length} src`;
     const propsCount = (s.assigned_parameters || []).length;
+    const isFirst = idx === 0;
+    const isLast = idx === subassemblies.length - 1;
 
     return `
       <div onclick="showUnitCustomizationView('${s.id}', 'build')"
            class="group bg-white border border-gray-200 hover:border-purple-400 hover:shadow-lg rounded-2xl p-5 transition-all duration-200 cursor-pointer flex flex-col justify-between relative overflow-hidden card-hover-effect">
         
         <div>
-          <!-- Top Row: Unit Sequence & Type Badge -->
+          <!-- Top Row: Unit Sequence, Reorder Controls & Type Badge -->
           <div class="flex items-center justify-between mb-3 text-xs">
-            <span class="px-2 py-0.5 rounded font-bold text-[10px] bg-slate-100 text-slate-700 border border-slate-200 font-mono">
-              Unit ${s.sequence_num || 1}
-            </span>
+            <div class="flex items-center space-x-1.5">
+              <span class="px-2 py-0.5 rounded font-bold text-[10px] bg-slate-100 text-slate-700 border border-slate-200 font-mono">
+                Stage ${s.sequence_num || (idx + 1)}
+              </span>
+              <div class="flex items-center space-x-0.5 bg-slate-100 p-0.5 rounded-md border border-slate-200 text-[10px]" title="Reorder Subunit Sequence">
+                <button type="button" onclick="reorderStage(event, '${s.id}', 'up')"
+                        class="px-1.5 py-0.5 hover:bg-white rounded transition-colors ${isFirst ? 'opacity-30 cursor-not-allowed text-gray-400' : 'text-gray-700 hover:text-purple-600 font-bold'}"
+                        ${isFirst ? 'disabled' : ''} title="Move Earlier">◀</button>
+                <button type="button" onclick="reorderStage(event, '${s.id}', 'down')"
+                        class="px-1.5 py-0.5 hover:bg-white rounded transition-colors ${isLast ? 'opacity-30 cursor-not-allowed text-gray-400' : 'text-gray-700 hover:text-purple-600 font-bold'}"
+                        ${isLast ? 'disabled' : ''} title="Move Later">▶</button>
+              </div>
+            </div>
             <span class="px-2 py-0.5 rounded font-bold text-[10px] ${isMainAssembly ? 'bg-indigo-100 text-indigo-800 border border-indigo-200' : 'bg-purple-100 text-purple-800 border border-purple-200'}">
-              ${isMainAssembly ? 'Main Assembly' : 'Sub-Assembly'}
+              ${isMainAssembly ? 'Main Unit' : 'Unit'}
             </span>
           </div>
 
@@ -1002,7 +1043,7 @@ function renderBuildSubassemblies(buildStageKey = null) {
               ${s.name}
             </h4>
             <p class="text-[11px] text-gray-500 line-clamp-2 leading-relaxed">
-              ${s.description || 'Modular assembly and subassembly operation'}
+              ${s.description || 'Modular unit operation'}
             </p>
           </div>
         </div>
@@ -1268,7 +1309,10 @@ async function openAddStagePage(type = 'pipeline') {
   }
 
   currentStageInputs = [];
-  renderStageInputsList();
+  currentStageSources = [];
+  currentEditingIsFirstUnit = false;
+  currentEditingStageKey = '';
+  renderStageSourcesChecklist('');
 
   currentStageOutputs = [];
   renderStageOutputsList();
@@ -1338,13 +1382,13 @@ function populateParentStageSelect(selectedParentKey = '') {
   const select = document.getElementById('stage-parent-input');
   if (!select) return;
   const currentId = document.getElementById('stage-orig-id')?.value;
-  // Candidates: stages that are GROUP or have children or root stages
-  const groups = stagesList.filter(s => {
+  // Candidates: Composite Units
+  const composites = stagesList.filter(s => {
     if (currentId && String(s.id) === String(currentId)) return false;
-    return s.unit_category === 'GROUP' || s.unit_category === 'PARENT' || s.assembly_type === 'BUILD_UNIT' || s.assembly_type === 'GROUP_CONTAINER' || s.stage_key === 'BUILD' || s.stage_key === 'INVENTORY' || s.stage_key === 'INCOMING_INSPECTION' || s.stage_key === 'SUBASSEMBLY' || s.stage_key === 'MAIN_ASSEMBLY' || s.stage_key === 'PRODUCTION_TEST';
+    return s.is_composite_unit || s.unit_category === 'COMPOSITE_UNIT' || s.unit_category === 'GROUP' || s.unit_category === 'PARENT' || s.assembly_type === 'COMPOSITE_UNIT' || s.assembly_type === 'BUILD_UNIT' || s.assembly_type === 'GROUP_CONTAINER' || s.stage_key === 'BUILD' || s.stage_key === 'INVENTORY' || s.stage_key === 'INCOMING_INSPECTION' || s.stage_key === 'SUBASSEMBLY' || s.stage_key === 'MAIN_ASSEMBLY' || s.stage_key === 'PRODUCTION_TEST';
   });
 
-  select.innerHTML = '<option value="">-- None (Standalone Unit) --</option>' + groups.map(p => `
+  select.innerHTML = '<option value="">-- None (Standalone Unit) --</option>' + composites.map(p => `
     <option value="${escapeHtml(p.stage_key)}" ${p.stage_key === selectedParentKey ? 'selected' : ''}>
       ${escapeHtml(p.name)} (${escapeHtml(p.stage_key)})
     </option>
@@ -1357,18 +1401,25 @@ function populateParentStageSelect(selectedParentKey = '') {
 function handleParentGroupChange(parentKey) {
   const badgeEl = document.getElementById('unit-form-badge');
   const iconEl = document.getElementById('unit-form-icon');
+  const categorySelect = document.getElementById('unit-category-input');
   if (parentKey) {
+    if (categorySelect && categorySelect.value === 'STANDALONE_UNIT') {
+      categorySelect.value = 'SUBUNIT';
+    }
     const parent = stagesList.find(s => s.stage_key === parentKey);
     const parentName = parent ? parent.name : parentKey;
     if (iconEl) iconEl.innerText = '🧩';
     if (badgeEl) {
       badgeEl.innerHTML = `
         <span class="px-2.5 py-0.5 rounded font-bold text-xs bg-purple-100 text-purple-800 border border-purple-200">
-          🧩 Sub-Unit under ${escapeHtml(parentName)}
+          🧩 Subunit under ${escapeHtml(parentName)}
         </span>
       `;
     }
   } else {
+    if (categorySelect && categorySelect.value === 'SUBUNIT') {
+      categorySelect.value = 'STANDALONE_UNIT';
+    }
     if (iconEl) iconEl.innerText = '⚙️';
     if (badgeEl) {
       badgeEl.innerHTML = `
@@ -1390,28 +1441,40 @@ function renderGroupMembers(stageKey) {
     return;
   }
 
-  const memberUnits = stagesList.filter(s => s.parent_stage_key === stageKey);
+  const memberUnits = stagesList
+    .filter(s => s.parent_stage_key === stageKey)
+    .sort(compareStagesByOrder);
   section.classList.remove('hidden');
 
   if (memberUnits.length === 0) {
     container.innerHTML = `
       <div class="p-4 text-center bg-slate-50 rounded-xl border border-dashed border-gray-300">
-        <p class="text-xs text-gray-500 font-medium">No constituent units currently grouped under "${stageKey}".</p>
-        <p class="text-[11px] text-gray-400 mt-0.5">Click "Add Unit into this Group" above to create operational units inside this group.</p>
+        <p class="text-xs text-gray-500 font-medium">No Subunits currently assigned under "${escapeHtml(stageKey)}".</p>
+        <p class="text-[11px] text-gray-400 mt-0.5">Click "Add Subunit" above to create functional Subunits inside this Composite Unit.</p>
       </div>
     `;
     return;
   }
 
-  container.innerHTML = memberUnits.map(unit => {
-    const bomCount = (unit.bom_inputs || []).length;
+  container.innerHTML = memberUnits.map((unit, idx) => {
+    const bomCount = unit.is_first_operational_unit ? 'Master BoM' : `${(unit.source_stages || []).length} source(s)`;
     const outCount = (unit.output_items || []).length || (unit.output_product_name ? 1 : 0);
     const propsCount = (unit.assigned_parameters || []).length;
+    const isFirst = idx === 0;
+    const isLast = idx === memberUnits.length - 1;
     return `
       <div class="flex items-center justify-between p-3 bg-slate-50 hover:bg-slate-100 rounded-xl border border-gray-200 transition-colors">
         <div class="flex items-center space-x-3">
+          <div class="flex flex-col space-y-0.5 bg-white p-0.5 rounded-md border border-gray-200 text-[10px]" title="Reorder Subunit">
+            <button type="button" onclick="reorderStage(event, '${unit.id}', 'up')"
+                    class="px-1 py-0.2 hover:bg-indigo-50 rounded transition-colors ${isFirst ? 'opacity-30 cursor-not-allowed text-gray-400' : 'text-gray-700 hover:text-indigo-600 font-bold'}"
+                    ${isFirst ? 'disabled' : ''} title="Move Subunit Up">▲</button>
+            <button type="button" onclick="reorderStage(event, '${unit.id}', 'down')"
+                    class="px-1 py-0.2 hover:bg-indigo-50 rounded transition-colors ${isLast ? 'opacity-30 cursor-not-allowed text-gray-400' : 'text-gray-700 hover:text-indigo-600 font-bold'}"
+                    ${isLast ? 'disabled' : ''} title="Move Subunit Down">▼</button>
+          </div>
           <span class="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-800 font-mono text-xs font-bold flex items-center justify-center">
-            ${unit.sequence_num || '--'}
+            ${unit.sequence_num || (idx + 1)}
           </span>
           <div>
             <div class="flex items-center space-x-2">
@@ -1419,7 +1482,7 @@ function renderGroupMembers(stageKey) {
               <span class="font-mono text-[10px] text-gray-500 bg-white px-1.5 py-0.5 rounded border border-gray-200">${escapeHtml(unit.stage_key)}</span>
             </div>
             <div class="flex items-center space-x-2 text-[10px] text-gray-500 mt-0.5">
-              <span>📥 <strong>${bomCount}</strong> input(s)</span>
+              <span>🔗 <strong>${bomCount}</strong></span>
               <span>•</span>
               <span>📤 <strong>${outCount}</strong> output(s)</span>
               <span>•</span>
@@ -1429,7 +1492,7 @@ function renderGroupMembers(stageKey) {
         </div>
         <div class="flex items-center space-x-2">
           <button type="button" onclick="showUnitCustomizationView('${unit.id}')" class="px-2.5 py-1 text-xs font-semibold text-indigo-700 bg-white hover:bg-indigo-50 border border-indigo-200 rounded-lg shadow-2xs">
-            Edit Unit →
+            Edit Subunit →
           </button>
         </div>
       </div>
@@ -1438,17 +1501,22 @@ function renderGroupMembers(stageKey) {
 }
 
 function handleAddUnitIntoCurrentGroup() {
-  const groupKey = document.getElementById('stage-key-input')?.value.trim().toUpperCase();
+  const compositeKey = document.getElementById('stage-key-input')?.value.trim().toUpperCase();
   openAddStagePage();
-  handleUnitCategoryChange('UNIT');
-  if (groupKey) {
-    populateParentStageSelect(groupKey);
-    handleParentGroupChange(groupKey);
+  handleUnitCategoryChange('SUBUNIT');
+  if (compositeKey) {
+    populateParentStageSelect(compositeKey);
+    handleParentGroupChange(compositeKey);
   }
 }
 
 function handleUnitCategoryChange(category) {
-  const normCat = (category === 'GROUP' || category === 'PARENT') ? 'GROUP' : 'UNIT';
+  let normCat = 'STANDALONE_UNIT';
+  if (category === 'COMPOSITE_UNIT' || category === 'GROUP' || category === 'PARENT') {
+    normCat = 'COMPOSITE_UNIT';
+  } else if (category === 'SUBUNIT' || category === 'SUB_UNIT' || category === 'CHILD' || category === 'CHILD_ONLY') {
+    normCat = 'SUBUNIT';
+  }
   const categorySelect = document.getElementById('unit-category-input');
   if (categorySelect && categorySelect.value !== normCat) {
     categorySelect.value = normCat;
@@ -1464,8 +1532,8 @@ function handleUnitCategoryChange(category) {
 
   const currentKey = document.getElementById('stage-key-input')?.value.trim().toUpperCase();
 
-  if (normCat === 'GROUP') {
-    // Groups are purely containers: no widgets, no inputs, no outputs, no properties, no parent
+  if (normCat === 'COMPOSITE_UNIT') {
+    // Composite Units coordinate Subunits: no widgets, no inputs, no outputs, no properties, no parent
     if (parentNotice) parentNotice.classList.remove('hidden');
     if (parentContainer) parentContainer.classList.add('hidden');
     if (inputsSection) inputsSection.classList.add('hidden');
@@ -1481,12 +1549,25 @@ function handleUnitCategoryChange(category) {
     if (badgeEl) {
       badgeEl.innerHTML = `
         <span class="px-2.5 py-0.5 rounded font-bold text-xs bg-amber-100 text-amber-900 border border-amber-300">
-          🏛️ Group
+          🏛️ Composite Unit
         </span>
       `;
     }
+  } else if (normCat === 'STANDALONE_UNIT') {
+    // STANDALONE_UNIT: independent unit — hide parent selection dropdown, show all widgets & specs
+    if (parentNotice) parentNotice.classList.add('hidden');
+    if (groupMembersSection) groupMembersSection.classList.add('hidden');
+    if (parentContainer) parentContainer.classList.add('hidden');
+    if (inputsSection) inputsSection.classList.remove('hidden');
+    if (outputSection) outputSection.classList.remove('hidden');
+    if (widgetsSection) widgetsSection.classList.remove('hidden');
+    if (propertiesSection) propertiesSection.classList.remove('hidden');
+
+    const parentSelect = document.getElementById('stage-parent-input');
+    if (parentSelect) parentSelect.value = '';
+    handleParentGroupChange('');
   } else {
-    // UNIT: Standalone when parent is None, sub-unit under group otherwise. All widgets & specs available!
+    // SUBUNIT: belongs to a Composite Unit — show parent selection dropdown and all widgets & specs
     if (parentNotice) parentNotice.classList.add('hidden');
     if (groupMembersSection) groupMembersSection.classList.add('hidden');
     if (parentContainer) parentContainer.classList.remove('hidden');
@@ -1506,10 +1587,12 @@ function populateUnitForm(stage) {
   const isTopBuild = isTopLevelBuildStage(stage);
   
   let category = stage.unit_category;
-  if (category in {'GROUP': 1, 'PARENT': 1} || isTopBuild || stage.stage_key === 'INVENTORY' || stage.stage_key === 'INCOMING_INSPECTION' || stage.stage_key === 'SUBASSEMBLY' || stage.stage_key === 'MAIN_ASSEMBLY' || stage.stage_key === 'PRODUCTION_TEST' || stage.assembly_type === 'BUILD_UNIT' || stage.assembly_type === 'GROUP_CONTAINER') {
-    category = 'GROUP';
+  if (stage.is_composite_unit || category in {'COMPOSITE_UNIT': 1, 'GROUP': 1, 'PARENT': 1} || isTopBuild || stage.stage_key === 'INVENTORY' || stage.stage_key === 'INCOMING_INSPECTION' || stage.stage_key === 'SUBASSEMBLY' || stage.stage_key === 'MAIN_ASSEMBLY' || stage.stage_key === 'PRODUCTION_TEST' || stage.assembly_type === 'COMPOSITE_UNIT' || stage.assembly_type === 'BUILD_UNIT' || stage.assembly_type === 'GROUP_CONTAINER') {
+    category = 'COMPOSITE_UNIT';
+  } else if (stage.is_subunit || category === 'SUBUNIT' || Boolean(stage.parent_stage_key)) {
+    category = 'SUBUNIT';
   } else {
-    category = 'UNIT';
+    category = 'STANDALONE_UNIT';
   }
 
   document.getElementById('stage-orig-id').value = stage.id;
@@ -1522,7 +1605,7 @@ function populateUnitForm(stage) {
 
   // Set category UI state
   handleUnitCategoryChange(category);
-  if (category === 'UNIT') {
+  if (category === 'SUBUNIT') {
     populateParentStageSelect(stage.parent_stage_key || '');
     handleParentGroupChange(stage.parent_stage_key || '');
   }
@@ -1535,14 +1618,14 @@ function populateUnitForm(stage) {
     if (isReceive) rcvNotice.classList.remove('hidden');
     else rcvNotice.classList.add('hidden');
   }
-  if (outputSection && category !== 'GROUP') {
+  if (outputSection && category !== 'COMPOSITE_UNIT') {
     if (isReceive) outputSection.classList.add('hidden');
     else outputSection.classList.remove('hidden');
   }
 
   // Output Products List
   currentStageOutputs = Array.isArray(stage.output_items) ? JSON.parse(JSON.stringify(stage.output_items)) : [];
-  if (currentStageOutputs.length === 0 && (stage.output_product_code || stage.output_product_name) && category !== 'GROUP') {
+  if (currentStageOutputs.length === 0 && (stage.output_product_code || stage.output_product_name) && category !== 'COMPOSITE_UNIT') {
     currentStageOutputs = [{
       item_code: stage.output_product_code || '',
       name: stage.output_product_name || stage.output_product_code || '',
@@ -1552,15 +1635,22 @@ function populateUnitForm(stage) {
   }
   renderStageOutputsList();
 
-  currentStageInputs = Array.isArray(stage.bom_inputs) ? JSON.parse(JSON.stringify(stage.bom_inputs)) : [];
-  renderStageInputsList();
+  currentStageInputs = [];
+  currentStageSources = Array.isArray(stage.source_stages) ? [...stage.source_stages] : [];
+  currentEditingIsFirstUnit = Boolean(stage.is_first_operational_unit);
+  currentEditingStageKey = stage.stage_key || '';
+  renderStageSourcesChecklist('');
 
   resetStageMultiSelectDropdowns();
   populateStageModalDropdowns();
 
   const assigned = Array.isArray(stage.assigned_parameters) ? stage.assigned_parameters : [];
+  const mutable = Array.isArray(stage.mutable_parameters) ? stage.mutable_parameters : [];
   document.querySelectorAll('input[name="stage_property_checkbox"]').forEach(cb => {
     cb.checked = assigned.includes(cb.value);
+  });
+  document.querySelectorAll('input[name="stage_mutable_property_checkbox"]').forEach(cb => {
+    cb.checked = mutable.includes(cb.value);
   });
   updateStagePropertiesBadge();
 
@@ -1635,17 +1725,6 @@ async function handleDeleteCurrentUnit() {
   } catch (err) {
     console.error('Failed to delete stage:', err);
     showToast(err.message, 'error');
-  }
-}
-
-function toggleStageTypeUI(type) {
-  const outputSection = document.getElementById('stage-output-section');
-  if (outputSection) {
-    if (type === 'subassembly') {
-      outputSection.classList.add('ring-2', 'ring-purple-400/40');
-    } else {
-      outputSection.classList.remove('ring-2', 'ring-purple-400/40');
-    }
   }
 }
 
@@ -2129,13 +2208,19 @@ function populateStageModalDropdowns() {
       propsContainer.innerHTML = `<p class="col-span-3 text-gray-400 italic text-[11px] py-2">No properties in superset yet.</p>`;
     } else {
       propsContainer.innerHTML = componentPropertiesList.map(p => `
-        <label class="flex items-center space-x-2.5 p-2.5 rounded-xl border border-gray-200 bg-white hover:bg-slate-50 cursor-pointer text-xs transition-colors">
-          <input type="checkbox" name="stage_property_checkbox" value="${p.property_key}" onchange="updateStagePropertiesBadge()" class="rounded text-indigo-600 focus:ring-indigo-500">
-          <span class="truncate font-medium text-gray-800" title="${p.property_name} (${p.property_key})">
-            ${p.property_name}
-            <span class="text-[10px] text-gray-400 block font-mono font-normal">${p.property_key}</span>
-          </span>
-        </label>
+        <div class="flex items-center justify-between space-x-2 p-2.5 rounded-xl border border-gray-200 bg-white hover:bg-slate-50 text-xs transition-colors">
+          <label class="flex items-center space-x-2 min-w-0 flex-1 cursor-pointer">
+            <input type="checkbox" name="stage_property_checkbox" value="${escapeHtml(p.property_key)}" onchange="updateStagePropertiesBadge()" class="rounded text-indigo-600 focus:ring-indigo-500">
+            <span class="truncate font-medium text-gray-800" title="${escapeHtml(p.property_name)} (${escapeHtml(p.property_key)})">
+              ${escapeHtml(p.property_name)}
+              <span class="text-[10px] text-gray-400 block font-mono font-normal">${escapeHtml(p.property_key)}</span>
+            </span>
+          </label>
+          <label class="flex items-center space-x-1 shrink-0 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800 cursor-pointer" title="Allow mutating this property at this stage">
+            <input type="checkbox" name="stage_mutable_property_checkbox" value="${escapeHtml(p.property_key)}" class="rounded text-amber-600 focus:ring-amber-500">
+            <span>Mutable</span>
+          </label>
+        </div>
       `).join('');
     }
   }
@@ -2145,16 +2230,6 @@ function updateStagePropertiesBadge() {
   const count = document.querySelectorAll('input[name="stage_property_checkbox"]:checked').length;
   const badge = document.getElementById('stage-properties-count-badge');
   if (badge) badge.innerText = `${count} Selected`;
-}
-
-function handleSelectInputCompFromBom(selectEl) {
-  const compId = selectEl?.value;
-  if (!compId) return;
-  const comp = masterBomList.find(c => c.component_id === compId);
-  const unitInput = document.getElementById('stage-new-input-unit');
-  if (unitInput && comp && comp.unit) {
-    unitInput.value = comp.unit;
-  }
 }
 
 function addSelectedStageInputMaterials() {
@@ -2208,46 +2283,90 @@ function addSelectedStageInputMaterials() {
   showToast(`Added ${addedCount} input material${addedCount === 1 ? '' : 's'}`, 'success');
 }
 
-function addStageInputMaterial() {
-  addSelectedStageInputMaterials();
-}
-
 function removeStageInputMaterial(index) {
   currentStageInputs.splice(index, 1);
   renderStageInputsList();
   renderInputMultiSelectDropdown();
 }
 
-function renderStageInputsList() {
-  const container = document.getElementById('stage-inputs-container');
-  const countBadge = document.getElementById('stage-inputs-count-badge');
-  if (countBadge) countBadge.innerText = `${currentStageInputs.length} Material${currentStageInputs.length === 1 ? '' : 's'} Added`;
-  if (!container) return;
+function filterStageSourceOptions(query) {
+  renderStageSourcesChecklist(query || '');
+}
 
-  if (currentStageInputs.length === 0) {
-    container.innerHTML = `<p class="text-gray-400 italic text-[11px] text-center py-4 bg-slate-50/50 rounded-lg border border-dashed border-gray-200" id="stage-inputs-empty-msg">No input materials added yet. Select components from the BoM superset above.</p>`;
+function toggleStageSource(stageKey, isChecked) {
+  const idx = currentStageSources.indexOf(stageKey);
+  if (isChecked && idx === -1) {
+    currentStageSources.push(stageKey);
+  } else if (!isChecked && idx !== -1) {
+    currentStageSources.splice(idx, 1);
+  }
+  updateStageSourcesBadge();
+}
+
+function updateStageSourcesBadge() {
+  const countBadge = document.getElementById('stage-inputs-count-badge');
+  if (!countBadge) return;
+  if (currentEditingIsFirstUnit) {
+    countBadge.innerText = 'Master BoM (Auto)';
+    countBadge.className = 'text-[11px] font-mono text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200';
+  } else {
+    const n = currentStageSources.length;
+    countBadge.innerText = `${n} Source${n === 1 ? '' : 's'} Selected`;
+    countBadge.className = 'text-[11px] font-mono text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200';
+  }
+}
+
+function renderStageSourcesChecklist(filterText = '') {
+  const firstNotice = document.getElementById('stage-first-unit-bom-notice');
+  const pickerWrapper = document.getElementById('stage-sources-picker-wrapper');
+  const listEl = document.getElementById('stage-sources-checklist');
+
+  updateStageSourcesBadge();
+
+  if (currentEditingIsFirstUnit) {
+    if (firstNotice) firstNotice.classList.remove('hidden');
+    if (pickerWrapper) pickerWrapper.classList.add('hidden');
     return;
   }
 
-  container.innerHTML = currentStageInputs.map((item, idx) => `
-    <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-gray-200 text-xs shadow-2xs">
-      <div class="flex items-center space-x-2">
-        <span class="px-2 py-0.5 rounded font-mono font-bold bg-white text-indigo-900 border border-slate-200 text-[10px]">
-          ${escapeHtml(item.component_id || item.item_code)}
-        </span>
-        <span class="font-bold text-gray-800">${escapeHtml(item.component_name || item.name || '')}</span>
-        <span class="text-gray-500 font-mono text-[11px]">(Qty: <strong>${item.quantity}</strong> ${escapeHtml(item.unit || 'pcs')})</span>
-      </div>
-      <button type="button" onclick="removeStageInputMaterial(${idx})" class="text-rose-500 hover:text-rose-700 font-bold px-2 py-1 hover:bg-rose-50 rounded-lg transition-colors text-xs" title="Remove Input">
-        ✕ Remove
-      </button>
-    </div>
-  `).join('');
+  if (firstNotice) firstNotice.classList.add('hidden');
+  if (pickerWrapper) pickerWrapper.classList.remove('hidden');
+  if (!listEl) return;
+
+  const q = String(filterText || '').trim().toLowerCase();
+  const candidates = (stagesList || []).filter(s => {
+    const isComp = s.is_composite_unit || s.unit_category === 'COMPOSITE_UNIT' || s.is_group_unit;
+    if (isComp) return false;
+    if (currentEditingStageKey && s.stage_key === currentEditingStageKey) return false;
+    if (!q) return true;
+    const hay = `${s.stage_key || ''} ${s.name || ''} ${s.parent_stage_key || ''}`.toLowerCase();
+    return hay.includes(q);
+  });
+
+  if (candidates.length === 0) {
+    listEl.innerHTML = `<p class="text-gray-400 italic text-[11px] text-center py-4">No matching source units found.</p>`;
+    return;
+  }
+
+  listEl.innerHTML = candidates.map(s => {
+    const checked = currentStageSources.includes(s.stage_key);
+    const parentLabel = s.parent_stage_key ? `<span class="text-[10px] text-gray-400">in ${escapeHtml(s.parent_stage_key)}</span>` : `<span class="text-[10px] text-blue-500">Standalone</span>`;
+    return `
+      <label class="flex items-center justify-between px-3 py-2 bg-white hover:bg-indigo-50/50 cursor-pointer transition-colors">
+        <div class="flex items-center space-x-2.5 min-w-0">
+          <input type="checkbox" ${checked ? 'checked' : ''}
+                 onchange="toggleStageSource('${escapeHtml(s.stage_key)}', this.checked)"
+                 class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500">
+          <span class="px-2 py-0.5 rounded font-mono font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] shrink-0">${escapeHtml(s.stage_key)}</span>
+          <span class="font-semibold text-gray-800 truncate">${escapeHtml(s.name)}</span>
+        </div>
+        <div class="shrink-0 ml-2">${parentLabel}</div>
+      </label>`;
+  }).join('');
 }
 
-function handleSelectOutputFromBom(selectEl) {
-  if (!selectEl || !selectEl.value) return;
-  addStageOutputItem();
+function renderStageInputsList() {
+  renderStageSourcesChecklist('');
 }
 
 function addSelectedStageOutputItems() {
@@ -2298,10 +2417,6 @@ function addSelectedStageOutputItems() {
   } else if (alreadyExistCount > 0) {
     showToast(`Selected output product(s) are already defined for this unit`, 'info');
   }
-}
-
-function addStageOutputItem() {
-  addSelectedStageOutputItems();
 }
 
 function removeStageOutputItem(index) {
@@ -2365,43 +2480,49 @@ async function saveStageCustomization(event) {
   const origId = document.getElementById('stage-orig-id').value;
   const stageKey = document.getElementById('stage-key-input').value.trim().toUpperCase();
   const stageName = document.getElementById('stage-name-input').value.trim();
-  const unitCategory = document.getElementById('unit-category-input')?.value || 'UNIT';
-  const isGroup = (unitCategory === 'GROUP' || unitCategory === 'PARENT');
+  const unitCategory = document.getElementById('unit-category-input')?.value || 'STANDALONE_UNIT';
+  const isComposite = (unitCategory === 'COMPOSITE_UNIT' || unitCategory === 'GROUP' || unitCategory === 'PARENT');
+  const isStandalone = (unitCategory === 'STANDALONE_UNIT' || unitCategory === 'STANDALONE');
   const seq = parseInt(document.getElementById('stage-sequence-input').value, 10) || 10;
-  const parentKey = isGroup ? '' : (document.getElementById('stage-parent-input')?.value?.trim() || '');
+  const parentKey = (isComposite || isStandalone) ? '' : (document.getElementById('stage-parent-input')?.value?.trim() || '');
   const desc = document.getElementById('stage-desc-input')?.value.trim() || '';
-  const isTopBuild = origId ? isTopLevelBuildStage(stagesList.find(s => String(s.id) === String(origId))) : (stageKey === 'BUILD');
 
   if (!stageKey || !stageName) {
-    showToast('Stage Code and Name are required', 'error');
+    showToast('Unit Code and Name are required', 'error');
     return;
   }
 
   const checkedProps = [];
-  if (!isGroup) {
+  const mutableProps = [];
+  if (!isComposite) {
     document.querySelectorAll('input[name="stage_property_checkbox"]:checked').forEach(cb => {
       checkedProps.push(cb.value);
     });
+    document.querySelectorAll('input[name="stage_mutable_property_checkbox"]:checked').forEach(cb => {
+      if (checkedProps.includes(cb.value)) {
+        mutableProps.push(cb.value);
+      }
+    });
   }
 
-  // Strict validation: Group unit cannot define inputs, outputs, or property specs
-  if (isGroup) {
+  // Strict validation: Composite Unit cannot define sources, outputs, or property specs
+  if (isComposite) {
     const hasProps = document.querySelectorAll('input[name="stage_property_checkbox"]:checked').length > 0;
-    if (currentStageInputs.length > 0 || currentStageOutputs.length > 0 || hasProps) {
-      showToast('Groups are purely containers of grouped units and cannot define inputs, outputs, or property tracking specifications.', 'error');
+    if (currentStageSources.length > 0 || currentStageOutputs.length > 0 || hasProps) {
+      showToast('Composite Units coordinate Subunits and cannot define source units, outputs, or property tracking specifications.', 'error');
       return;
     }
   }
 
-  const firstOutput = (!isGroup && currentStageOutputs.length > 0) ? currentStageOutputs[0] : null;
-  const outputCompId = firstOutput ? firstOutput.item_code : (!isGroup ? (document.getElementById('stage-output-comp')?.value || '') : '');
+  const firstOutput = (!isComposite && currentStageOutputs.length > 0) ? currentStageOutputs[0] : null;
+  const outputCompId = firstOutput ? firstOutput.item_code : (!isComposite ? (document.getElementById('stage-output-comp')?.value || '') : '');
   let outputCompName = firstOutput ? firstOutput.name : '';
   if (!outputCompName && outputCompId) {
     const comp = masterBomList.find(c => c.component_id === outputCompId);
     outputCompName = comp ? comp.component_name : outputCompId;
   }
 
-  const widgetsConfig = isGroup ? {} : {
+  const widgetsConfig = isComposite ? {} : {
     tag_printer: {
       enabled: document.getElementById('widget-printer-enable')?.checked ?? true,
       label_size: document.getElementById('widget-printer-size')?.value || 'standard_sticker',
@@ -2420,6 +2541,7 @@ async function saveStageCustomization(event) {
     }
   };
 
+  const resolvedCategory = isComposite ? 'COMPOSITE_UNIT' : (parentKey ? 'SUBUNIT' : 'STANDALONE_UNIT');
   const payload = {
     pu_id: currentPuId,
     stage_key: stageKey,
@@ -2427,15 +2549,17 @@ async function saveStageCustomization(event) {
     sequence_num: seq,
     sequence: seq,
     description: desc,
-    unit_category: isGroup ? 'GROUP' : 'UNIT',
-    assembly_type: isGroup ? (isTopBuild ? 'BUILD_UNIT' : 'GROUP_CONTAINER') : (parentKey ? 'BUILD_SUBASSEMBLY' : 'STANDARD_STAGE'),
-    is_subassembly: !isGroup && Boolean(parentKey),
-    parent_stage_key: isGroup ? '' : parentKey,
-    bom_inputs: isGroup ? [] : currentStageInputs,
-    output_items: isGroup ? [] : currentStageOutputs,
-    output_product_code: isGroup ? '' : outputCompId,
-    output_product_name: isGroup ? '' : outputCompName,
-    assigned_parameters: isGroup ? [] : checkedProps,
+    unit_category: resolvedCategory,
+    assembly_type: resolvedCategory,
+    is_subassembly: resolvedCategory === 'SUBUNIT',
+    parent_stage_key: isComposite ? '' : parentKey,
+    bom_inputs: [],
+    source_stages: (isComposite || currentEditingIsFirstUnit) ? [] : currentStageSources,
+    output_items: isComposite ? [] : currentStageOutputs,
+    output_product_code: isComposite ? '' : outputCompId,
+    output_product_name: isComposite ? '' : outputCompName,
+    assigned_parameters: isComposite ? [] : checkedProps,
+    mutable_parameters: isComposite ? [] : mutableProps,
     enabled_widgets: widgetsConfig
   };
 
