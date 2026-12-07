@@ -126,8 +126,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 let masterBomList = [];
 
 async function loadMasterBomComponents(search = '') {
-  const tbody = document.getElementById('master-bom-table-body');
-  if (!tbody) return;
+  const traceableBody = document.getElementById('master-bom-traceable-body');
+  const nonTraceableBody = document.getElementById('master-bom-nontraceable-body');
+  if (!traceableBody && !nonTraceableBody) return;
 
   try {
     const res = await SettingsAPI.listMasterBomComponents(search, currentPuId);
@@ -136,49 +137,128 @@ async function loadMasterBomComponents(search = '') {
     renderMasterBomTable();
   } catch (err) {
     console.error('Failed to load BoM components:', err);
-    tbody.innerHTML = `<tr><td colspan="4" class="py-4 text-center text-rose-500 font-semibold">Error: ${err.message}</td></tr>`;
+    const errRow = `<tr><td colspan="5" class="py-4 text-center text-rose-500 font-semibold">Error: ${err.message}</td></tr>`;
+    if (traceableBody) traceableBody.innerHTML = errRow;
+    if (nonTraceableBody) nonTraceableBody.innerHTML = errRow;
   }
 }
 
 function renderMasterBomTable() {
-  const tbody = document.getElementById('master-bom-table-body');
-  if (!tbody) return;
+  const traceableBody = document.getElementById('master-bom-traceable-body');
+  const nonTraceableBody = document.getElementById('master-bom-nontraceable-body');
+  const traceableCountEl = document.getElementById('bom-traceable-count');
+  const nonTraceableCountEl = document.getElementById('bom-nontraceable-count');
+  if (!traceableBody && !nonTraceableBody) return;
 
-  if (masterBomList.length === 0) {
-    tbody.innerHTML = `
-      <tr>
-        <td colspan="4" class="py-8 text-center text-gray-400">
-          <p class="font-semibold text-gray-500">No Master BoM components defined yet.</p>
-          <p class="text-[11px] mt-1">Click "+ Define Component" above to create universal components common across stages.</p>
-        </td>
-      </tr>
-    `;
-    return;
+  const traceableItems = masterBomList.filter(c => c.is_traceable !== false);
+  const nonTraceableItems = masterBomList.filter(c => c.is_traceable === false);
+
+  if (traceableCountEl) traceableCountEl.textContent = `${traceableItems.length} ${traceableItems.length === 1 ? 'item' : 'items'}`;
+  if (nonTraceableCountEl) nonTraceableCountEl.textContent = `${nonTraceableItems.length} ${nonTraceableItems.length === 1 ? 'item' : 'items'}`;
+
+  if (traceableBody) {
+    if (traceableItems.length === 0) {
+      traceableBody.innerHTML = `
+        <tr>
+          <td colspan="5" class="py-6 text-center text-gray-400">
+            <p class="font-semibold text-gray-500">No traceable components found.</p>
+          </td>
+        </tr>
+      `;
+    } else {
+      traceableBody.innerHTML = traceableItems.map(comp => `
+        <tr class="hover:bg-slate-50/80 transition-colors">
+          <td class="py-2.5 px-4 font-mono font-bold text-gray-900">
+            <span class="px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-900">
+              ${comp.component_id}
+            </span>
+          </td>
+          <td class="py-2.5 px-4 font-bold text-gray-900">
+            ${comp.component_name}
+          </td>
+          <td class="py-2.5 px-4">
+            <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+              ${comp.category || 'Uncategorized'}
+            </span>
+          </td>
+          <td class="py-2.5 px-4 text-gray-600">
+            ${comp.description || '<span class="text-gray-300 italic">—</span>'}
+          </td>
+          <td class="py-2.5 px-4 text-right space-x-1 whitespace-nowrap">
+            <button onclick="toggleBomComponentTraceability('${comp.component_id}', false)" class="px-2 py-1 text-amber-700 hover:bg-amber-50 border border-amber-200 rounded font-semibold text-[10px] transition-colors" title="Move to Non-Traceable Items">
+              → Non-Traceable
+            </button>
+            <button onclick="openEditBomComponentModal('${comp.component_id}')" class="px-2 py-1 text-indigo-600 hover:text-indigo-900 hover:bg-indigo-50 rounded font-semibold text-xs transition-colors" title="Edit Component">
+              ✏️
+            </button>
+            <button onclick="deleteBomComponent('${comp.component_id}')" class="px-2 py-1 text-rose-600 hover:text-rose-900 hover:bg-rose-50 rounded font-semibold text-xs transition-colors" title="Delete Component">
+              🗑️
+            </button>
+          </td>
+        </tr>
+      `).join('');
+    }
   }
 
-  tbody.innerHTML = masterBomList.map(comp => `
-    <tr class="hover:bg-slate-50/80 transition-colors">
-      <td class="py-2.5 px-4 font-mono font-bold text-gray-900">
-        <span class="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-indigo-900">
-          ${comp.component_id}
-        </span>
-      </td>
-      <td class="py-2.5 px-4 font-bold text-gray-900">
-        ${comp.component_name}
-      </td>
-      <td class="py-2.5 px-4 text-gray-600">
-        ${comp.description || '<span class="text-gray-300 italic">—</span>'}
-      </td>
-      <td class="py-2.5 px-4 text-right space-x-1 whitespace-nowrap">
-        <button onclick="openEditBomComponentModal('${comp.component_id}')" class="px-2 py-1 text-indigo-600 hover:text-indigo-900 hover:bg-indigo-50 rounded font-semibold text-xs transition-colors" title="Edit Component">
-          ✏️ Edit
-        </button>
-        <button onclick="deleteBomComponent('${comp.component_id}')" class="px-2 py-1 text-rose-600 hover:text-rose-900 hover:bg-rose-50 rounded font-semibold text-xs transition-colors" title="Delete Component">
-          🗑️
-        </button>
-      </td>
-    </tr>
-  `).join('');
+  if (nonTraceableBody) {
+    if (nonTraceableItems.length === 0) {
+      nonTraceableBody.innerHTML = `
+        <tr>
+          <td colspan="5" class="py-6 text-center text-gray-400">
+            <p class="font-semibold text-gray-500">No non-traceable components found.</p>
+          </td>
+        </tr>
+      `;
+    } else {
+      nonTraceableBody.innerHTML = nonTraceableItems.map(comp => `
+        <tr class="hover:bg-amber-50/30 transition-colors">
+          <td class="py-2.5 px-4 font-mono font-bold text-gray-900">
+            <span class="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-900">
+              ${comp.component_id}
+            </span>
+          </td>
+          <td class="py-2.5 px-4 font-bold text-gray-900">
+            ${comp.component_name}
+          </td>
+          <td class="py-2.5 px-4">
+            <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+              ${comp.category || 'Uncategorized'}
+            </span>
+          </td>
+          <td class="py-2.5 px-4">
+            <div class="flex flex-wrap gap-1">
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-amber-50 text-amber-900 border border-amber-200">Batch Number</span>
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-amber-50 text-amber-900 border border-amber-200">PO Number</span>
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-amber-50 text-amber-900 border border-amber-200">Quantity</span>
+            </div>
+          </td>
+          <td class="py-2.5 px-4 text-right space-x-1 whitespace-nowrap">
+            <button onclick="toggleBomComponentTraceability('${comp.component_id}', true)" class="px-2 py-1 text-indigo-700 hover:bg-indigo-50 border border-indigo-200 rounded font-semibold text-[10px] transition-colors" title="Move to Traceable Items">
+              → Traceable
+            </button>
+            <button onclick="openEditBomComponentModal('${comp.component_id}')" class="px-2 py-1 text-indigo-600 hover:text-indigo-900 hover:bg-indigo-50 rounded font-semibold text-xs transition-colors" title="Edit Component">
+              ✏️
+            </button>
+            <button onclick="deleteBomComponent('${comp.component_id}')" class="px-2 py-1 text-rose-600 hover:text-rose-900 hover:bg-rose-50 rounded font-semibold text-xs transition-colors" title="Delete Component">
+              🗑️
+            </button>
+          </td>
+        </tr>
+      `).join('');
+    }
+  }
+}
+
+async function toggleBomComponentTraceability(cid, isTraceable) {
+  try {
+    await SettingsAPI.updateMasterBomComponent(cid, { is_traceable: isTraceable }, currentPuId);
+    showToast(`Component '${cid}' moved to ${isTraceable ? 'Traceable' : 'Non-Traceable'} items`, 'success');
+    const searchVal = document.getElementById('bom-search-input')?.value || '';
+    loadMasterBomComponents(searchVal);
+  } catch (err) {
+    console.error('Failed to update traceability:', err);
+    showToast(err.message, 'error');
+  }
 }
 
 function openAddBomComponentModal() {
@@ -188,6 +268,10 @@ function openAddBomComponentModal() {
   idInput.value = '';
   idInput.readOnly = false;
   document.getElementById('bom-comp-name').value = '';
+  const catEl = document.getElementById('bom-comp-category');
+  if (catEl) catEl.value = '';
+  const traceEl = document.getElementById('bom-comp-traceable');
+  if (traceEl) traceEl.value = 'true';
   document.getElementById('bom-comp-desc').value = '';
   document.getElementById('modal-bom-component').classList.remove('hidden');
   setTimeout(() => idInput.focus(), 50);
@@ -203,6 +287,10 @@ function openEditBomComponentModal(cid) {
   idInput.value = comp.component_id;
   idInput.readOnly = false;
   document.getElementById('bom-comp-name').value = comp.component_name;
+  const catEl = document.getElementById('bom-comp-category');
+  if (catEl) catEl.value = comp.category || '';
+  const traceEl = document.getElementById('bom-comp-traceable');
+  if (traceEl) traceEl.value = comp.is_traceable === false ? 'false' : 'true';
   document.getElementById('bom-comp-desc').value = comp.description || '';
   document.getElementById('modal-bom-component').classList.remove('hidden');
 }
@@ -216,6 +304,8 @@ async function saveBomComponent(event) {
   const origId = document.getElementById('bom-comp-orig-id').value.trim();
   const cid = document.getElementById('bom-comp-id').value.trim().toUpperCase();
   const cname = document.getElementById('bom-comp-name').value.trim();
+  const category = (document.getElementById('bom-comp-category')?.value || '').trim();
+  const isTraceable = (document.getElementById('bom-comp-traceable')?.value || 'true') === 'true';
   const desc = document.getElementById('bom-comp-desc').value.trim();
 
   if (!cid || !cname) {
@@ -224,23 +314,23 @@ async function saveBomComponent(event) {
   }
 
   try {
+    const payload = {
+      component_id: cid,
+      component_name: cname,
+      category: category,
+      is_traceable: isTraceable,
+      description: desc
+    };
     if (origId) {
-      await SettingsAPI.updateMasterBomComponent(origId, {
-        component_id: cid,
-        component_name: cname,
-        description: desc
-      }, currentPuId);
+      await SettingsAPI.updateMasterBomComponent(origId, payload, currentPuId);
       showToast(`Component '${cid}' updated successfully`, 'success');
     } else {
-      await SettingsAPI.createMasterBomComponent({
-        component_id: cid,
-        component_name: cname,
-        description: desc
-      }, currentPuId);
+      await SettingsAPI.createMasterBomComponent(payload, currentPuId);
       showToast(`Component '${cid}' created successfully`, 'success');
     }
     closeBomComponentModal();
-    loadMasterBomComponents();
+    const searchVal = document.getElementById('bom-search-input')?.value || '';
+    loadMasterBomComponents(searchVal);
   } catch (err) {
     console.error('Failed to save BoM component:', err);
     showToast(err.message, 'error');

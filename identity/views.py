@@ -11,6 +11,105 @@ from identity.models import (
     ProcuredComponent, MasterBomComponent
 )
 
+
+NON_TRACEABLE_TRACKED_FIELDS = ('batch_lot', 'po_number', 'quantity')
+
+
+def _parse_bool_flag(val, default=True):
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val)
+    s = str(val).strip().lower()
+    if s in ('true', '1', 'yes', 'y'):
+        return True
+    if s in ('false', '0', 'no', 'n'):
+        return False
+    return default
+
+
+def _resolve_component_is_traceable(pu, product_code, payload=None, imm_fields=None):
+    """Determine whether a component is traceable based on MasterBomComponent definition
+    and optional payload/immutable flag. MasterBomComponent(is_traceable=False) is authoritative.
+    """
+    code = str(product_code or '').strip()
+    if code and pu is not None:
+        comp = MasterBomComponent.objects.filter(
+            models.Q(production_unit=pu) | models.Q(production_unit__isnull=True),
+            component_id__iexact=code,
+        ).first()
+        if comp is not None and not comp.is_traceable:
+            return False
+    if isinstance(payload, dict) and 'is_traceable' in payload:
+        return _parse_bool_flag(payload.get('is_traceable'), default=True)
+    if isinstance(imm_fields, dict) and 'is_traceable' in imm_fields:
+        return _parse_bool_flag(imm_fields.get('is_traceable'), default=True)
+    return True
+
+
+def _extract_non_traceable_values(imm_fields, param_values, raw_qty=None):
+    imm = imm_fields if isinstance(imm_fields, dict) else {}
+    pvals = param_values if isinstance(param_values, dict) else {}
+
+    def _unpack(val):
+        if isinstance(val, dict) and 'value' in val:
+            return str(val.get('value') or '').strip()
+        return str(val or '').strip()
+
+    batch_lot = (
+        _unpack(pvals.get('batch_lot'))
+        or _unpack(pvals.get('batch_number'))
+        or _unpack(imm.get('batch_lot'))
+        or _unpack(imm.get('batch_number'))
+        or _unpack(imm.get('Batch / Lot Number'))
+    )
+    po_number = (
+        _unpack(pvals.get('po_number'))
+        or _unpack(imm.get('po_number'))
+        or _unpack(imm.get('PO Number'))
+    )
+    qty = (
+        _unpack(pvals.get('quantity'))
+        or _unpack(imm.get('quantity'))
+        or _unpack(imm.get('Quantity'))
+        or _unpack(raw_qty)
+        or '1'
+    )
+
+    clean_params = {}
+    if batch_lot:
+        clean_params['batch_lot'] = batch_lot
+    if po_number:
+        clean_params['po_number'] = po_number
+    clean_params['quantity'] = qty
+
+    clean_imm = {
+        'is_traceable': False,
+        'quantity': qty,
+        'Quantity': qty,
+    }
+    if batch_lot:
+        clean_imm['batch_lot'] = batch_lot
+    if po_number:
+        clean_imm['po_number'] = po_number
+    for sys_key in ('source_item_code', 'source_item_name', 'source_product_id', 'source_stage_key'):
+        if imm.get(sys_key):
+            clean_imm[sys_key] = imm[sys_key]
+
+    return clean_imm, clean_params
+
+
+def _generate_non_traceable_batch_key(prod_code, batch_lot=''):
+    code_part = ''.join(ch for ch in str(prod_code or 'ITEM').upper() if ch.isalnum() or ch in ('-', '_'))[:24] or 'ITEM'
+    batch_part = ''.join(ch for ch in str(batch_lot or '').upper() if ch.isalnum() or ch in ('-', '_'))[:24]
+    base = f"BATCH-{code_part}-{batch_part}" if batch_part else f"BATCH-{code_part}"
+    candidate = f"{base}-{uuid.uuid4().hex[:6].upper()}"
+    while StageFinishedProduct.objects.filter(serial_number=candidate).exists():
+        candidate = f"{base}-{uuid.uuid4().hex[:6].upper()}"
+    return candidate
+
 class UnifiedLoginView(APIView):
     """POST /api/v1/identity/login: authenticates ServerAdmin, then TenantUser."""
     def post(self, request):
@@ -960,6 +1059,8 @@ class StageAvailableInputsView(APIView):
                     "unit": mc.unit or 'pcs',
                     "manufacturer": mc.supplier or '',
                     "description": mc.description or '',
+                    "is_traceable": bool(mc.is_traceable),
+                    "tracked_fields": None if mc.is_traceable else list(NON_TRACEABLE_TRACKED_FIELDS),
                     "source_type": "BOM",
                 })
             return JsonResponse({
@@ -1011,6 +1112,7 @@ class StageAvailableInputsView(APIView):
                 "manufacturer": str(imm.get('Manufacturer') or imm.get('manufacturer') or pvals.get('manufacturer') or ''),
                 "storage_location": str(imm.get('Storage Location') or imm.get('storage_location') or pvals.get('storage_location') or ''),
                 "quantity": str(imm.get('Quantity') or imm.get('quantity') or pvals.get('quantity') or '1'),
+                "is_traceable": bool(imm.get('is_traceable', True)),
                 "immutable_fields": imm,
                 "parameter_values": pvals,
                 "created_by": p.created_by,
@@ -1159,6 +1261,7 @@ class StageFinishedProductsView(APIView):
         res = []
         for p in prods:
             bom_list = p.bom_components if isinstance(p.bom_components, list) else []
+            imm_obj = p.immutable_fields if isinstance(p.immutable_fields, dict) else {}
             res.append({
                 "id": str(p.id),
                 "stage_key": p.stage_key,
@@ -1169,6 +1272,7 @@ class StageFinishedProductsView(APIView):
                 "inspection_status": p.inspection_status,
                 "defect_reason": p.defect_reason,
                 "component_origin": p.component_origin,
+                "is_traceable": bool(imm_obj.get('is_traceable', True)),
                 "immutable_fields": p.immutable_fields,
                 "bom_components": bom_list,
                 "bom_count": len(bom_list),
@@ -1222,7 +1326,37 @@ class StageFinishedProductsView(APIView):
                     prod_code = item.get('product_code', '')
                     prod_name = item.get('product_name', '')
                     imm = dict(item.get('immutable_fields') or {})
+                    item_params = dict(item.get('parameter_values', request.data.get('parameter_values', {})) or {})
                     qty_raw = item.get('quantity') or imm.get('quantity', '1')
+                    item_traceable = _resolve_component_is_traceable(pu, prod_code, item, imm)
+
+                    if not item_traceable:
+                        clean_imm, clean_params = _extract_non_traceable_values(imm, item_params, raw_qty=qty_raw)
+                        batch_key = _generate_non_traceable_batch_key(prod_code, clean_params.get('batch_lot', ''))
+                        p = StageFinishedProduct.objects.create(
+                            production_unit=pu,
+                            stage_key=stage_key,
+                            serial_number=batch_key,
+                            product_code=prod_code,
+                            product_name=prod_name,
+                            status=item.get('status', request.data.get('status', 'AVAILABLE')),
+                            inspection_status=item.get('inspection_status', request.data.get('inspection_status', 'OK')),
+                            defect_reason=item.get('defect_reason', ''),
+                            component_origin=item.get('component_origin', 'PROCURED'),
+                            immutable_fields=clean_imm,
+                            bom_components=item.get('bom_components', request.data.get('bom_components', [])),
+                            parameter_values=clean_params,
+                            created_by=user_name
+                        )
+                        created_list.append({
+                            "id": str(p.id),
+                            "serial_number": p.serial_number,
+                            "product_code": p.product_code,
+                            "is_traceable": False,
+                            "internal_component_id": "",
+                        })
+                        continue
+
                     try:
                         qty_count = max(1, int(float(qty_raw)))
                     except (ValueError, TypeError):
@@ -1290,45 +1424,57 @@ class StageFinishedProductsView(APIView):
             return JsonResponse({"message": f"Successfully recorded {len(created_list)} items", "products": created_list}, status=status.HTTP_201_CREATED)
 
         with transaction.atomic():
+            prod_code = request.data.get('product_code', '')
             imm_fields = dict(request.data.get('immutable_fields') or {})
             param_values = dict(request.data.get('parameter_values') or {})
-            if needs_internal_id:
-                supplied_icid = str(
-                    imm_fields.get('internal_component_id')
-                    or param_values.get('internal_component_id')
-                    or request.data.get('internal_component_id')
-                    or ''
-                ).strip()
-                if not supplied_icid:
-                    icid = _generate_unique_internal_component_id(pu, stage, stage_key)
-                elif not supplied_icid.upper().startswith(widget_prefix):
-                    icid = f"{widget_prefix}{supplied_icid}"
-                else:
-                    icid = supplied_icid
-                imm_fields['internal_component_id'] = icid
-                param_values['internal_component_id'] = icid
-            else:
+            item_traceable = _resolve_component_is_traceable(pu, prod_code, request.data, imm_fields)
+
+            if not item_traceable:
+                imm_fields, param_values = _extract_non_traceable_values(
+                    imm_fields,
+                    param_values,
+                    raw_qty=request.data.get('quantity'),
+                )
                 icid = None
-
-            raw_sn = str(request.data.get('serial_number') or '').strip()
-            if raw_sn:
-                sn = raw_sn
-            elif icid:
-                sn = icid
-            elif autotag_enabled:
-                sn = _generate_unique_internal_component_id(pu, stage, stage_key)
+                sn = _generate_non_traceable_batch_key(prod_code, param_values.get('batch_lot', ''))
             else:
-                sn = f"SN-{uuid.uuid4().hex[:8].upper()}"
-
-            # Prevent UNIQUE constraint collision when carrying forward a serial from a previous stage
-            if StageFinishedProduct.objects.filter(serial_number=sn).exists():
-                if raw_sn and not imm_fields.get('source_serial_number'):
-                    imm_fields['source_serial_number'] = raw_sn
-                base_candidate = f"{sn}-{stage_key}"
-                if not StageFinishedProduct.objects.filter(serial_number=base_candidate).exists():
-                    sn = base_candidate
+                if needs_internal_id:
+                    supplied_icid = str(
+                        imm_fields.get('internal_component_id')
+                        or param_values.get('internal_component_id')
+                        or request.data.get('internal_component_id')
+                        or ''
+                    ).strip()
+                    if not supplied_icid:
+                        icid = _generate_unique_internal_component_id(pu, stage, stage_key)
+                    elif not supplied_icid.upper().startswith(widget_prefix):
+                        icid = f"{widget_prefix}{supplied_icid}"
+                    else:
+                        icid = supplied_icid
+                    imm_fields['internal_component_id'] = icid
+                    param_values['internal_component_id'] = icid
                 else:
-                    sn = _generate_unique_internal_component_id(pu, stage, stage_key) if autotag_enabled else f"{base_candidate}-{uuid.uuid4().hex[:4].upper()}"
+                    icid = None
+
+                raw_sn = str(request.data.get('serial_number') or '').strip()
+                if raw_sn:
+                    sn = raw_sn
+                elif icid:
+                    sn = icid
+                elif autotag_enabled:
+                    sn = _generate_unique_internal_component_id(pu, stage, stage_key)
+                else:
+                    sn = f"SN-{uuid.uuid4().hex[:8].upper()}"
+
+                # Prevent UNIQUE constraint collision when carrying forward a serial from a previous stage
+                if StageFinishedProduct.objects.filter(serial_number=sn).exists():
+                    if raw_sn and not imm_fields.get('source_serial_number'):
+                        imm_fields['source_serial_number'] = raw_sn
+                    base_candidate = f"{sn}-{stage_key}"
+                    if not StageFinishedProduct.objects.filter(serial_number=base_candidate).exists():
+                        sn = base_candidate
+                    else:
+                        sn = _generate_unique_internal_component_id(pu, stage, stage_key) if autotag_enabled else f"{base_candidate}-{uuid.uuid4().hex[:4].upper()}"
 
             actor_id, _ = _get_request_actor(request)
             is_admin_actor = bool(getattr(request, 'is_server_admin', False) or getattr(request, 'auth_mode', None) == 'dev-bypass')
@@ -1449,6 +1595,7 @@ class StageFinishedProductsView(APIView):
         return JsonResponse({
             "id": str(p.id),
             "serial_number": p.serial_number,
+            "is_traceable": item_traceable,
             "internal_component_id": imm_fields.get('internal_component_id', ''),
             "consumed_count": len(upstream_to_consume),
             "bom_count": len(attached_bom),
@@ -1469,6 +1616,7 @@ class FinishedProductDetailView(APIView):
         if not p:
             return JsonResponse({"error": "Product not found"}, status=status.HTTP_404_NOT_FOUND)
 
+        imm_dict = p.immutable_fields if isinstance(p.immutable_fields, dict) else {}
         data = {
             "id": str(p.id),
             "production_unit_id": str(p.production_unit_id),
@@ -1480,7 +1628,8 @@ class FinishedProductDetailView(APIView):
             "inspection_status": p.inspection_status,
             "defect_reason": p.defect_reason,
             "component_origin": p.component_origin,
-            "immutable_fields": p.immutable_fields or {},
+            "is_traceable": bool(imm_dict.get('is_traceable', True)),
+            "immutable_fields": imm_dict,
             "bom_components": p.bom_components or [],
             "parameter_values": p.parameter_values or {},
             "created_by": p.created_by,
@@ -1498,9 +1647,10 @@ class FinishedProductDetailView(APIView):
                 {"error": f"You are not assigned to work in unit '{target_stage_key}'. Access is read-only."},
                 status=status.HTTP_403_FORBIDDEN,
             )
+        is_non_traceable = (p.immutable_fields or {}).get('is_traceable') is False
         if 'stage_key' in request.data:
             p.stage_key = request.data['stage_key']
-        if 'serial_number' in request.data:
+        if 'serial_number' in request.data and not is_non_traceable:
             p.serial_number = request.data['serial_number']
         if 'properties' in request.data and isinstance(request.data['properties'], dict):
             stage_obj = PipelineStage.objects.filter(
@@ -1511,19 +1661,32 @@ class FinishedProductDetailView(APIView):
             existing_imm = dict(p.immutable_fields or {})
             for k, v in request.data['properties'].items():
                 norm_k = k.strip().lower().replace(' ', '_')
+                if is_non_traceable and norm_k not in ('batch_lot', 'batch_number', 'po_number', 'quantity'):
+                    continue
                 # Protect identity fields and enforce stage mutable_parameters when configured
                 if norm_k in ('internal_component_id', 'serial_number') and existing_imm.get(k):
                     continue
                 if mutable_keys and k not in mutable_keys and norm_k not in mutable_keys and k in existing_imm and existing_imm.get(k) not in ('', None):
                     continue
                 existing_imm[k] = v
+            if is_non_traceable:
+                merged_pv = dict(p.parameter_values or {})
+                for k in ('batch_lot', 'batch_number', 'po_number', 'quantity'):
+                    if k in existing_imm:
+                        merged_pv[k] = existing_imm[k]
+                existing_imm, p.parameter_values = _extract_non_traceable_values(existing_imm, merged_pv)
             p.immutable_fields = existing_imm
         if 'inspection_status' in request.data:
             p.inspection_status = request.data['inspection_status']
         if 'defect_reason' in request.data:
             p.defect_reason = request.data['defect_reason']
-        if 'parameter_values' in request.data:
-            p.parameter_values.update(request.data['parameter_values'])
+        if 'parameter_values' in request.data and isinstance(request.data['parameter_values'], dict):
+            if is_non_traceable:
+                merged_pv = dict(p.parameter_values or {})
+                merged_pv.update(request.data['parameter_values'])
+                p.immutable_fields, p.parameter_values = _extract_non_traceable_values(p.immutable_fields or {}, merged_pv)
+            else:
+                p.parameter_values.update(request.data['parameter_values'])
         p.save()
         return JsonResponse({"id": str(p.id), "message": "Updated product"})
 
@@ -1738,6 +1901,7 @@ class ProcuredComponentsView(APIView):
                 "supplier": it.supplier,
                 "unit": it.unit,
                 "specifications": it.specifications or {},
+                "is_traceable": bool(it.is_traceable),
                 "created_at": it.created_at.isoformat()
             })
         return JsonResponse({"components": res, "data": res})
@@ -1757,10 +1921,11 @@ class ProcuredComponentsView(APIView):
                 'supplier': request.data.get('supplier', ''),
                 'unit': request.data.get('unit', 'PCS'),
                 'specifications': request.data.get('specifications', {}),
+                'is_traceable': _parse_bool_flag(request.data.get('is_traceable'), default=True),
                 'is_active': True
             }
         )
-        return JsonResponse({"item_code": comp.item_code, "name": comp.name, "created": created}, status=status.HTTP_201_CREATED)
+        return JsonResponse({"item_code": comp.item_code, "name": comp.name, "is_traceable": comp.is_traceable, "created": created}, status=status.HTTP_201_CREATED)
 
 class ProcuredComponentDetailView(APIView):
     def delete(self, request, pu_id, item_code):

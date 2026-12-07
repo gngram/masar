@@ -868,6 +868,124 @@ class IdentityTests(TestCase):
             200,
         )
 
+    def test_non_traceable_component_only_traces_batch_po_and_quantity(self):
+        """Non-traceable Master BoM items record a single batch row tracing only batch_lot, po_number, and quantity."""
+        from identity.models import MasterBomComponent
+        from procurement.models import PurchaseOrder
+
+        MasterBomComponent.objects.create(
+            production_unit=self.pu,
+            component_id='QKD-FST-M3',
+            component_name='M3 Stainless Screw',
+            category='Fastener',
+            is_traceable=False,
+        )
+        MasterBomComponent.objects.create(
+            production_unit=self.pu,
+            component_id='QKD-OPT-LSR',
+            component_name='1550nm Laser',
+            category='Optical',
+            is_traceable=True,
+        )
+        PipelineStage.objects.create(
+            production_unit=self.pu,
+            stage_key='ITP-01.01',
+            name='Incoming Receipt',
+            sequence_num=1,
+            unit_category='STANDALONE_UNIT',
+            assigned_parameters=['po_number', 'batch_lot', 'quantity', 'serial_number', 'test_status'],
+        )
+
+        # 1. Stage available-inputs reports is_traceable accurately
+        avail = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.01/available-inputs').json()
+        by_code = {it['item_code']: it for it in avail['items']}
+        self.assertFalse(by_code['QKD-FST-M3']['is_traceable'])
+        self.assertEqual(by_code['QKD-FST-M3']['tracked_fields'], ['batch_lot', 'po_number', 'quantity'])
+        self.assertTrue(by_code['QKD-OPT-LSR']['is_traceable'])
+
+        # 2. Recording a non-traceable component strips all extra properties (serial, test_status, manufacturer, storage)
+        res = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.01/products',
+            {
+                'product_code': 'QKD-FST-M3',
+                'product_name': 'M3 Stainless Screw',
+                'quantity': '100',
+                'immutable_fields': {
+                    'batch_lot': 'LOT-2026-88',
+                    'po_number': 'PO-2026-09',
+                    'quantity': '100',
+                    'Storage Location': 'Bay Z',
+                    'Manufacturer': 'FastenCorp',
+                    'test_status': 'PASSED',
+                },
+                'parameter_values': {
+                    'batch_lot': 'LOT-2026-88',
+                    'po_number': 'PO-2026-09',
+                    'quantity': '100',
+                    'serial_number': 'SHOULD-BE-STRIPPED',
+                    'test_status': 'PASSED',
+                },
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(res.status_code, 201)
+        body = res.json()
+        self.assertFalse(body['is_traceable'])
+        self.assertTrue(body['serial_number'].startswith('BATCH-QKD-FST-M3-LOT-2026-88-'))
+
+        prod = StageFinishedProduct.objects.get(id=body['id'])
+        self.assertEqual(prod.parameter_values, {
+            'batch_lot': 'LOT-2026-88',
+            'po_number': 'PO-2026-09',
+            'quantity': '100',
+        })
+        self.assertFalse(prod.immutable_fields['is_traceable'])
+        self.assertNotIn('Storage Location', prod.immutable_fields)
+        self.assertNotIn('Manufacturer', prod.immutable_fields)
+        self.assertNotIn('test_status', prod.immutable_fields)
+
+        # 3. Updating a non-traceable product via PUT also blocks extra fields
+        upd = self.client.put(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.01/products/{prod.id}',
+            {'properties': {'quantity': '120', 'test_status': 'FAILED', 'Manufacturer': 'Ignored'}},
+            content_type='application/json',
+        )
+        self.assertEqual(upd.status_code, 200)
+        prod.refresh_from_db()
+        self.assertEqual(prod.parameter_values['quantity'], '120')
+        self.assertNotIn('test_status', prod.parameter_values)
+        self.assertNotIn('Manufacturer', prod.immutable_fields)
+
+        # 4. Receiving quantity=50 of a non-traceable item via PO creates 1 single batch row (not 50 rows)
+        po = PurchaseOrder.objects.create(
+            po_number='PO-NT-001',
+            supplier_name='HardwareCo',
+            status='Submitted',
+            items=[{'item_code': 'QKD-FST-M3', 'name': 'M3 Stainless Screw', 'quantity': 50, 'received_quantity': 0}],
+        )
+        rec = self.client.post(
+            f'/api/v1/procurement/orders/{po.id}/receive',
+            {
+                'pu_id': str(self.pu.id),
+                'received_items': [{
+                    'item_code': 'QKD-FST-M3',
+                    'name': 'M3 Stainless Screw',
+                    'received_qty': 50,
+                    'batch_lot': 'B-FAST-50',
+                }],
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(rec.status_code, 200)
+        self.assertEqual(len(rec.json()['data']['receipts_created']), 1)
+        po_prod = StageFinishedProduct.objects.get(serial_number=rec.json()['data']['receipts_created'][0])
+        self.assertFalse(po_prod.immutable_fields['is_traceable'])
+        self.assertEqual(po_prod.parameter_values, {
+            'po_number': 'PO-NT-001',
+            'batch_lot': 'B-FAST-50',
+            'quantity': '50',
+        })
+
 
 
 

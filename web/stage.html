@@ -882,6 +882,34 @@
           </select>
         </div>
 
+        <!-- Non-Traceable Item Banner & 3-Field Tracking Form -->
+        <div id="newprod-nontraceable-section" class="hidden space-y-3">
+          <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start space-x-2">
+            <span class="text-base leading-none">📦</span>
+            <div>
+              <strong class="font-bold">Non-Traceable Item (Batch Tracked):</strong>
+              <span>Only <strong>Batch Number</strong>, <strong>PO Number</strong>, and <strong>Quantity</strong> are traced for this component.</span>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-nt-batch">Batch / Lot Number *</label>
+              <input type="text" id="newprod-nt-batch" placeholder="e.g. BATCH-2026-001"
+                     class="w-full px-3 py-2 text-xs border border-amber-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-amber-500 bg-white">
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-nt-po">PO Number *</label>
+              <input type="text" id="newprod-nt-po" placeholder="e.g. PO-2026-042"
+                     class="w-full px-3 py-2 text-xs border border-amber-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-amber-500 bg-white">
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-nt-qty">Quantity *</label>
+              <input type="number" step="any" min="0.001" id="newprod-nt-qty" value="1" placeholder="e.g. 50"
+                     class="w-full px-3 py-2 text-xs border border-amber-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 bg-white">
+            </div>
+          </div>
+        </div>
+
         <!-- Product Identity Fields -->
         <div id="newprod-single-output-section" class="space-y-3">
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -897,7 +925,7 @@
             </div>
           </div>
 
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div id="newprod-traceable-serial-row" class="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
               <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-serial">Serial / Lot Number</label>
               <input type="text" id="newprod-serial" placeholder="Auto-generated if blank"
@@ -912,7 +940,7 @@
         </div>
 
         <!-- Common Metadata -->
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-gray-100">
+        <div id="newprod-common-metadata-section" class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-gray-100">
           <div>
             <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-storage">Storage Location</label>
             <input type="text" id="newprod-storage" placeholder="e.g. Cleanroom Storage Bay, Bay C"

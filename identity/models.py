@@ -134,6 +134,7 @@ class MasterBomComponent(models.Model):
     supplier = models.CharField(max_length=255, blank=True, default='')
     unit = models.CharField(max_length=32, default='PCS')
     specifications = models.JSONField(default=dict, blank=True)
+    is_traceable = models.BooleanField(default=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)

@@ -231,8 +231,12 @@ class CustomizationTests(TestCase):
 
     def test_top_level_build_unit_customization(self):
         from identity.models import PipelineStage
-        # 1. Verify default assembly group stage exists
-        build_stage = PipelineStage.objects.filter(production_unit=self.pu, stage_key='MAIN_ASSEMBLY').first() or PipelineStage.objects.filter(production_unit=self.pu, stage_key='BUILD').first()
+        # 1. Verify default assembly composite unit exists
+        build_stage = (
+            PipelineStage.objects.filter(production_unit=self.pu, stage_key='ITP-04').first()
+            or PipelineStage.objects.filter(production_unit=self.pu, stage_key='MAIN_ASSEMBLY').first()
+            or PipelineStage.objects.filter(production_unit=self.pu, stage_key='BUILD').first()
+        )
         self.assertIsNotNone(build_stage)
         self.assertEqual(build_stage.unit_category, 'COMPOSITE_UNIT')
         self.assertEqual(build_stage.assembly_type, 'COMPOSITE_UNIT')
@@ -266,9 +270,9 @@ class CustomizationTests(TestCase):
         sub_stage.refresh_from_db()
         self.assertEqual(sub_stage.parent_stage_key, 'BUILD_MAIN')
 
-        # 4. Verify conflict when attempting to update to an existing stage_key (e.g. SUBASSEMBLY)
+        # 4. Verify conflict when attempting to update to an existing stage_key (e.g. ITP-03)
         res_conflict = self.client.put(f'/api/v1/settings/stages/{build_stage.id}', {
-            'stage_key': 'SUBASSEMBLY'
+            'stage_key': 'ITP-03'
         }, content_type='application/json')
         self.assertEqual(res_conflict.status_code, 409)
 
@@ -396,7 +400,11 @@ class CustomizationTests(TestCase):
     def test_child_unit_and_widgets_configuration(self):
         """Subunits and Standalone Units define actual work: inputs, outputs, and widgets."""
         from identity.models import PipelineStage
-        parent_stage = PipelineStage.objects.filter(production_unit=self.pu, stage_key='SUBASSEMBLY').first() or PipelineStage.objects.filter(production_unit=self.pu, stage_key='BUILD').first()
+        parent_stage = (
+            PipelineStage.objects.filter(production_unit=self.pu, stage_key='ITP-03').first()
+            or PipelineStage.objects.filter(production_unit=self.pu, stage_key='SUBASSEMBLY').first()
+            or PipelineStage.objects.filter(production_unit=self.pu, stage_key='BUILD').first()
+        )
         self.assertIsNotNone(parent_stage)
 
         # 1. Create a SUBUNIT under parent_stage with inputs, outputs, and widgets
@@ -487,13 +495,13 @@ class CustomizationTests(TestCase):
         self.assertEqual(composite_updated['enabled_widgets'], {})
 
     def test_itp_default_configuration_groups_and_units(self):
-        """Verify the 4 Composite Units, 8 Subunits, and 4 Standalone Units provisioned according to the ITP reference table."""
+        """Verify the 4 Composite Units, 18 Subunits, and 4 Standalone Units provisioned from masar_default.db."""
         from identity.models import PipelineStage
         stages = list(PipelineStage.objects.filter(production_unit=self.pu))
         stage_keys = {s.stage_key: s for s in stages}
 
         # 1. Verify 4 Composite Units
-        expected_composites = ['INCOMING_INSPECTION', 'SUBASSEMBLY', 'MAIN_ASSEMBLY', 'PRODUCTION_TEST']
+        expected_composites = ['INCOMING_INSPECTION', 'ITP-03', 'ITP-04', 'ITP-06']
         for c_key in expected_composites:
             self.assertIn(c_key, stage_keys, f"Composite Unit {c_key} must exist in default stages")
             comp = stage_keys[c_key]
@@ -505,16 +513,26 @@ class CustomizationTests(TestCase):
             self.assertEqual(len(comp.assigned_parameters or []), 0)
             self.assertEqual(comp.enabled_widgets, {})
 
-        # 2. Verify 8 Subunits and their parent Composite Unit relationships
+        # 2. Verify 18 Subunits and their parent Composite Unit relationships
         expected_subunits = {
-            'ITP-01': 'INCOMING_INSPECTION',
-            'ITP-02': 'INCOMING_INSPECTION',
-            'ITP-03': 'INCOMING_INSPECTION',
-            'ITP-05': 'SUBASSEMBLY',
-            'ITP-06': 'MAIN_ASSEMBLY',
-            'ITP-08': 'PRODUCTION_TEST',
-            'ITP-09': 'PRODUCTION_TEST',
-            'ITP-10': 'PRODUCTION_TEST',
+            'ITP-01.01': 'INCOMING_INSPECTION',
+            'ITP-01.02': 'INCOMING_INSPECTION',
+            'ITP-01.03': 'INCOMING_INSPECTION',
+            'ITP-03.01': 'ITP-03',
+            'ITP-03.02': 'ITP-03',
+            'ITP-03.03': 'ITP-03',
+            'ITP-03.04': 'ITP-03',
+            'ITP-03.05': 'ITP-03',
+            'ITP-03.06': 'ITP-03',
+            'ITP-03.07': 'ITP-03',
+            'ITP-03.08': 'ITP-03',
+            'ITP-03.09': 'ITP-03',
+            'ITP-03.10': 'ITP-03',
+            'ITP-04.01': 'ITP-04',
+            'ITP-04.02': 'ITP-04',
+            'ITP-06.01': 'ITP-06',
+            'ITP-06.02': 'ITP-06',
+            'ITP-06.03': 'ITP-06',
         }
         for unit_key, parent_key in expected_subunits.items():
             self.assertIn(unit_key, stage_keys, f"Subunit {unit_key} must exist in default stages")
@@ -527,7 +545,7 @@ class CustomizationTests(TestCase):
             self.assertTrue(unit.enabled_widgets.get('tag_scanner', {}).get('enabled'))
 
         # 3. Verify 4 Standalone Units (Parent is empty)
-        for unit_key in ['ITP-04', 'ITP-07', 'ITP-11', 'ITP-12']:
+        for unit_key in ['ITP-02', 'ITP-05', 'ITP-07', 'ITP-08']:
             self.assertIn(unit_key, stage_keys, f"Standalone Unit {unit_key} must exist in default stages")
             unit = stage_keys[unit_key]
             self.assertEqual(unit.unit_category, 'STANDALONE_UNIT')
@@ -536,6 +554,89 @@ class CustomizationTests(TestCase):
             self.assertTrue(unit.enabled_widgets.get('tag_printer', {}).get('enabled'))
             self.assertTrue(unit.enabled_widgets.get('auto_tag_generator', {}).get('enabled'))
             self.assertTrue(unit.enabled_widgets.get('tag_scanner', {}).get('enabled'))
+
+    def test_unified_component_test_properties(self):
+        """Verify fragmented test properties are removed and replaced by test_status (PASSED/FAILED/NOT_TESTED) + test_reference."""
+        from identity.models import PipelineStage
+        res = self.client.get('/api/v1/settings/component-properties')
+        self.assertEqual(res.status_code, 200)
+        props = {p['property_key']: p for p in res.json()['data']}
+
+        # Legacy fragmented test properties must not exist
+        for legacy_key in [
+            'visual_dimensional_check', 'functional_performance_check', 'thermal_stability',
+            'insertion_loss_db', 'return_loss_db', 'connector_endface_inspection',
+            'pm_fibre_extinction_ratio_db', 'optical_power', 'supplier_test_report_ref',
+            'subassembly_inspection_result', 'pre_lid_function_check', 'calibration_result',
+            'production_test_result', 'electric_strength_test', 'laser_safety_verified',
+        ]:
+            self.assertNotIn(legacy_key, props)
+
+        # Unified test_status must have PASSED, FAILED, NOT_TESTED and default NOT_TESTED
+        self.assertIn('test_status', props)
+        ts = props['test_status']
+        self.assertEqual(ts['data_type'], 'SELECT')
+        self.assertEqual(ts['options'], ['PASSED', 'FAILED', 'NOT_TESTED'])
+        self.assertEqual(ts['default_value'], 'NOT_TESTED')
+        self.assertTrue(ts['is_required'])
+
+        # Unified test_reference must be a TEXT property
+        self.assertIn('test_reference', props)
+        tr = props['test_reference']
+        self.assertEqual(tr['data_type'], 'TEXT')
+
+        # Test stages reference test_status and test_reference with zero dangling keys
+        for skey in ['ITP-01.02', 'ITP-03.01', 'ITP-04.01', 'ITP-05', 'ITP-06.01', 'ITP-06.02', 'ITP-06.03']:
+            st = PipelineStage.objects.get(production_unit=self.pu, stage_key=skey)
+            self.assertIn('test_status', st.assigned_parameters)
+            self.assertIn('test_reference', st.assigned_parameters)
+            self.assertIn('test_status', st.mutable_parameters)
+            self.assertIn('test_reference', st.mutable_parameters)
+
+        for st in PipelineStage.objects.filter(production_unit=self.pu):
+            for key in (st.assigned_parameters or []) + (st.mutable_parameters or []):
+                self.assertIn(key, props, f"Stage {st.stage_key} references unknown property '{key}'")
+
+    def test_master_bom_traceable_vs_non_traceable_split(self):
+        """Verify Master BoM components support traceable vs non-traceable classification and filtering."""
+        # 1. Create a traceable electronic component
+        res_tr = self.client.post('/api/v1/settings/bom-components', {
+            'pu_id': str(self.pu.id),
+            'component_id': 'COMP-ELC-01',
+            'component_name': 'SBC Controller Board',
+            'category': 'Electronics',
+            'is_traceable': True,
+        }, content_type='application/json')
+        self.assertEqual(res_tr.status_code, 201)
+        tr_data = res_tr.json()['data']
+        self.assertTrue(tr_data['is_traceable'])
+        self.assertIsNone(tr_data['tracked_fields'])
+
+        # 2. Create a non-traceable fastener component
+        res_nt = self.client.post('/api/v1/settings/bom-components', {
+            'pu_id': str(self.pu.id),
+            'component_id': 'COMP-FST-M3',
+            'component_name': 'M3x8 Stainless Screw',
+            'category': 'Fastener',
+            'is_traceable': False,
+        }, content_type='application/json')
+        self.assertEqual(res_nt.status_code, 201)
+        nt_data = res_nt.json()['data']
+        self.assertFalse(nt_data['is_traceable'])
+        self.assertEqual(nt_data['tracked_fields'], ['batch_lot', 'po_number', 'quantity'])
+
+        # 3. Filter by is_traceable=true and is_traceable=false
+        only_tr = self.client.get(f'/api/v1/settings/bom-components?pu_id={self.pu.id}&is_traceable=true').json()['data']
+        only_nt = self.client.get(f'/api/v1/settings/bom-components?pu_id={self.pu.id}&is_traceable=false').json()['data']
+        self.assertEqual([c['component_id'] for c in only_tr], ['COMP-ELC-01'])
+        self.assertEqual([c['component_id'] for c in only_nt], ['COMP-FST-M3'])
+
+        # 4. Toggle traceability via PUT
+        res_toggle = self.client.put('/api/v1/settings/bom-components/COMP-FST-M3', {
+            'is_traceable': True,
+        }, content_type='application/json')
+        self.assertEqual(res_toggle.status_code, 200)
+        self.assertTrue(res_toggle.json()['data']['is_traceable'])
 
 
 

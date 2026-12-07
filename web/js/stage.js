@@ -1703,7 +1703,11 @@ const StagePage = {
 
       if (!isPrev) {
         // First operational unit: Master BoM 1-click selection
-        const subMeta = `${this._escapeHtml(item.category || 'Component')} • Unit: ${this._escapeHtml(item.unit || 'pcs')}${item.manufacturer ? ' • ' + this._escapeHtml(item.manufacturer) : ''}`;
+        const isNonTraceable = (item.is_traceable === false);
+        const traceBadge = isNonTraceable
+          ? `<span class="px-1.5 py-0.5 rounded font-bold bg-amber-50 text-amber-800 border border-amber-200 text-[9px]">📦 Non-Traceable (Batch)</span>`
+          : `<span class="px-1.5 py-0.5 rounded font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px]">🔒 Traceable</span>`;
+        const subMeta = `${this._escapeHtml(item.category || 'Component')} • Unit: ${this._escapeHtml(item.unit || 'pcs')}${item.manufacturer ? ' • ' + this._escapeHtml(item.manufacturer) : ''}${isNonTraceable ? ' • Tracks Batch #, PO #, Qty only' : ''}`;
         return `
           <button type="button" onclick="StagePage.selectAddProductInput(${origIdx})"
                   class="w-full text-left px-3.5 py-2.5 hover:bg-indigo-50/70 transition-colors flex items-center justify-between gap-3 bg-white">
@@ -1713,6 +1717,7 @@ const StagePage = {
                   ${this._escapeHtml(item.item_code || 'N/A')}
                 </span>
                 <span class="font-bold text-gray-900 text-xs truncate">${this._escapeHtml(item.name || item.item_code)}</span>
+                ${traceBadge}
               </div>
               <div class="text-[10px] text-gray-500 mt-0.5 truncate">${subMeta}</div>
             </div>
@@ -1884,12 +1889,40 @@ const StagePage = {
     if (pStorage) pStorage.value = item.storage_location || '';
     if (pMfg) pMfg.value = item.manufacturer || '';
 
-    // Render Stage Assigned Properties (TrackingParameters)
+    // Render Stage Assigned Properties (TrackingParameters) OR Non-Traceable 3-Field Form
+    const isNonTraceable = (this.selectedInputItems.length === 1 && item.is_traceable === false);
+    const ntSec = document.getElementById('newprod-nontraceable-section');
+    const serialRow = document.getElementById('newprod-traceable-serial-row');
+    const commonMetaSec = document.getElementById('newprod-common-metadata-section');
     const paramsSec = document.getElementById('newprod-assigned-params-section');
     const paramsContainer = document.getElementById('newprod-assigned-params-container');
+    const dynSection = document.getElementById('newprod-dynamic-fields-section');
+    const dynContainer = document.getElementById('newprod-dynamic-fields-container');
     const assignedParams = Array.isArray(this.assignedParameters) ? this.assignedParameters : [];
     const upstreamParams = (item.parameter_values && typeof item.parameter_values === 'object') ? item.parameter_values : {};
     const upstreamImm = (item.immutable_fields && typeof item.immutable_fields === 'object') ? item.immutable_fields : {};
+
+    if (isNonTraceable) {
+      if (ntSec) ntSec.classList.remove('hidden');
+      if (serialRow) serialRow.classList.add('hidden');
+      if (commonMetaSec) commonMetaSec.classList.add('hidden');
+      if (paramsSec) paramsSec.classList.add('hidden');
+      if (paramsContainer) paramsContainer.innerHTML = '';
+      if (dynSection) dynSection.classList.add('hidden');
+      if (dynContainer) dynContainer.innerHTML = '';
+
+      const ntBatchEl = document.getElementById('newprod-nt-batch');
+      const ntPoEl = document.getElementById('newprod-nt-po');
+      const ntQtyEl = document.getElementById('newprod-nt-qty');
+      if (ntBatchEl) ntBatchEl.value = upstreamParams.batch_lot || upstreamImm.batch_lot || '';
+      if (ntPoEl) ntPoEl.value = upstreamParams.po_number || upstreamImm.po_number || '';
+      if (ntQtyEl) ntQtyEl.value = upstreamParams.quantity || upstreamImm.quantity || item.quantity || '1';
+      return;
+    }
+
+    if (ntSec) ntSec.classList.add('hidden');
+    if (serialRow) serialRow.classList.remove('hidden');
+    if (commonMetaSec) commonMetaSec.classList.remove('hidden');
 
     let needsNextId = false;
     if (paramsSec && paramsContainer) {
@@ -1963,8 +1996,6 @@ const StagePage = {
     }
 
     // Render dynamic custom fields inputs
-    const dynSection = document.getElementById('newprod-dynamic-fields-section');
-    const dynContainer = document.getElementById('newprod-dynamic-fields-container');
     const customFields = (this.currentStage && this.currentStage.custom_fields && Array.isArray(this.currentStage.custom_fields)) ? this.currentStage.custom_fields : [];
     const standardKeys = ['quantity', 'storage location', 'storage', 'manufacturer', 'manufacture'];
     const dynamicFields = customFields.filter(f => !standardKeys.includes(f.toLowerCase().trim()));
@@ -2008,10 +2039,11 @@ const StagePage = {
 
     const name = document.getElementById('newprod-name')?.value?.trim() || '';
     const code = (document.getElementById('newprod-code')?.value?.trim() || '').toUpperCase();
-    const serial = document.getElementById('newprod-serial')?.value?.trim() || '';
-    const qty = document.getElementById('newprod-quantity')?.value?.trim() || '1';
-    const storage = document.getElementById('newprod-storage')?.value?.trim() || 'Cleanroom Storage Bay';
-    const mfg = document.getElementById('newprod-manufacturer')?.value?.trim() || 'TII In-House Assembly';
+    const isNonTraceable = (
+      this.selectedInputItem
+      && this.selectedInputItem.is_traceable === false
+      && (!Array.isArray(this.selectedInputItems) || this.selectedInputItems.length <= 1)
+    );
 
     if (!name || !code) {
       showToast('Output product name and code are required', 'error');
@@ -2020,6 +2052,68 @@ const StagePage = {
 
     const user = AuthState.getUser();
     const createdBy = (user && (user.full_name || user.email)) || localStorage.getItem('masar_user_full_name') || localStorage.getItem('masar_user_email') || 'Operator';
+
+    if (isNonTraceable) {
+      const ntBatch = document.getElementById('newprod-nt-batch')?.value?.trim() || '';
+      const ntPo = document.getElementById('newprod-nt-po')?.value?.trim() || '';
+      const ntQty = document.getElementById('newprod-nt-qty')?.value?.trim() || '1';
+      if (!ntBatch || !ntPo || !ntQty) {
+        showToast('For non-traceable items, Batch Number, PO Number, and Quantity are required', 'error');
+        return;
+      }
+
+      const sel = this.selectedInputItem;
+      const ntParams = { batch_lot: ntBatch, po_number: ntPo, quantity: ntQty };
+      const ntImm = {
+        is_traceable: false,
+        batch_lot: ntBatch,
+        po_number: ntPo,
+        quantity: ntQty,
+        Quantity: ntQty,
+        source_item_code: sel.item_code || '',
+        source_item_name: sel.name || ''
+      };
+      const reservedIds = [];
+      if (sel.source_type === 'PREVIOUS_STAGE' && sel.id) {
+        ntImm.source_product_id = sel.id;
+        ntImm.source_stage_key = sel.stage_key || '';
+        reservedIds.push(sel.id);
+      }
+      try {
+        await AuthAPI.createFinishedProduct(this.currentPU.id, this.currentStageKey, {
+          product_name: name,
+          product_code: code,
+          is_traceable: false,
+          quantity: ntQty,
+          created_by: createdBy,
+          component_origin: reservedIds.length > 0 ? 'STAGE_OUTPUT' : 'PROCURED',
+          immutable_fields: ntImm,
+          parameter_values: ntParams,
+          bom_components: [{
+            item_code: sel.item_code || code,
+            component_name: sel.name || name,
+            name: sel.name || name,
+            source_type: sel.source_type || 'BOM',
+            source_product_id: sel.source_type === 'PREVIOUS_STAGE' ? sel.id : null,
+            source_stage_key: sel.stage_key || '',
+            quantity: ntQty
+          }],
+          reserved_product_ids: reservedIds
+        });
+        this.closeModals();
+        showToast(`Recorded non-traceable batch '${ntBatch}' (${ntQty}) for '${name}'`, 'success');
+        await this.loadFinishedProducts();
+      } catch (err) {
+        console.error('Failed to record non-traceable item:', err);
+        showToast('Failed to record item: ' + err.message, 'error');
+      }
+      return;
+    }
+
+    const serial = document.getElementById('newprod-serial')?.value?.trim() || '';
+    const qty = document.getElementById('newprod-quantity')?.value?.trim() || '1';
+    const storage = document.getElementById('newprod-storage')?.value?.trim() || 'Cleanroom Storage Bay';
+    const mfg = document.getElementById('newprod-manufacturer')?.value?.trim() || 'TII In-House Assembly';
 
     // Gather stage assigned properties
     const parameterValues = {};

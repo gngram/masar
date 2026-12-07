@@ -41,13 +41,34 @@ class SettingsView(APIView):
     def put(self, request):
         return api_response(data={"message": "Settings updated"})
 
+def _parse_bool(val, default=True):
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val)
+    s = str(val).strip().lower()
+    if s in ('true', '1', 'yes', 'y'):
+        return True
+    if s in ('false', '0', 'no', 'n'):
+        return False
+    return default
+
+
 def serialize_master_bom_component(c):
+    is_traceable = bool(getattr(c, 'is_traceable', True))
     return {
         "id": str(c.id),
         "production_unit_id": str(c.production_unit_id) if c.production_unit_id else None,
         "component_id": c.component_id,
         "component_name": c.component_name,
         "description": c.description,
+        "category": c.category or "",
+        "supplier": c.supplier or "",
+        "unit": c.unit or "PCS",
+        "is_traceable": is_traceable,
+        "tracked_fields": None if is_traceable else ["batch_lot", "po_number", "quantity"],
         "created_at": c.created_at.isoformat(),
         "updated_at": c.updated_at.isoformat(),
     }
@@ -90,8 +111,13 @@ class MasterBomComponentListView(APIView):
             qs = qs.filter(
                 models.Q(component_id__icontains=search) |
                 models.Q(component_name__icontains=search) |
-                models.Q(description__icontains=search)
+                models.Q(description__icontains=search) |
+                models.Q(category__icontains=search)
             )
+
+        traceable_param = request.query_params.get('is_traceable')
+        if traceable_param is not None and str(traceable_param).strip() != '':
+            qs = qs.filter(is_traceable=_parse_bool(traceable_param, default=True))
 
         return api_response(data=[serialize_master_bom_component(c) for c in qs])
 
@@ -109,6 +135,8 @@ class MasterBomComponentListView(APIView):
         cid = request.data.get('component_id', '').strip()
         cname = request.data.get('component_name', '').strip()
         desc = request.data.get('description', '').strip()
+        category = request.data.get('category', '').strip()
+        is_traceable = _parse_bool(request.data.get('is_traceable'), default=True)
 
         if not cid or not cname:
             return api_response(success=False, error="Component ID and Component Name are required", status_code=status.HTTP_400_BAD_REQUEST)
@@ -127,7 +155,9 @@ class MasterBomComponentListView(APIView):
                 production_unit=pu,
                 component_id=cid,
                 component_name=cname,
-                description=desc
+                description=desc,
+                category=category,
+                is_traceable=is_traceable,
             )
         return api_response(data=serialize_master_bom_component(comp), status_code=status.HTTP_201_CREATED)
 
@@ -177,8 +207,17 @@ class MasterBomComponentDetailView(APIView):
         if 'description' in request.data:
             comp.description = request.data['description']
 
+        if 'category' in request.data:
+            comp.category = str(request.data.get('category') or '').strip()
+
+        if 'is_traceable' in request.data:
+            comp.is_traceable = _parse_bool(request.data.get('is_traceable'), default=comp.is_traceable)
+
         comp.save()
         return api_response(data=serialize_master_bom_component(comp))
+
+    def patch(self, request, component_id):
+        return self.put(request, component_id)
 
     def delete(self, request, component_id):
         comp = MasterBomComponent.objects.filter(component_id=component_id).first()
@@ -206,7 +245,10 @@ class ComponentPropertyDefinitionListView(APIView):
                     name=pname,
                     param_type='COMPONENT_PROPERTY',
                     data_type=p.get("data_type", "TEXT"),
+                    default_value=p.get("default_value", ""),
+                    options=p.get("options", []) if isinstance(p.get("options"), list) else [],
                     is_required=p.get("is_required", False),
+                    is_critical=p.get("is_critical", False),
                     description=p.get("description", "")
                 )
             qs = ComponentPropertyDefinition.objects.filter(param_type='COMPONENT_PROPERTY').order_by('param_key')
@@ -334,7 +376,7 @@ def serialize_customization_stage(s):
     first_op_key = _get_first_operational_stage_key(s.production_unit) if s.production_unit_id else ''
     is_first_op = (not is_composite and s.stage_key == first_op_key)
     parent_key = '' if is_composite else (s.parent_stage_key or '')
-    bom_inputs = []
+    bom_inputs = [] if is_composite else (s.bom_inputs or [])
     source_stages = [] if (is_composite or is_first_op) else (s.source_stages or [])
     output_items = [] if is_composite else (s.output_items or [])
     out_code = '' if is_composite else s.output_product_code
@@ -400,7 +442,9 @@ def load_default_stages_definition():
                 "unit_category": st.unit_category,
                 "parent_stage_key": st.parent_stage_key,
                 "assigned_parameters": st.assigned_parameters or [],
+                "mutable_parameters": st.mutable_parameters or [],
                 "bom_inputs": st.bom_inputs or [],
+                "source_stages": st.source_stages or [],
                 "output_items": st.output_items or [],
                 "output_product_code": st.output_product_code or "",
                 "output_product_name": st.output_product_name or "",
@@ -417,7 +461,10 @@ def load_default_stages_definition():
                 "property_key": p.param_key,
                 "property_name": p.name,
                 "data_type": p.data_type,
+                "default_value": p.default_value or "",
+                "options": p.options if isinstance(p.options, list) else [],
                 "is_required": p.is_required,
+                "is_critical": p.is_critical,
                 "description": p.description,
             })
 
@@ -450,7 +497,18 @@ def load_default_stages_definition():
             conn = sqlite3.connect(default_db_path)
             conn.row_factory = sqlite3.Row
             c = conn.cursor()
-            rows = c.execute("SELECT stage_key, name, sequence_num, description, is_subassembly, assembly_type, unit_category, parent_stage_key, assigned_parameters, bom_inputs, output_items, output_product_code, output_product_name FROM pu_pipeline_stages ORDER BY sequence_num;").fetchall()
+            stage_cols = {col[1] for col in c.execute("PRAGMA table_info(pu_pipeline_stages);").fetchall()}
+            has_mutable = "mutable_parameters" in stage_cols
+            has_source = "source_stages" in stage_cols
+            stage_select = (
+                "SELECT stage_key, name, sequence_num, description, is_subassembly, assembly_type, "
+                "unit_category, parent_stage_key, assigned_parameters, bom_inputs, output_items, "
+                "output_product_code, output_product_name"
+                + (", mutable_parameters" if has_mutable else "")
+                + (", source_stages" if has_source else "")
+                + " FROM pu_pipeline_stages ORDER BY sequence_num;"
+            )
+            rows = c.execute(stage_select).fetchall()
             stages_data = []
             seen_keys = set()
             for r in rows:
@@ -468,20 +526,38 @@ def load_default_stages_definition():
                     "unit_category": r["unit_category"] or "UNIT",
                     "parent_stage_key": r["parent_stage_key"] or "",
                     "assigned_parameters": json.loads(r["assigned_parameters"]) if r["assigned_parameters"] else [],
+                    "mutable_parameters": json.loads(r["mutable_parameters"]) if (has_mutable and r["mutable_parameters"]) else [],
                     "bom_inputs": json.loads(r["bom_inputs"]) if r["bom_inputs"] else [],
+                    "source_stages": json.loads(r["source_stages"]) if (has_source and r["source_stages"]) else [],
                     "output_items": json.loads(r["output_items"]) if r["output_items"] else [],
                     "output_product_code": r["output_product_code"] or "",
                     "output_product_name": r["output_product_name"] or "",
                 })
 
-            prop_rows = c.execute("SELECT param_key, name, data_type, is_required, description FROM pu_tracking_parameters WHERE param_type = 'COMPONENT_PROPERTY' ORDER BY param_key;").fetchall()
+            param_cols = {col[1] for col in c.execute("PRAGMA table_info(pu_tracking_parameters);").fetchall()}
+            has_default = "default_value" in param_cols
+            has_options = "options" in param_cols
+            has_critical = "is_critical" in param_cols
+            prop_select = (
+                "SELECT param_key, name, data_type, is_required, description"
+                + (", default_value" if has_default else "")
+                + (", options" if has_options else "")
+                + (", is_critical" if has_critical else "")
+                + " FROM pu_tracking_parameters WHERE param_type = 'COMPONENT_PROPERTY' ORDER BY param_key;"
+            )
+            prop_rows = c.execute(prop_select).fetchall()
             props_data = []
             for pr in prop_rows:
+                raw_opts = pr["options"] if has_options else None
+                parsed_opts = json.loads(raw_opts) if raw_opts else []
                 props_data.append({
                     "property_key": pr["param_key"],
                     "property_name": pr["name"],
                     "data_type": pr["data_type"] or "TEXT",
+                    "default_value": (pr["default_value"] or "") if has_default else "",
+                    "options": parsed_opts if isinstance(parsed_opts, list) else [],
                     "is_required": bool(pr["is_required"]),
+                    "is_critical": bool(pr["is_critical"]) if has_critical else False,
                     "description": pr["description"] or "",
                 })
 
@@ -552,11 +628,13 @@ def ensure_default_stages(pu):
                 sequence_num=item["sequence_num"],
                 description=item["description"],
                 is_subassembly=(canonical_cat == UnitCategory.SUBUNIT),
-                assembly_type=item["assembly_type"],
+                assembly_type='COMPOSITE_UNIT' if canonical_cat == UnitCategory.COMPOSITE_UNIT else item["assembly_type"],
                 unit_category=canonical_cat,
                 parent_stage_key='' if canonical_cat == UnitCategory.COMPOSITE_UNIT else parent_key,
                 assigned_parameters=[] if canonical_cat == UnitCategory.COMPOSITE_UNIT else item.get("assigned_parameters", []),
+                mutable_parameters=[] if canonical_cat == UnitCategory.COMPOSITE_UNIT else item.get("mutable_parameters", []),
                 bom_inputs=[] if canonical_cat == UnitCategory.COMPOSITE_UNIT else item.get("bom_inputs", []),
+                source_stages=[] if canonical_cat == UnitCategory.COMPOSITE_UNIT else item.get("source_stages", []),
                 output_items=[] if canonical_cat == UnitCategory.COMPOSITE_UNIT else item.get("output_items", []),
                 output_product_code='' if canonical_cat == UnitCategory.COMPOSITE_UNIT else item.get("output_product_code", ""),
                 output_product_name='' if canonical_cat == UnitCategory.COMPOSITE_UNIT else item.get("output_product_name", ""),
@@ -617,7 +695,10 @@ def ensure_default_stages(pu):
                 name=pname,
                 param_type='COMPONENT_PROPERTY',
                 data_type=p.get("data_type", "TEXT"),
+                default_value=p.get("default_value", ""),
+                options=p.get("options", []) if isinstance(p.get("options"), list) else [],
                 is_required=p.get("is_required", False),
+                is_critical=p.get("is_critical", False),
                 description=p.get("description", "")
             )
 
@@ -790,7 +871,7 @@ class StageCustomizationListView(APIView):
                 output_product_code=out_code,
                 output_product_name=out_name,
                 output_items=out_items if isinstance(out_items, list) else [],
-                bom_inputs=[],
+                bom_inputs=bom_inputs if isinstance(bom_inputs, list) else [],
                 source_stages=[str(k).strip() for k in source_stages if str(k).strip()] if isinstance(source_stages, list) else [],
                 assigned_parameters=assigned_params if isinstance(assigned_params, list) else [],
                 mutable_parameters=mutable_params if isinstance(mutable_params, list) else [],
@@ -896,7 +977,8 @@ class StageCustomizationDetailView(APIView):
                         stage.output_product_name = first.get('name', '')
                 if 'output_product_code' in request.data: stage.output_product_code = request.data['output_product_code'].strip()
                 if 'output_product_name' in request.data: stage.output_product_name = request.data['output_product_name'].strip()
-                stage.bom_inputs = []
+                if 'bom_inputs' in request.data:
+                    stage.bom_inputs = request.data['bom_inputs'] if isinstance(request.data['bom_inputs'], list) else []
                 if 'source_stages' in request.data:
                     raw_srcs = request.data['source_stages']
                     stage.source_stages = [str(k).strip() for k in raw_srcs if str(k).strip() and str(k).strip() != stage.stage_key] if isinstance(raw_srcs, list) else []

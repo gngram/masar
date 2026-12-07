@@ -121,7 +121,8 @@ class PurchaseOrderDetailView(APIView):
 class PurchaseOrderReceiveView(APIView):
     """POST /api/v1/procurement/orders/<po_id>/receive: Record receipt against a Purchase Order."""
     def post(self, request, po_id):
-        from identity.models import ProductionUnit, StageFinishedProduct
+        from identity.models import MasterBomComponent, ProductionUnit, StageFinishedProduct
+        from identity.views import _generate_non_traceable_batch_key
 
         # 1. Look up Purchase Order by UUID or PO number
         po = None
@@ -190,6 +191,78 @@ class PurchaseOrderReceiveView(APIView):
             unit_str = rec.get('unit', 'pcs') or 'pcs'
             serial_numbers = rec.get('serial_numbers') or []
             faulty_serial_numbers = rec.get('faulty_serial_numbers') or []
+            batch_lot = str(rec.get('batch_lot') or rec.get('batch_number') or '').strip()
+
+            bom_comp = (
+                MasterBomComponent.objects.filter(
+                    models.Q(production_unit=pu) | models.Q(production_unit__isnull=True),
+                    component_id__iexact=item_code,
+                ).first()
+                if pu and item_code
+                else None
+            )
+            item_is_traceable = True if (bom_comp is None) else bool(bom_comp.is_traceable)
+
+            # Non-traceable items: record a single batch row tracing only batch_lot, po_number, and quantity
+            if pu and not item_is_traceable:
+                if conforming_qty > 0:
+                    qty_val = str(int(conforming_qty) if conforming_qty.is_integer() else conforming_qty)
+                    batch_sn = _generate_non_traceable_batch_key(item_code, batch_lot)
+                    nt_imm = {
+                        "is_traceable": False,
+                        "po_number": po.po_number,
+                        "quantity": qty_val,
+                        "Quantity": qty_val,
+                    }
+                    nt_params = {"po_number": po.po_number, "quantity": qty_val}
+                    if batch_lot:
+                        nt_imm["batch_lot"] = batch_lot
+                        nt_params["batch_lot"] = batch_lot
+                    StageFinishedProduct.objects.create(
+                        production_unit=pu,
+                        stage_key='RECEIVE',
+                        serial_number=batch_sn,
+                        product_code=item_code,
+                        product_name=item_name,
+                        status='AVAILABLE',
+                        inspection_status='PENDING',
+                        component_origin='PROCURED',
+                        immutable_fields=nt_imm,
+                        parameter_values=nt_params,
+                        created_by=operator,
+                    )
+                    receipts_created.append(batch_sn)
+
+                if faulty_qty > 0:
+                    f_qty_val = str(int(faulty_qty) if faulty_qty.is_integer() else faulty_qty)
+                    defect_desc = defect_reason or "Damaged upon receipt / non-conforming packaging"
+                    faulty_batch_sn = _generate_non_traceable_batch_key(f"FAULTY-{item_code}", batch_lot)
+                    f_imm = {
+                        "is_traceable": False,
+                        "po_number": po.po_number,
+                        "quantity": f_qty_val,
+                        "Quantity": f_qty_val,
+                    }
+                    f_params = {"po_number": po.po_number, "quantity": f_qty_val}
+                    if batch_lot:
+                        f_imm["batch_lot"] = batch_lot
+                        f_params["batch_lot"] = batch_lot
+                    StageFinishedProduct.objects.create(
+                        production_unit=pu,
+                        stage_key='RECEIVE',
+                        serial_number=faulty_batch_sn,
+                        product_code=item_code,
+                        product_name=item_name,
+                        status='FAULTY',
+                        inspection_status='FAULTY',
+                        defect_reason=defect_desc,
+                        component_origin='PROCURED',
+                        immutable_fields=f_imm,
+                        parameter_values=f_params,
+                        created_by=operator,
+                    )
+                    receipts_created.append(faulty_batch_sn)
+                continue
 
             # Create StageFinishedProduct for each conforming item unit (each traceable with unique ID)
             if pu and conforming_qty > 0:
