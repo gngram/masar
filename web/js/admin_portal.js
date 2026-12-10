@@ -35,8 +35,46 @@ const AdminPortal = {
   bindEvents: function() {
     // Global delegated click listeners for modal closers
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') this.closeAllModals();
+      if (e.key === 'Escape') {
+        this.closeAllModals();
+        const loginSection = document.getElementById('section-login');
+        const landingSection = document.getElementById('section-landing-gateway');
+        if (!AuthState.getToken() && loginSection && !loginSection.classList.contains('hidden') && landingSection) {
+          this.backToLandingCards();
+        }
+      }
     });
+  },
+
+  openTraceLogin: function() {
+    const landingSection = document.getElementById('section-landing-gateway');
+    const loginSection = document.getElementById('section-login');
+    if (landingSection) landingSection.classList.add('hidden');
+    if (loginSection) loginSection.classList.remove('hidden');
+    if (window.TraceabilityBg) {
+      window.TraceabilityBg.start('masar-traceability-canvas');
+    }
+    const emailInput = document.getElementById('login-email');
+    if (emailInput) setTimeout(() => emailInput.focus(), 50);
+  },
+
+  backToLandingCards: function() {
+    const landingSection = document.getElementById('section-landing-gateway');
+    const loginSection = document.getElementById('section-login');
+    const errEl = document.getElementById('login-error-msg');
+    const successEl = document.getElementById('login-success-msg');
+    if (errEl) errEl.classList.add('hidden');
+    if (successEl) successEl.classList.add('hidden');
+    if (loginSection) loginSection.classList.add('hidden');
+    if (landingSection) landingSection.classList.remove('hidden');
+    if (window.history && window.history.replaceState) {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('action') || url.hash === '#trace') {
+        url.searchParams.delete('action');
+        url.hash = '';
+        window.history.replaceState({}, '', url.pathname + url.search);
+      }
+    }
   },
 
   render: async function() {
@@ -45,6 +83,7 @@ const AdminPortal = {
     const currentPath = window.location.pathname.split('/').pop() || 'index.html';
     const isLanding = currentPath === 'index.html' || currentPath === '';
 
+    const landingSection = document.getElementById('section-landing-gateway');
     const loginSection = document.getElementById('section-login');
     const adminSection = document.getElementById('section-admin-portal');
     const operatorSection = document.getElementById('section-operator-workspace');
@@ -57,8 +96,19 @@ const AdminPortal = {
         document.documentElement.classList.add('auth-guest');
         if (headerEl) headerEl.style.display = 'none';
         if (footerEl) footerEl.style.display = 'none';
+        if (window.TraceabilityBg) {
+          window.TraceabilityBg.start('masar-traceability-canvas');
+        }
       }
-      if (loginSection) loginSection.classList.remove('hidden');
+      const params = new URLSearchParams(window.location.search);
+      const wantDirectLogin = params.get('action') === 'login' || window.location.hash === '#trace';
+      if (landingSection && !wantDirectLogin) {
+        landingSection.classList.remove('hidden');
+        if (loginSection) loginSection.classList.add('hidden');
+      } else {
+        if (landingSection) landingSection.classList.add('hidden');
+        if (loginSection) loginSection.classList.remove('hidden');
+      }
       if (adminSection) adminSection.classList.add('hidden');
       if (operatorSection) operatorSection.classList.add('hidden');
       if (puSelectionSection) puSelectionSection.classList.add('hidden');
@@ -69,8 +119,11 @@ const AdminPortal = {
       return;
     }
 
-    // Authenticated state: restore header and footer
+    // Authenticated state: stop guest animation and restore header/footer
     document.documentElement.classList.remove('auth-guest');
+    if (window.TraceabilityBg) {
+      window.TraceabilityBg.stop('masar-traceability-canvas');
+    }
     if (headerEl) headerEl.style.display = '';
     if (footerEl) footerEl.style.display = '';
 
@@ -84,6 +137,7 @@ const AdminPortal = {
       MasarLayout.loadProductionUnits();
     }
 
+    if (landingSection) landingSection.classList.add('hidden');
     if (loginSection) loginSection.classList.add('hidden');
 
     if (isServerAdmin) {
@@ -104,6 +158,11 @@ const AdminPortal = {
       if (typeof AuthState !== 'undefined' && AuthState.refreshUser) {
         const refreshed = await AuthState.refreshUser();
         if (!refreshed) {
+          document.documentElement.classList.add('auth-guest');
+          if (headerEl) headerEl.style.display = 'none';
+          if (footerEl) footerEl.style.display = 'none';
+          if (window.TraceabilityBg) window.TraceabilityBg.start('masar-traceability-canvas');
+          if (landingSection) landingSection.classList.add('hidden');
           if (loginSection) loginSection.classList.remove('hidden');
           if (adminSection) adminSection.classList.add('hidden');
           if (operatorSection) operatorSection.classList.add('hidden');

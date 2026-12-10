@@ -74,5 +74,8 @@ urlpatterns = [
 
     # Parameter carry-forward across units
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/record-parameters', views.RecordStageParametersView.as_view(), name='stage_record_parameters'),
+
+    # Public product inquiry submission (About page)
+    path('public/contact', views.PublicContactInquiryView.as_view(), name='public_contact_inquiry'),
 ]
 

@@ -11,7 +11,7 @@ from identity.models import (
     ProductionUnit, TenantUser,
     UserRole, PipelineStage, UnitCategory,
     StageFinishedProduct, ApiToken, AuditEvent, TrackingParameter,
-    ProcuredComponent, MasterBomComponent
+    ProcuredComponent, MasterBomComponent, ContactInquiry
 )
 
 
@@ -2606,4 +2606,49 @@ class RecordStageParametersView(APIView):
             "parameter_values": p.parameter_values,
             "message": "Parameters recorded and carried forward successfully"
         })
+
+
+class PublicContactInquiryView(APIView):
+    """Public endpoint allowing prospective users on the About page to request more information."""
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        full_name = str(request.data.get('full_name') or '').strip()
+        email = str(request.data.get('email') or '').strip().lower()
+        organization = str(request.data.get('organization') or '').strip()
+        phone = str(request.data.get('phone') or '').strip()
+        interest = str(request.data.get('interest') or 'Product Overview').strip()
+        message = str(request.data.get('message') or '').strip()
+
+        if not full_name:
+            return JsonResponse({"success": False, "error": "Full name is required."}, status=status.HTTP_400_BAD_REQUEST)
+        if not email or '@' not in email or '.' not in email.split('@')[-1]:
+            return JsonResponse({"success": False, "error": "A valid email address is required."}, status=status.HTTP_400_BAD_REQUEST)
+        if not organization:
+            return JsonResponse({"success": False, "error": "Organization or company name is required."}, status=status.HTTP_400_BAD_REQUEST)
+        if not message or len(message) < 5:
+            return JsonResponse({"success": False, "error": "Please include a short message describing your inquiry."}, status=status.HTTP_400_BAD_REQUEST)
+
+        inquiry = ContactInquiry.objects.create(
+            full_name=full_name[:160],
+            email=email[:255],
+            organization=organization[:200],
+            phone=phone[:64],
+            interest=interest[:120] or 'Product Overview',
+            message=message[:4000],
+        )
+        _log_audit(
+            actor=email[:255],
+            action='CONTACT_INQUIRY_SUBMITTED',
+            entity_type='ContactInquiry',
+            entity_id=str(inquiry.id),
+            details={"organization": inquiry.organization, "interest": inquiry.interest},
+        )
+        return JsonResponse({
+            "success": True,
+            "id": str(inquiry.id),
+            "message": "Thank you for reaching out. Our team has received your inquiry and will respond shortly.",
+        }, status=status.HTTP_201_CREATED)
+
 

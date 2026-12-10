@@ -408,3 +408,23 @@ class AuditEvent(models.Model):
     def __str__(self):
         return f"[{self.created_at.isoformat()}] {self.actor}: {self.action} {self.entity_type}:{self.entity_id}"
 
+
+class ContactInquiry(models.Model):
+    """Public product information & demo inquiries submitted from the About page."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    full_name = models.CharField(max_length=160)
+    email = models.EmailField(max_length=255)
+    organization = models.CharField(max_length=200)
+    phone = models.CharField(max_length=64, blank=True, default='')
+    interest = models.CharField(max_length=120, blank=True, default='Product Overview')
+    message = models.TextField()
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'contact_inquiries'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.full_name} <{self.email}> ({self.organization})"
+
+

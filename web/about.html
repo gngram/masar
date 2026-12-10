@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en" class="scroll-smooth">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>About Masar - Industrial Hardware Traceability Platform</title>
+  <link rel="icon" type="image/svg+xml" href="assets/masar-logo.svg">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="css/style.css?v=20261210ah">
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col font-sans">
+
+  <!-- Top Navigation Header -->
+  <header class="bg-[#0b132b] text-white sticky top-0 z-40">
+    <div class="max-w-7xl mx-auto px-6 flex items-center justify-between gap-4">
+      <!-- Brand -->
+      <div class="flex items-center space-x-3 shrink-0">
+        <a href="index.html" class="masar-header-logo-link w-11 h-11 flex items-center justify-center rounded-xl overflow-hidden hover:opacity-90 transition-opacity">
+          <img src="assets/masar-logo.svg" alt="Masar Logo" class="w-11 h-11">
+        </a>
+        <div>
+          <div class="flex items-center space-x-2">
+            <a href="index.html" class="masar-header-brand-title tracking-widest hover:text-cyan-200 transition-colors">MASAR</a>
+            <span class="masar-header-arabic-pill px-2 py-0.5 rounded-md text-[11px] font-bold bg-teal-400/20 text-teal-200 border border-teal-400/35">مسار</span>
+          </div>
+          <span class="masar-header-subtitle block">Production Traceability Platform</span>
+        </div>
+      </div>
+
+      <!-- Inexto-style Horizontal Navigation Links -->
+      <nav aria-label="About Page Navigation" class="hidden md:flex items-center gap-1">
+        <a href="#overview" class="masar-topnav-trigger">Overview</a>
+        <a href="#capabilities" class="masar-topnav-trigger">Capabilities</a>
+        <a href="#customizability" class="masar-topnav-trigger">Customizability</a>
+        <a href="#contact" class="masar-topnav-trigger">Contact</a>
+      </nav>
+
+      <!-- Right Actions -->
+      <div class="flex items-center gap-2.5 shrink-0">
+        <a href="index.html"
+           class="px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-200 hover:text-white hover:bg-white/10 border border-white/15 transition-colors">
+          ← Landing
+        </a>
+        <a href="index.html?action=login"
+           class="px-4 py-2 rounded-lg text-xs font-bold text-slate-950 bg-gradient-to-r from-cyan-300 to-teal-300 hover:from-cyan-200 hover:to-teal-200 shadow-md transition-all flex items-center gap-1.5">
+          <span>Trace / Sign In</span>
+          <span>→</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Hero Section with Bespoke Navy Editorial Hardware Backdrop & Flying Dots -->
+  <section id="overview" class="relative overflow-hidden bg-[#0b1838] text-slate-900 border-b border-blue-900/60">
+    <div class="absolute inset-0 pointer-events-none" aria-hidden="true">
+      <div class="absolute -inset-6 bg-cover bg-bottom bg-no-repeat opacity-95 blur-[4px] scale-105"
+           style="background-image: url('assets/landing-backdrop.jpg?v=20261210ah');"></div>
+      <canvas id="about-hero-canvas" class="relative z-[1] block w-full h-full"></canvas>
+    </div>
+
+    <div class="relative z-10 max-w-7xl mx-auto px-6 py-20 lg:py-28">
+      <div class="max-w-3xl bg-white/90 backdrop-blur-md border-2 border-white/90 rounded-3xl p-8 sm:p-10 shadow-xl">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-mono font-bold uppercase tracking-widest bg-sky-50 text-sky-700 border border-sky-200 mb-6">
+          <span class="w-2 h-2 rounded-full bg-teal-500 animate-pulse"></span>
+          <span>Configurable Manufacturing &amp; Hardware Traceability</span>
+        </div>
+
+        <h1 class="text-3xl sm:text-5xl font-black tracking-tight leading-tight text-slate-900 mb-5">
+          Every Component. Every Stage.<br>
+          <span class="bg-gradient-to-r from-indigo-600 via-sky-600 to-teal-600 bg-clip-text text-transparent">
+            Verified &amp; Traceable by Design.
+          </span>
+        </h1>
+
+        <p class="text-sm sm:text-base text-slate-600 leading-relaxed max-w-2xl mb-8">
+          <strong class="text-slate-900">Masar (مسار)</strong> is a secure, fully customizable hardware traceability and production governance platform. From incoming supplier lots and quality inspection gates to multi-branch sub-assemblies, measurement carry-forward, and final product release — Masar delivers complete digital genealogy across every production unit.
+        </p>
+
+        <div class="flex flex-wrap items-center gap-3.5">
+          <a href="#contact"
+             class="px-6 py-3 rounded-xl text-xs sm:text-sm font-bold text-white bg-gradient-to-r from-indigo-600 to-teal-600 hover:from-indigo-700 hover:to-teal-700 shadow-md transition-all flex items-center gap-2">
+            <span>Request More Information</span>
+            <span>→</span>
+          </a>
+          <a href="index.html?action=login"
+             class="px-6 py-3 rounded-xl text-xs sm:text-sm font-bold text-slate-800 bg-white/90 hover:bg-white border border-slate-300 shadow-xs transition-all flex items-center gap-2">
+            <span>Open Trace Portal</span>
+          </a>
+        </div>
+
+        <!-- Key Highlights Strip -->
+        <div class="mt-10 pt-7 border-t border-slate-200/80 grid grid-cols-2 sm:grid-cols-4 gap-6 text-xs">
+          <div>
+            <div class="text-xl font-black text-sky-700 font-mono">100%</div>
+            <div class="text-slate-600 mt-0.5">Configurable Pipelines</div>
+          </div>
+          <div>
+            <div class="text-xl font-black text-teal-700 font-mono">End-to-End</div>
+            <div class="text-slate-600 mt-0.5">Serial &amp; BoM Genealogy</div>
+          </div>
+          <div>
+            <div class="text-xl font-black text-indigo-700 font-mono">Role-Gated</div>
+            <div class="text-slate-600 mt-0.5">Workstation Governance</div>
+          </div>
+          <div>
+            <div class="text-xl font-black text-emerald-700 font-mono">On-Premise</div>
+            <div class="text-slate-600 mt-0.5">Full Data Sovereignty</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- What We Offer: Product Capabilities -->
+  <section id="capabilities" class="max-w-7xl mx-auto px-6 py-16 w-full">
+    <div class="masar-page-banner rounded-xl p-6 mb-4 flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <span class="text-[10px] font-mono font-bold uppercase tracking-widest text-sky-700">What We Offer</span>
+        <h2 class="text-2xl font-extrabold text-slate-900 mt-1">Enterprise Hardware Traceability Capabilities</h2>
+        <p class="text-xs sm:text-sm text-slate-600 mt-1 max-w-2xl">
+          Purpose-built for high-precision hardware assembly, electronics, optics, and regulated manufacturing environments.
+        </p>
+      </div>
+    </div>
+    <hr class="masar-header-divider">
+
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7 mt-6">
+      <article class="masar-card-c1 border rounded-2xl p-6 shadow-sm card-hover-effect">
+        <div class="w-11 h-11 rounded-xl bg-indigo-600 text-white flex items-center justify-center text-lg font-bold mb-4 shadow-sm">
+          🧬
+        </div>
+        <h3 class="text-base font-extrabold text-slate-900 mb-2">Full Serial &amp; BoM Genealogy</h3>
+        <p class="text-xs text-slate-600 leading-relaxed">
+          Track both individually serialized (traced) components and lot/batch consumables (untraced). Every finished assembly preserves its complete parent-child Bill of Materials lineage and immutable audit trail.
+        </p>
+      </article>
+
+      <article class="masar-card-c2 border rounded-2xl p-6 shadow-sm card-hover-effect">
+        <div class="w-11 h-11 rounded-xl bg-teal-600 text-white flex items-center justify-center text-lg font-bold mb-4 shadow-sm">
+          ⚙️
+        </div>
+        <h3 class="text-base font-extrabold text-slate-900 mb-2">Multi-Stage &amp; Sub-Assembly Flows</h3>
+        <p class="text-xs text-slate-600 leading-relaxed">
+          Model linear workflows as standalone units or parallel manufacturing branches as composite units with nested subunits — reserving upstream outputs automatically for downstream integration.
+        </p>
+      </article>
+
+      <article class="masar-card-c1 border rounded-2xl p-6 shadow-sm card-hover-effect">
+        <div class="w-11 h-11 rounded-xl bg-sky-600 text-white flex items-center justify-center text-lg font-bold mb-4 shadow-sm">
+          🛡️
+        </div>
+        <h3 class="text-base font-extrabold text-slate-900 mb-2">Strict Workstation Governance</h3>
+        <p class="text-xs text-slate-600 leading-relaxed">
+          Administrators design production lines and monitor live status while operators execute exclusively inside their authorized workstations — enforced at both UI and REST API layers.
+        </p>
+      </article>
+
+      <article class="masar-card-c2 border rounded-2xl p-6 shadow-sm card-hover-effect">
+        <div class="w-11 h-11 rounded-xl bg-emerald-600 text-white flex items-center justify-center text-lg font-bold mb-4 shadow-sm">
+          🔬
+        </div>
+        <h3 class="text-base font-extrabold text-slate-900 mb-2">Quality Gates &amp; Defect Disposition</h3>
+        <p class="text-xs text-slate-600 leading-relaxed">
+          Quarantine non-conforming hardware immediately at inspection gates, record defect reasons, and enable controlled drop-faulty disposition where authorized to keep defective stock out of production.
+        </p>
+      </article>
+
+      <article class="masar-card-c1 border rounded-2xl p-6 shadow-sm card-hover-effect">
+        <div class="w-11 h-11 rounded-xl bg-indigo-600 text-white flex items-center justify-center text-lg font-bold mb-4 shadow-sm">
+          📏
+        </div>
+        <h3 class="text-base font-extrabold text-slate-900 mb-2">Parameter Carry-Forward</h3>
+        <p class="text-xs text-slate-600 leading-relaxed">
+          Capture engineering measurements, calibration data, firmware versions, and pass/fail checks at any workstation and automatically carry verified parameters forward through the entire assembly chain.
+        </p>
+      </article>
+
+      <article class="masar-card-c2 border rounded-2xl p-6 shadow-sm card-hover-effect">
+        <div class="w-11 h-11 rounded-xl bg-teal-600 text-white flex items-center justify-center text-lg font-bold mb-4 shadow-sm">
+          📊
+        </div>
+        <h3 class="text-base font-extrabold text-slate-900 mb-2">Live Operational Visibility</h3>
+        <p class="text-xs text-slate-600 leading-relaxed">
+          Monitor procurement orders, cleanroom inventory levels, released final products, and operational unit availability per production unit from dedicated read-only oversight views.
+        </p>
+      </article>
+    </div>
+  </section>
+
+  <!-- Customizability Showcase -->
+  <section id="customizability" class="bg-slate-900 text-white py-16 w-full">
+    <div class="max-w-7xl mx-auto px-6">
+      <div class="flex flex-wrap items-end justify-between gap-4 mb-10">
+        <div class="max-w-2xl">
+          <span class="text-[10px] font-mono font-bold uppercase tracking-widest text-teal-300">Zero-Code Adaptability</span>
+          <h2 class="text-2xl sm:text-3xl font-extrabold text-white mt-1.5">
+            Tailored to Any Production Unit — Without Touching Code
+          </h2>
+          <p class="text-xs sm:text-sm text-slate-300 mt-2 leading-relaxed">
+            Every factory line has unique assembly sequences, bills of materials, and test metrics. Masar is architected generically so administrators can configure new product lines in minutes.
+          </p>
+        </div>
+        <a href="#contact" class="px-4 py-2.5 rounded-xl text-xs font-bold bg-teal-400/15 hover:bg-teal-400/25 text-teal-200 border border-teal-400/35 transition-colors">
+          Schedule a Custom Line Demo →
+        </a>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div class="masar-card-c1-dark border rounded-2xl p-6">
+          <div class="flex items-center gap-3 mb-3">
+            <span class="w-8 h-8 rounded-full bg-indigo-500/25 border border-indigo-400/40 text-indigo-200 font-mono text-xs font-black flex items-center justify-center">01</span>
+            <h3 class="text-base font-bold text-white">Custom Units, Subunits &amp; Sequencing</h3>
+          </div>
+          <p class="text-xs text-slate-300 leading-relaxed">
+            Create unlimited Production Units, define standalone operational units or composite parent groups with nested subunits, assign sequence order, and reorder workflows at any time without migrations or redeployment.
+          </p>
+        </div>
+
+        <div class="masar-card-c2-dark border rounded-2xl p-6">
+          <div class="flex items-center gap-3 mb-3">
+            <span class="w-8 h-8 rounded-full bg-teal-500/25 border border-teal-400/40 text-teal-200 font-mono text-xs font-black flex items-center justify-center">02</span>
+            <h3 class="text-base font-bold text-white">Configurable Bill of Materials (Traced &amp; Untraced)</h3>
+          </div>
+          <p class="text-xs text-slate-300 leading-relaxed">
+            Maintain a clean, searchable BoM catalog per Production Unit — separating individually serialized traced hardware from bulk untraced parts and binding required BoM items to each workstation.
+          </p>
+        </div>
+
+        <div class="masar-card-c2-dark border rounded-2xl p-6">
+          <div class="flex items-center gap-3 mb-3">
+            <span class="w-8 h-8 rounded-full bg-teal-500/25 border border-teal-400/40 text-teal-200 font-mono text-xs font-black flex items-center justify-center">03</span>
+            <h3 class="text-base font-bold text-white">Custom Recorded Parameters &amp; Tolerances</h3>
+          </div>
+          <p class="text-xs text-slate-300 leading-relaxed">
+            Define your own measurement parameters (text, numeric, select lists, boolean pass/fail, units) and attach them to specific stages so workstation interfaces adapt automatically.
+          </p>
+        </div>
+
+        <div class="masar-card-c1-dark border rounded-2xl p-6">
+          <div class="flex items-center gap-3 mb-3">
+            <span class="w-8 h-8 rounded-full bg-indigo-500/25 border border-indigo-400/40 text-indigo-200 font-mono text-xs font-black flex items-center justify-center">04</span>
+            <h3 class="text-base font-bold text-white">Operational Roles, Capabilities &amp; Teams</h3>
+          </div>
+          <p class="text-xs text-slate-300 leading-relaxed">
+            Assign operational roles (Intake, Incoming Inspection, Store, Build, QA Testing, Packaging, Release), toggle workstation capabilities like Drop Faulty Components, and invite operators via OTP registration.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Contact & Request More Information Section -->
+  <section id="contact" class="max-w-7xl mx-auto px-6 py-16 w-full">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      <!-- Contact Details Column -->
+      <div class="lg:col-span-5 space-y-6">
+        <div>
+          <span class="text-[10px] font-mono font-bold uppercase tracking-widest text-indigo-700">Get In Touch</span>
+          <h2 class="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">
+            Request More Information
+          </h2>
+          <p class="text-xs sm:text-sm text-slate-600 mt-2 leading-relaxed">
+            Interested in deploying Masar across your manufacturing facilities, customizing workflows for your hardware line, or scheduling a technical walkthrough? Fill in your contact details and our engineering team will reach out.
+          </p>
+        </div>
+
+        <div class="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4 text-xs">
+          <div class="flex items-start gap-3">
+            <div class="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-700 flex items-center justify-center shrink-0 font-bold">
+              ✉️
+            </div>
+            <div>
+              <div class="font-bold text-slate-900">Product &amp; Enterprise Inquiries</div>
+              <div class="text-slate-600 mt-0.5">contact@masar-traceability.local</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">Technical architecture, licensing &amp; pilot evaluations</div>
+            </div>
+          </div>
+
+          <div class="border-t border-slate-100 pt-4 flex items-start gap-3">
+            <div class="w-9 h-9 rounded-lg bg-teal-50 border border-teal-200 text-teal-700 flex items-center justify-center shrink-0 font-bold">
+              🏭
+            </div>
+            <div>
+              <div class="font-bold text-slate-900">Deployment &amp; Custom Onboarding</div>
+              <div class="text-slate-600 mt-0.5">On-Premise · Air-Gapped · Private Cloud</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">Tailored production-unit modeling &amp; operator training</div>
+            </div>
+          </div>
+
+          <div class="border-t border-slate-100 pt-4 flex items-start gap-3">
+            <div class="w-9 h-9 rounded-lg bg-sky-50 border border-sky-200 text-sky-700 flex items-center justify-center shrink-0 font-bold">
+              ⏱️
+            </div>
+            <div>
+              <div class="font-bold text-slate-900">Response &amp; Demo Scheduling</div>
+              <div class="text-slate-600 mt-0.5">Within 1 Business Day</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">Live guided walkthrough with our traceability engineers</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Contact Form Column -->
+      <div class="lg:col-span-7">
+        <div class="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-lg relative overflow-hidden">
+          <div class="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-indigo-500 via-sky-500 to-teal-500"></div>
+
+          <h3 class="text-lg font-extrabold text-slate-900 mb-1">Contact Details &amp; Inquiry Form</h3>
+          <p class="text-xs text-slate-500 mb-5">Fields marked with <span class="text-rose-500 font-bold">*</span> are required.</p>
+
+          <div id="contact-form-error" class="hidden mb-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold"></div>
+          <div id="contact-form-success" class="hidden mb-4 p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold"></div>
+
+          <form id="about-contact-form" class="space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label for="contact-full-name" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Full Name <span class="text-rose-500">*</span>
+                </label>
+                <input type="text" id="contact-full-name" required maxlength="160"
+                       placeholder="e.g. Alex Morgan"
+                       class="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
+              </div>
+
+              <div>
+                <label for="contact-email" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Work Email <span class="text-rose-500">*</span>
+                </label>
+                <input type="email" id="contact-email" required maxlength="255"
+                       placeholder="name@company.com"
+                       class="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label for="contact-organization" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Organization / Company <span class="text-rose-500">*</span>
+                </label>
+                <input type="text" id="contact-organization" required maxlength="200"
+                       placeholder="e.g. Precision Optics Corp"
+                       class="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
+              </div>
+
+              <div>
+                <label for="contact-phone" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Phone Number
+                </label>
+                <input type="tel" id="contact-phone" maxlength="64"
+                       placeholder="+971 50 000 0000"
+                       class="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
+              </div>
+            </div>
+
+            <div>
+              <label for="contact-interest" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                Area of Interest
+              </label>
+              <select id="contact-interest"
+                      class="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white font-medium">
+                <option value="Product Demo & Walkthrough">Product Demo &amp; Walkthrough</option>
+                <option value="Custom Production Line Configuration">Custom Production Line Configuration</option>
+                <option value="On-Premise / Enterprise Deployment">On-Premise / Enterprise Deployment</option>
+                <option value="Technical Architecture & Security">Technical Architecture &amp; Security</option>
+                <option value="General Product Information">General Product Information</option>
+              </select>
+            </div>
+
+            <div>
+              <label for="contact-message" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                Project Details / Message <span class="text-rose-500">*</span>
+              </label>
+              <textarea id="contact-message" required rows="4" maxlength="4000"
+                        placeholder="Tell us about your hardware assembly lines, number of production units, or traceability requirements..."
+                        class="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white"></textarea>
+            </div>
+
+            <div class="pt-2 flex flex-wrap items-center justify-between gap-3">
+              <span class="text-[11px] text-slate-400">Your information is stored securely and used solely to respond to your inquiry.</span>
+              <button type="submit" id="contact-submit-btn"
+                      class="px-6 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-teal-600 hover:from-indigo-700 hover:to-teal-700 text-white text-xs font-bold shadow-md transition-all flex items-center gap-2 cursor-pointer">
+                <span>Request Information</span>
+                <span>→</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Footer -->
+  <footer class="mt-auto border-t border-slate-200 bg-white py-5 text-xs text-slate-500">
+    <div class="max-w-7xl mx-auto px-6 flex flex-wrap justify-between items-center gap-2">
+      <span>Masar (مسار) • Precision Hardware Traceability Platform</span>
+      <div class="flex items-center gap-4">
+        <a href="index.html" class="hover:text-indigo-600 font-medium">Landing</a>
+        <a href="index.html?action=login" class="hover:text-indigo-600 font-semibold">Trace / Sign In</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="js/traceability_bg.js?v=20261210ah"></script>
+  <script src="js/about.js?v=20261210w"></script>
+</body>
+</html>

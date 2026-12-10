@@ -25,7 +25,8 @@ def run_verification():
         ('/healthz', 200, "Health probe"),
 
         # Frontend HTML Pages
-        ('/', 200, "Main Hub (index.html)"),
+        ('/', 200, "Main Landing & Portal (index.html)"),
+        ('/about', 200, "About & Contact Page"),
         ('/parts', 200, "Masar Parts & BoM Explorer"),
         ('/stock', 200, "Cleanroom Stock Page"),
         ('/production', 200, "Production Traceability Page"),

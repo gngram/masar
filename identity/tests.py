@@ -1620,6 +1620,58 @@ class IdentityTests(TestCase):
         self.assertEqual(my_counts[str(self.pu.id)], baseline_pu1 + 2)
         self.assertEqual(my_counts[str(pu2.id)], 1)
 
+    def test_landing_about_page_and_public_contact_inquiry(self):
+        """Landing page exposes animated background + About/Trace cards; About page & public contact API work for guests."""
+        from django.test import override_settings
+        from identity.models import ContactInquiry, AuditEvent
+
+        # 1. Landing page includes animated canvas, About & Trace cards, and login dialog
+        landing_res = self.client.get('/')
+        self.assertEqual(landing_res.status_code, 200)
+        landing_html = landing_res.content.decode('utf-8')
+        self.assertIn('masar-traceability-canvas', landing_html)
+        self.assertIn('landing-btn-about', landing_html)
+        self.assertIn('landing-btn-trace', landing_html)
+        self.assertIn('section-login', landing_html)
+
+        # 2. About page serves cleanly on both /about and /about.html
+        for url in ('/about', '/about.html'):
+            res = self.client.get(url)
+            self.assertEqual(res.status_code, 200)
+            html = res.content.decode('utf-8')
+            self.assertIn('about-hero-canvas', html)
+            self.assertIn('about-contact-form', html)
+
+        # 3. Public contact inquiry works unauthenticated even when AUTH_BYPASS_ENABLED=False
+        with override_settings(AUTH_BYPASS_ENABLED=False):
+            # Validation rejects missing/invalid fields
+            bad_res = self.client.post(
+                '/api/v1/public/contact',
+                {'full_name': 'Alex', 'email': 'not-an-email', 'organization': '', 'message': 'Hi'},
+                content_type='application/json',
+            )
+            self.assertEqual(bad_res.status_code, 400)
+
+            # Valid inquiry persists to ContactInquiry & audit log
+            ok_res = self.client.post(
+                '/api/v1/public/contact',
+                {
+                    'full_name': 'Alex Morgan',
+                    'email': 'alex.morgan@optics.example',
+                    'organization': 'Precision Optics Corp',
+                    'phone': '+971 50 123 4567',
+                    'interest': 'Custom Production Line Configuration',
+                    'message': 'We would like a walkthrough for our 3 assembly lines.',
+                },
+                content_type='application/json',
+            )
+            self.assertEqual(ok_res.status_code, 201)
+            body = ok_res.json()
+            self.assertTrue(body['success'])
+            self.assertTrue(ContactInquiry.objects.filter(id=body['id'], email='alex.morgan@optics.example').exists())
+            self.assertTrue(AuditEvent.objects.filter(action='CONTACT_INQUIRY_SUBMITTED', entity_id=body['id']).exists())
+
+
 
 
 

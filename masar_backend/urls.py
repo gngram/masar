@@ -47,6 +47,8 @@ urlpatterns = [
     # Frontend HTML Pages
     path('', serve_page('index.html'), name='root'),
     path('index.html', serve_page('index.html'), name='index'),
+    path('about', serve_page('about.html'), name='about_alias'),
+    path('about.html', serve_page('about.html'), name='about'),
     path('production', serve_page('production.html'), name='production_alias'),
     path('production.html', serve_page('production.html'), name='production'),
     path('stock', serve_page('stock.html'), name='stock_alias'),
