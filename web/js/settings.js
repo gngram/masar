@@ -60,7 +60,7 @@ function renderProductionUnitHeader() {
     if (badgeEl) badgeEl.textContent = currentPuData.code;
     if (descEl) descEl.textContent = currentPuData.description || 'Dedicated manufacturing facility, cleanroom optical assembly, characterization, and hardware verification.';
     if (breadcrumbEl) breadcrumbEl.textContent = `Customize: ${currentPuData.name}`;
-    if (bomTitleEl) bomTitleEl.textContent = `${currentPuData.name} BoM Components`;
+    if (bomTitleEl) bomTitleEl.textContent = `${currentPuData.name} — Bill of Materials`;
   }
 
   if (selectEl && productionUnitsList.length > 0) {
@@ -124,14 +124,31 @@ document.addEventListener('DOMContentLoaded', async () => {
    Master BoM Components Controller
    ========================================================================== */
 let masterBomList = [];
+let bomSearchQuery = '';
+const bomSectionExpanded = { traceable: false, nontraceable: false };
+
+function setBomSectionExpanded(sectionKey, expanded) {
+  bomSectionExpanded[sectionKey] = Boolean(expanded);
+  const panel = document.getElementById(`bom-${sectionKey}-panel`);
+  const caret = document.getElementById(`caret-bom-${sectionKey}`);
+  const hint = document.getElementById(`hint-bom-${sectionKey}`);
+  if (panel) panel.classList.toggle('hidden', !bomSectionExpanded[sectionKey]);
+  if (caret) caret.textContent = bomSectionExpanded[sectionKey] ? '▼' : '▶';
+  if (hint) hint.textContent = bomSectionExpanded[sectionKey] ? 'Click to collapse' : 'Click to expand';
+}
+
+function toggleBomSection(sectionKey) {
+  setBomSectionExpanded(sectionKey, !bomSectionExpanded[sectionKey]);
+}
 
 async function loadMasterBomComponents(search = '') {
   const traceableBody = document.getElementById('master-bom-traceable-body');
   const nonTraceableBody = document.getElementById('master-bom-nontraceable-body');
   if (!traceableBody && !nonTraceableBody) return;
+  bomSearchQuery = String(search || '').trim();
 
   try {
-    const res = await SettingsAPI.listMasterBomComponents(search, currentPuId);
+    const res = await SettingsAPI.listMasterBomComponents(bomSearchQuery, currentPuId);
     if (!res.success) throw new Error(res.error || 'Failed to fetch components');
     masterBomList = res.data || [];
     renderMasterBomTable();
@@ -156,96 +173,68 @@ function renderMasterBomTable() {
   if (traceableCountEl) traceableCountEl.textContent = `${traceableItems.length} ${traceableItems.length === 1 ? 'item' : 'items'}`;
   if (nonTraceableCountEl) nonTraceableCountEl.textContent = `${nonTraceableItems.length} ${nonTraceableItems.length === 1 ? 'item' : 'items'}`;
 
-  if (traceableBody) {
-    if (traceableItems.length === 0) {
-      traceableBody.innerHTML = `
+  // When searching, auto-expand matching group(s) so filtered results are immediately visible
+  if (bomSearchQuery) {
+    setBomSectionExpanded('traceable', traceableItems.length > 0);
+    setBomSectionExpanded('nontraceable', nonTraceableItems.length > 0);
+  }
+
+  const renderRows = (items, badgeClasses, hoverClass, emptyLabel) => {
+    if (items.length === 0) {
+      return `
         <tr>
           <td colspan="5" class="py-6 text-center text-gray-400">
-            <p class="font-semibold text-gray-500">No traceable components found.</p>
+            <p class="font-semibold text-gray-500">${emptyLabel}</p>
           </td>
         </tr>
       `;
-    } else {
-      traceableBody.innerHTML = traceableItems.map(comp => `
-        <tr class="hover:bg-slate-50/80 transition-colors">
-          <td class="py-2.5 px-4 font-mono font-bold text-gray-900">
-            <span class="px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-900">
-              ${comp.component_id}
-            </span>
-          </td>
-          <td class="py-2.5 px-4 font-bold text-gray-900">
-            ${comp.component_name}
-          </td>
-          <td class="py-2.5 px-4">
-            <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-              ${comp.category || 'Uncategorized'}
-            </span>
-          </td>
-          <td class="py-2.5 px-4 text-gray-600">
-            ${comp.description || '<span class="text-gray-300 italic">—</span>'}
-          </td>
-          <td class="py-2.5 px-4 text-right space-x-1 whitespace-nowrap">
-            <button onclick="toggleBomComponentTraceability('${comp.component_id}', false)" class="px-2 py-1 text-amber-700 hover:bg-amber-50 border border-amber-200 rounded font-semibold text-[10px] transition-colors" title="Move to Non-Traceable Items">
-              → Non-Traceable
-            </button>
-            <button onclick="openEditBomComponentModal('${comp.component_id}')" class="px-2 py-1 text-indigo-600 hover:text-indigo-900 hover:bg-indigo-50 rounded font-semibold text-xs transition-colors" title="Edit Component">
-              ✏️
-            </button>
-            <button onclick="deleteBomComponent('${comp.component_id}')" class="px-2 py-1 text-rose-600 hover:text-rose-900 hover:bg-rose-50 rounded font-semibold text-xs transition-colors" title="Delete Component">
-              🗑️
-            </button>
-          </td>
-        </tr>
-      `).join('');
     }
+    return items.map(comp => `
+      <tr class="${hoverClass} transition-colors">
+        <td class="py-2.5 px-4 font-mono font-bold text-gray-900">
+          <span class="px-2 py-0.5 rounded border ${badgeClasses}">
+            ${comp.component_id}
+          </span>
+        </td>
+        <td class="py-2.5 px-4 font-bold text-gray-900">
+          ${comp.component_name}
+        </td>
+        <td class="py-2.5 px-4">
+          <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+            ${comp.category || 'Uncategorized'}
+          </span>
+        </td>
+        <td class="py-2.5 px-4 text-gray-600">
+          ${comp.description || '<span class="text-gray-300 italic">—</span>'}
+        </td>
+        <td class="py-2.5 px-4 text-right space-x-1 whitespace-nowrap">
+          <button onclick="openEditBomComponentModal('${comp.component_id}')" class="px-2 py-1 text-indigo-600 hover:text-indigo-900 hover:bg-indigo-50 rounded font-semibold text-xs transition-colors" title="Edit Component">
+            ✏️
+          </button>
+          <button onclick="deleteBomComponent('${comp.component_id}')" class="px-2 py-1 text-rose-600 hover:text-rose-900 hover:bg-rose-50 rounded font-semibold text-xs transition-colors" title="Delete Component">
+            🗑️
+          </button>
+        </td>
+      </tr>
+    `).join('');
+  };
+
+  if (traceableBody) {
+    traceableBody.innerHTML = renderRows(
+      traceableItems,
+      'bg-indigo-50 border-indigo-200 text-indigo-900',
+      'hover:bg-slate-50/80',
+      'No traced components found.'
+    );
   }
 
   if (nonTraceableBody) {
-    if (nonTraceableItems.length === 0) {
-      nonTraceableBody.innerHTML = `
-        <tr>
-          <td colspan="5" class="py-6 text-center text-gray-400">
-            <p class="font-semibold text-gray-500">No non-traceable components found.</p>
-          </td>
-        </tr>
-      `;
-    } else {
-      nonTraceableBody.innerHTML = nonTraceableItems.map(comp => `
-        <tr class="hover:bg-amber-50/30 transition-colors">
-          <td class="py-2.5 px-4 font-mono font-bold text-gray-900">
-            <span class="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-900">
-              ${comp.component_id}
-            </span>
-          </td>
-          <td class="py-2.5 px-4 font-bold text-gray-900">
-            ${comp.component_name}
-          </td>
-          <td class="py-2.5 px-4">
-            <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-              ${comp.category || 'Uncategorized'}
-            </span>
-          </td>
-          <td class="py-2.5 px-4">
-            <div class="flex flex-wrap gap-1">
-              <span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-amber-50 text-amber-900 border border-amber-200">Batch Number</span>
-              <span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-amber-50 text-amber-900 border border-amber-200">PO Number</span>
-              <span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-amber-50 text-amber-900 border border-amber-200">Quantity</span>
-            </div>
-          </td>
-          <td class="py-2.5 px-4 text-right space-x-1 whitespace-nowrap">
-            <button onclick="toggleBomComponentTraceability('${comp.component_id}', true)" class="px-2 py-1 text-indigo-700 hover:bg-indigo-50 border border-indigo-200 rounded font-semibold text-[10px] transition-colors" title="Move to Traceable Items">
-              → Traceable
-            </button>
-            <button onclick="openEditBomComponentModal('${comp.component_id}')" class="px-2 py-1 text-indigo-600 hover:text-indigo-900 hover:bg-indigo-50 rounded font-semibold text-xs transition-colors" title="Edit Component">
-              ✏️
-            </button>
-            <button onclick="deleteBomComponent('${comp.component_id}')" class="px-2 py-1 text-rose-600 hover:text-rose-900 hover:bg-rose-50 rounded font-semibold text-xs transition-colors" title="Delete Component">
-              🗑️
-            </button>
-          </td>
-        </tr>
-      `).join('');
-    }
+    nonTraceableBody.innerHTML = renderRows(
+      nonTraceableItems,
+      'bg-amber-50 border-amber-200 text-amber-900',
+      'hover:bg-amber-50/30',
+      'No untraced components found.'
+    );
   }
 }
 
@@ -351,9 +340,33 @@ async function deleteBomComponent(cid) {
 }
 
 /* ==========================================================================
-   Master Component Properties Controller
+   Recorded Parameters (Component Properties) Controller
    ========================================================================== */
 let componentPropertiesList = [];
+let paramSearchQuery = '';
+let paramsSectionExpanded = false;
+
+function setParametersSectionExpanded(expanded) {
+  paramsSectionExpanded = Boolean(expanded);
+  const panel = document.getElementById('params-accordion-panel');
+  const caret = document.getElementById('caret-params-list');
+  const hint = document.getElementById('hint-params-list');
+  if (panel) panel.classList.toggle('hidden', !paramsSectionExpanded);
+  if (caret) caret.textContent = paramsSectionExpanded ? '▼' : '▶';
+  if (hint) hint.textContent = paramsSectionExpanded ? 'Click to collapse' : 'Click to expand';
+}
+
+function toggleParametersSection() {
+  setParametersSectionExpanded(!paramsSectionExpanded);
+}
+
+function filterComponentProperties(search = '') {
+  paramSearchQuery = String(search || '').trim();
+  if (paramSearchQuery) {
+    setParametersSectionExpanded(true);
+  }
+  renderComponentPropertiesTable();
+}
 
 async function loadComponentProperties() {
   const tbody = document.getElementById('component-properties-table-body');
@@ -361,25 +374,40 @@ async function loadComponentProperties() {
 
   try {
     const res = await SettingsAPI.listComponentProperties();
-    if (!res.success) throw new Error(res.error || 'Failed to fetch properties');
+    if (!res.success) throw new Error(res.error || 'Failed to fetch parameters');
     componentPropertiesList = res.data || [];
     renderComponentPropertiesTable();
   } catch (err) {
-    console.error('Failed to load component properties:', err);
+    console.error('Failed to load recorded parameters:', err);
     tbody.innerHTML = `<tr><td colspan="6" class="py-4 text-center text-rose-500 font-semibold">Error: ${err.message}</td></tr>`;
   }
 }
 
 function renderComponentPropertiesTable() {
   const tbody = document.getElementById('component-properties-table-body');
+  const countEl = document.getElementById('params-total-count');
   if (!tbody) return;
 
-  if (componentPropertiesList.length === 0) {
+  const q = paramSearchQuery.toLowerCase();
+  const filtered = q
+    ? componentPropertiesList.filter(p =>
+        String(p.property_key || '').toLowerCase().includes(q) ||
+        String(p.property_name || '').toLowerCase().includes(q) ||
+        String(p.data_type || '').toLowerCase().includes(q) ||
+        String(p.description || '').toLowerCase().includes(q)
+      )
+    : componentPropertiesList;
+
+  if (countEl) {
+    countEl.textContent = `${filtered.length} ${filtered.length === 1 ? 'parameter' : 'parameters'}`;
+  }
+
+  if (filtered.length === 0) {
     tbody.innerHTML = `
       <tr>
         <td colspan="6" class="py-8 text-center text-gray-400">
-          <p class="font-semibold text-gray-500">No Component Properties defined yet.</p>
-          <p class="text-[11px] mt-1">Click "+ Define Property" above to define universal attributes (e.g. serial number, manufacturer).</p>
+          <p class="font-semibold text-gray-500">${q ? 'No matching parameters found.' : 'No Recorded Parameters defined yet.'}</p>
+          ${q ? '' : '<p class="text-[11px] mt-1">Click "+ Define Parameter" above to define recorded attributes (e.g. serial number, manufacturer).</p>'}
         </td>
       </tr>
     `;
@@ -393,7 +421,7 @@ function renderComponentPropertiesTable() {
     SELECT: 'bg-emerald-50 text-emerald-800 border-emerald-200'
   };
 
-  tbody.innerHTML = componentPropertiesList.map(prop => `
+  tbody.innerHTML = filtered.map(prop => `
     <tr class="hover:bg-slate-50/80 transition-colors">
       <td class="py-2.5 px-4 font-mono font-bold">
         <span class="px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700">
@@ -428,10 +456,10 @@ function renderComponentPropertiesTable() {
         ${prop.description || '<span class="text-gray-300 italic">—</span>'}
       </td>
       <td class="py-2.5 px-4 text-right space-x-1 whitespace-nowrap">
-        <button onclick="openEditPropertyModal('${prop.property_key}')" class="px-2 py-1 text-emerald-600 hover:text-emerald-900 hover:bg-emerald-50 rounded font-semibold text-xs transition-colors" title="Edit Property">
+        <button onclick="openEditPropertyModal('${prop.property_key}')" class="px-2 py-1 text-emerald-600 hover:text-emerald-900 hover:bg-emerald-50 rounded font-semibold text-xs transition-colors" title="Edit Parameter">
           ✏️ Edit
         </button>
-        <button onclick="deleteComponentProperty('${prop.property_key}')" class="px-2 py-1 text-rose-600 hover:text-rose-900 hover:bg-rose-50 rounded font-semibold text-xs transition-colors" title="Delete Property">
+        <button onclick="deleteComponentProperty('${prop.property_key}')" class="px-2 py-1 text-rose-600 hover:text-rose-900 hover:bg-rose-50 rounded font-semibold text-xs transition-colors" title="Delete Parameter">
           🗑️
         </button>
       </td>
@@ -450,7 +478,7 @@ function onPropTypeChange(type) {
 }
 
 function openAddPropertyModal() {
-  document.getElementById('modal-comp-prop-title').innerHTML = '<span>🏷️</span><span>Define Component Property</span>';
+  document.getElementById('modal-comp-prop-title').innerHTML = '<span>🏷️</span><span>Define Parameter</span>';
   document.getElementById('comp-prop-orig-key').value = '';
   const keyInput = document.getElementById('comp-prop-key');
   keyInput.value = '';
@@ -470,7 +498,7 @@ function openEditPropertyModal(key) {
   if (!prop) return;
 
   const type = prop.data_type || 'TEXT';
-  document.getElementById('modal-comp-prop-title').innerHTML = `<span>✏️</span><span>Edit Property (${prop.property_key})</span>`;
+  document.getElementById('modal-comp-prop-title').innerHTML = `<span>✏️</span><span>Edit Parameter (${prop.property_key})</span>`;
   document.getElementById('comp-prop-orig-key').value = prop.property_key;
   const keyInput = document.getElementById('comp-prop-key');
   keyInput.value = prop.property_key;
@@ -498,7 +526,7 @@ async function saveComponentProperty(event) {
   const desc = document.getElementById('comp-prop-desc').value.trim();
 
   if (!pkey || !pname) {
-    showToast('Property Key and Display Name are required', 'error');
+    showToast('Parameter Key and Display Name are required', 'error');
     return;
   }
 
@@ -524,7 +552,7 @@ async function saveComponentProperty(event) {
         is_required: isReq,
         description: desc
       });
-      showToast(`Property '${pkey}' updated successfully`, 'success');
+      showToast(`Parameter '${pkey}' updated successfully`, 'success');
     } else {
       await SettingsAPI.createComponentProperty({
         property_key: pkey,
@@ -534,25 +562,25 @@ async function saveComponentProperty(event) {
         is_required: isReq,
         description: desc
       });
-      showToast(`Property '${pkey}' created successfully`, 'success');
+      showToast(`Parameter '${pkey}' created successfully`, 'success');
     }
     closePropertyModal();
     loadComponentProperties();
   } catch (err) {
-    console.error('Failed to save component property:', err);
+    console.error('Failed to save parameter:', err);
     showToast(err.message, 'error');
   }
 }
 
 async function deleteComponentProperty(key) {
-  if (!confirm(`Are you sure you want to remove Component Property '${key}'?`)) return;
+  if (!confirm(`Are you sure you want to remove Recorded Parameter '${key}'?`)) return;
 
   try {
     await SettingsAPI.deleteComponentProperty(key);
-    showToast(`Property '${key}' deleted`, 'info');
+    showToast(`Parameter '${key}' deleted`, 'info');
     loadComponentProperties();
   } catch (err) {
-    console.error('Failed to delete property:', err);
+    console.error('Failed to delete parameter:', err);
     showToast(err.message, 'error');
   }
 }
@@ -570,37 +598,22 @@ let currentView = 'overview'; // 'overview', 'inventory', 'build', 'customize'
 let currentCustomizationContext = 'overview'; // 'overview', 'inventory', or 'build'
 let currentEditingStageId = null;
 
-const STAGE_ICONS = {
-  INVENTORY: '📦',
-  INCOMING_INSPECTION: '🔍',
-  'ITP-01': '📋',
-  'ITP-02': '🔬',
-  'ITP-03': '📦',
-  'ITP-04': '🗃️',
-  SUBASSEMBLY: '⚙️',
-  'ITP-05': '🧩',
-  MAIN_ASSEMBLY: '🏭',
-  'ITP-06': '🔧',
-  'ITP-07': '🎯',
-  PRODUCTION_TEST: '🧪',
-  'ITP-08': '🔌',
-  'ITP-09': '📊',
-  'ITP-10': '⚡',
-  'ITP-11': '🔎',
-  'ITP-12': '🛡️',
-  RECEIVE: '📥',
-  VERIFY: '🔍',
-  SCAN: '🏷️',
-  VERIFY_STORE: '🔍',
-  INSPECT: '🔍',
-  STORE: '🏬',
-  BUILD: '⚙️',
-  TEST: '🔬',
-  PACKAGE: '🎁',
-  RELEASE: '🛡️',
-  STORE_KIT: '🏬',
-  ASSEMBLY: '🏭'
-};
+function getUnitIcon(stage, isComposite = false, isSubunit = false) {
+  const key = String((stage && stage.stage_key) || '').toUpperCase();
+  const name = String((stage && stage.name) || '').toUpperCase();
+  const text = `${key} ${name}`;
+  if (text.includes('RECEIVE') || text.includes('INTAKE')) return '📥';
+  if (text.includes('INSPECT') || text.includes('VERIFY')) return '🔍';
+  if (text.includes('STORE') || text.includes('INVENTORY') || text.includes('STOCK')) return '📦';
+  if (text.includes('KIT')) return '📋';
+  if (text.includes('TEST') || text.includes('QA')) return '🧪';
+  if (text.includes('CALIBRAT') || text.includes('ALIGN')) return '🎯';
+  if (text.includes('PACK')) return '🎁';
+  if (text.includes('RELEASE') || text.includes('SHIP')) return '🛡️';
+  if (isComposite) return '🏛️';
+  if (isSubunit) return '🧩';
+  return '⚙️';
+}
 
 async function loadCustomizationStages() {
   try {
@@ -737,16 +750,18 @@ function renderStagesOverview() {
     return;
   }
 
-  // Count inventory subunits
-  const invSubCount = stagesList.filter(s => s.parent_stage_key === 'INVENTORY' || ['RECEIVE', 'VERIFY', 'SCAN', 'VERIFY_STORE', 'INSPECT', 'STORE', 'STORE_KIT'].includes(s.stage_key)).length;
-
   grid.innerHTML = highLevel.map((st, idx) => {
-    const isInventory = st.stage_key === 'INVENTORY';
-    const isBuild = isTopLevelBuildStage(st);
-    const isComposite = st.is_composite_unit || st.unit_category === 'COMPOSITE_UNIT' || st.unit_category === 'GROUP' || st.unit_category === 'PARENT' || isBuild || isInventory;
+    const childUnits = stagesList.filter(s => s.parent_stage_key === st.stage_key);
+    const childCount = childUnits.length;
+    const isComposite = Boolean(
+      st.is_composite_unit ||
+      st.unit_category === 'COMPOSITE_UNIT' ||
+      st.unit_category === 'GROUP' ||
+      st.unit_category === 'PARENT' ||
+      childCount > 0
+    );
     const isSubunit = !isComposite && (st.is_subunit || st.unit_category === 'SUBUNIT' || Boolean(st.parent_stage_key));
-    const isStandalone = !isComposite && !isSubunit;
-    const icon = STAGE_ICONS[st.stage_key] || (isBuild ? '⚙️' : (isInventory ? '📦' : (isComposite ? '🏛️' : (isSubunit ? '🧩' : '⚡'))));
+    const icon = getUnitIcon(st, isComposite, isSubunit);
     const sourceLabel = st.is_first_operational_unit
       ? 'Master BoM'
       : `${(st.source_stages || []).length} src`;
@@ -755,155 +770,80 @@ function renderStagesOverview() {
     const isFirst = idx === 0;
     const isLast = idx === highLevel.length - 1;
 
-    const childUnits = stagesList.filter(s => s.parent_stage_key === st.stage_key);
-    const childCount = childUnits.length;
-
-    const printerActive = st.enabled_widgets?.tag_printer?.enabled !== false;
-    const autotagActive = st.enabled_widgets?.auto_tag_generator?.enabled !== false;
-    const scannerActive = st.enabled_widgets?.tag_scanner?.enabled !== false;
+    const seqNum = st.sequence_num || (idx + 1);
+    const cardTooltip = escapeHtml(
+      st.description || (isComposite
+        ? `${st.name} — Composite (${childCount} ${childCount === 1 ? 'Subunit' : 'Subunits'})`
+        : `${st.name} — Standalone`)
+    );
+    const circleColor = isComposite
+      ? 'from-amber-500 to-orange-600'
+      : 'from-indigo-600 to-teal-600';
 
     return `
       <div onclick="handleStageCardClick('${st.stage_key}', '${st.id}')"
-           class="group bg-white border border-gray-200 hover:border-indigo-500 hover:shadow-lg rounded-2xl p-5 transition-all duration-200 cursor-pointer flex flex-col justify-between relative overflow-hidden card-hover-effect">
+           title="${cardTooltip}"
+           class="group bg-white border border-gray-200 hover:border-indigo-500 hover:ring-2 hover:ring-indigo-300/60 hover:shadow-lg rounded-2xl p-5 transition-all duration-200 cursor-pointer flex flex-col justify-between relative overflow-hidden card-hover-effect">
         
-        <!-- Top Row: Sequence Badge, Reorder Controls, Stage Key, and Customize Action -->
+        <!-- Top Row: Sequence Number Circle & Reorder Controls -->
         <div>
-          <div class="flex items-center justify-between mb-3 text-xs">
-            <div class="flex items-center space-x-1.5">
-              <span class="px-2.5 py-0.5 rounded-full font-bold text-[10px] bg-slate-100 text-slate-700 border border-slate-200 font-mono">
-                Stage ${st.sequence_num || (idx + 1)}
+          <div class="flex items-center justify-between mb-3.5 text-xs">
+            <div class="flex items-center space-x-2">
+              <span class="w-7 h-7 rounded-full bg-gradient-to-br ${circleColor} text-white font-extrabold text-xs inline-flex items-center justify-center shadow-xs shrink-0"
+                    title="Stage ${seqNum}">
+                ${seqNum}
               </span>
               <!-- 1-Click Reorder Controls -->
               <div class="flex items-center space-x-0.5 bg-slate-100 p-0.5 rounded-md border border-slate-200 text-[10px]" title="Reorder Stage Sequence">
                 <button type="button" onclick="reorderStage(event, '${st.id}', 'up')"
                         class="px-1.5 py-0.5 hover:bg-white rounded transition-colors ${isFirst ? 'opacity-30 cursor-not-allowed text-gray-400' : 'text-gray-700 hover:text-indigo-600 font-bold'}"
-                        ${isFirst ? 'disabled' : ''} title="Move Earlier (Stage Up)">◀</button>
+                        ${isFirst ? 'disabled' : ''} title="Move Earlier">◀</button>
                 <button type="button" onclick="reorderStage(event, '${st.id}', 'down')"
                         class="px-1.5 py-0.5 hover:bg-white rounded transition-colors ${isLast ? 'opacity-30 cursor-not-allowed text-gray-400' : 'text-gray-700 hover:text-indigo-600 font-bold'}"
-                        ${isLast ? 'disabled' : ''} title="Move Later (Stage Down)">▶</button>
+                        ${isLast ? 'disabled' : ''} title="Move Later">▶</button>
               </div>
             </div>
-
-            <div class="flex items-center space-x-1.5">
-              <span class="font-mono text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                ${st.stage_key}
-              </span>
-              <button type="button" onclick="event.stopPropagation(); showUnitCustomizationView('${st.id}', 'overview')"
-                      class="px-2 py-0.5 rounded bg-slate-100 hover:bg-purple-100 text-slate-600 hover:text-purple-700 border border-slate-200 text-[10px] font-bold transition-colors flex items-center space-x-1"
-                      title="Customize ${st.name}">
-                <span>✏️</span><span>Customize</span>
-              </button>
-            </div>
+            <span class="text-xl shrink-0">${icon}</span>
           </div>
 
-          <!-- Icon, Category Badge & Name -->
-          <div class="space-y-1.5 mb-3">
-            <div class="flex items-center justify-between">
-              <div class="flex items-center space-x-2.5">
-                <span class="text-2xl">${icon}</span>
-                <h4 class="text-base font-extrabold text-gray-900 group-hover:text-indigo-600 transition-colors">
-                  ${st.name}
-                </h4>
-              </div>
-              <span class="px-2 py-0.5 rounded text-[9px] font-bold ${isComposite ? 'bg-amber-100 text-amber-900 border border-amber-300' : (isSubunit ? 'bg-purple-100 text-purple-800 border border-purple-200' : 'bg-slate-100 text-slate-700 border border-slate-200')}">
-                ${isComposite ? '🏛️ Composite Unit' : (isSubunit ? `🧩 Subunit (${escapeHtml(st.parent_stage_key)})` : '⚙️ Standalone Unit')}
+          <!-- Full Name, Full Code, and Unit Type Below -->
+          <div class="space-y-1.5 mb-4">
+            <h4 class="text-base font-extrabold text-gray-900 group-hover:text-indigo-600 transition-colors leading-snug break-words cursor-help"
+                title="${cardTooltip}">
+              ${st.name}
+            </h4>
+            <div class="font-mono text-[11px] font-bold text-slate-500 uppercase tracking-wider break-all">
+              ${st.stage_key}
+            </div>
+            <div class="pt-0.5">
+              <span class="inline-block px-2.5 py-0.5 rounded-md text-[10px] font-bold ${isComposite ? 'bg-amber-100 text-amber-900 border border-amber-300' : 'bg-indigo-50 text-indigo-800 border border-indigo-200'}">
+                ${isComposite ? 'Composite' : 'Standalone'}
               </span>
             </div>
-            <p class="text-xs text-gray-500 line-clamp-2 leading-relaxed">
-              ${st.description || (isComposite ? 'Composite Unit coordinating constituent Subunits (no direct inputs, outputs, or property specs)' : 'Standalone Unit workstation')}
-            </p>
           </div>
         </div>
 
-        <!-- Middle Content / Badges -->
-        <div>
-          ${isInventory ? `
-            <div class="mb-4 p-3 bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200/80 rounded-xl">
-              <div class="flex items-center space-x-1.5 text-blue-900 font-bold text-xs">
-                <span>📦</span><span>Composite Unit: Inventory</span>
-              </div>
-              <p class="text-[11px] text-blue-700 mt-1 font-medium">
-                Coordinates <strong>${invSubCount || 3}</strong> Subunits: Receive, Verify, Scan
-              </p>
-            </div>
-          ` : (isBuild ? `
-            <div class="mb-4 p-3 bg-gradient-to-r from-purple-50 to-indigo-50 border border-purple-200/80 rounded-xl">
-              <div class="flex items-center justify-between">
-                <div class="flex items-center space-x-1.5 text-purple-900 font-bold text-xs">
-                  <span>⚙️</span><span>Composite Unit</span>
-                </div>
-                <span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-bold">Composite Unit</span>
-              </div>
-              <p class="text-[11px] text-purple-700 mt-1 font-medium">
-                Coordinates <strong>${childCount}</strong> Subunits
-              </p>
-            </div>
-          ` : (isComposite ? `
-            <div class="mb-4 p-3 bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200/80 rounded-xl">
-              <div class="flex items-center justify-between">
-                <div class="flex items-center space-x-1.5 text-amber-900 font-bold text-xs">
-                  <span>🏛️</span><span>Composite Unit</span>
-                </div>
-                <span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">${childCount} Subunits</span>
-              </div>
-              <p class="text-[11px] text-amber-800 mt-1 font-medium">
-                Coordinates <strong>${childCount}</strong> Subunits. All operational specs and widgets are defined in its constituent Subunits.
-              </p>
+        <!-- Bottom Summary Section -->
+        <div class="pt-3 border-t border-gray-200/80">
+          ${isComposite ? `
+            <div class="flex items-center justify-between text-xs">
+              <span class="text-[10px] uppercase tracking-wider font-bold text-gray-500">Subunits</span>
+              <span class="text-sm font-extrabold font-mono text-amber-800 underline decoration-amber-500 decoration-2 underline-offset-4">
+                ${childCount}
+              </span>
             </div>
           ` : `
-            <div class="mb-2 grid grid-cols-2 gap-2 text-[11px]">
-              <div class="p-2 bg-slate-50 border border-slate-100 rounded-lg">
+            <div class="grid grid-cols-2 gap-2.5 text-[11px]">
+              <div class="p-2 bg-slate-50/90 border border-slate-200/80 rounded-lg">
                 <span class="text-gray-400 block text-[9px] uppercase font-bold">Work BoM</span>
                 <span class="font-bold text-gray-800">${sourceLabel} / ${outputsCount} out</span>
               </div>
-              <div class="p-2 bg-slate-50 border border-slate-100 rounded-lg">
-                <span class="text-gray-400 block text-[9px] uppercase font-bold">Properties</span>
-                <span class="font-bold text-gray-800">${propsCount} tracked</span>
+              <div class="p-2 bg-slate-50/90 border border-slate-200/80 rounded-lg text-center">
+                <span class="text-gray-400 block text-[9px] uppercase font-bold">Parameters</span>
+                <span class="text-sm font-extrabold font-mono text-gray-900">${propsCount}</span>
               </div>
             </div>
-            <!-- Widgets Pill Deck -->
-            <div class="mb-4 flex flex-wrap gap-1 items-center">
-              ${printerActive ? '<span class="text-[9px] font-mono font-bold bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded border border-indigo-200">🖨️ Printer</span>' : ''}
-              ${autotagActive ? '<span class="text-[9px] font-mono font-bold bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded border border-purple-200">🏷️ Auto Tag</span>' : ''}
-              ${scannerActive ? '<span class="text-[9px] font-mono font-bold bg-emerald-50 text-emerald-700 px-1.5 py-0.5 rounded border border-emerald-200">📷 Scanner</span>' : ''}
-            </div>
-          `))}
-
-          <!-- Footer CTA -->
-          <div class="pt-3 border-t border-gray-100 flex items-center justify-between text-xs">
-            ${isInventory ? `
-              <span class="font-bold text-blue-700 flex items-center space-x-1 group-hover:translate-x-1 transition-transform">
-                <span>Explore Inventory Units</span><span>→</span>
-              </span>
-              <span class="text-[10px] text-blue-600 font-mono font-semibold px-2 py-0.5 rounded bg-blue-100/60">
-                Level 1
-              </span>
-            ` : (isBuild ? `
-              <button type="button" onclick="event.stopPropagation(); showUnitCustomizationView('${st.id}', 'overview')"
-                      class="font-bold text-purple-700 hover:text-purple-900 flex items-center space-x-1 text-xs"
-                      title="Customize Composite Unit: ${escapeHtml(st.name)} (${escapeHtml(st.stage_key)})">
-                <span>✏️</span><span>Customize Composite</span>
-              </button>
-              <button type="button" onclick="event.stopPropagation(); showBuildSubassembliesView('${st.stage_key}')"
-                       class="px-2.5 py-1 bg-purple-50 hover:bg-purple-100 text-purple-700 font-bold rounded-lg border border-purple-200 text-xs flex items-center space-x-1 transition-colors">
-                <span>Subunits (${childCount})</span><span>→</span>
-              </button>
-            ` : (isComposite ? `
-              <span class="font-bold text-amber-800 flex items-center space-x-1 group-hover:translate-x-1 transition-transform">
-                <span>Explore Subunits (${childCount})</span><span>→</span>
-              </span>
-              <span class="text-[10px] text-amber-700 font-mono font-semibold px-2 py-0.5 rounded bg-amber-100">
-                Composite Unit
-              </span>
-            ` : `
-              <span class="font-bold text-gray-700 group-hover:text-indigo-600 flex items-center space-x-1 group-hover:translate-x-1 transition-transform">
-                <span>Customize Unit</span><span>→</span>
-              </span>
-              <span class="text-[10px] text-gray-400 font-mono">
-                Direct
-              </span>
-            `))}
-          </div>
+          `}
         </div>
 
       </div>
@@ -934,7 +874,7 @@ function renderInventorySubunits() {
     const isReceive = s.stage_key === 'RECEIVE';
     const isVerify = s.stage_key === 'VERIFY' || s.stage_key === 'VERIFY_STORE' || s.stage_key === 'INSPECT';
     const isScan = s.stage_key === 'SCAN' || s.stage_key === 'STORE' || s.stage_key === 'STORE_KIT';
-    const icon = STAGE_ICONS[s.stage_key] || (isVerify ? '🔍' : (isScan ? '🏷️' : '📦'));
+    const icon = getUnitIcon(s, false, true);
     const inputsCount = s.is_first_operational_unit ? 'Master BoM' : `${(s.source_stages || []).length} src`;
     const propsCount = (s.assigned_parameters || []).length;
     const isFirst = idx === 0;
@@ -945,15 +885,20 @@ function renderInventorySubunits() {
     else if (isVerify) subLabel = '1.2 Verify';
     else if (isScan) subLabel = '1.3 Scan';
 
+    const seqNum = s.sequence_num || (idx + 1);
+    const subTooltip = escapeHtml(s.description || 'Inventory sub-unit operation');
+
     return `
       <div onclick="showUnitCustomizationView('${s.id}', 'inventory')"
+           title="${subTooltip}"
            class="group bg-white border border-gray-200 hover:border-blue-400 hover:shadow-lg rounded-2xl p-5 transition-all duration-200 cursor-pointer flex flex-col justify-between relative overflow-hidden card-hover-effect">
         <div>
           <!-- Top Row -->
           <div class="flex items-center justify-between mb-3 text-xs">
-            <div class="flex items-center space-x-1.5">
-              <span class="px-2 py-0.5 rounded font-bold text-[10px] bg-slate-100 text-slate-700 border border-slate-200 font-mono">
-                Stage 1.${s.sequence_num || (idx + 1)}
+            <div class="flex items-center space-x-2">
+              <span class="w-7 h-7 rounded-full bg-gradient-to-br from-sky-600 to-teal-600 text-white font-extrabold text-xs inline-flex items-center justify-center shadow-xs shrink-0"
+                    title="Stage ${seqNum}">
+                ${seqNum}
               </span>
               <div class="flex items-center space-x-0.5 bg-slate-100 p-0.5 rounded-md border border-slate-200 text-[10px]" title="Reorder Subunit Sequence">
                 <button type="button" onclick="reorderStage(event, '${s.id}', 'up')"
@@ -973,45 +918,17 @@ function renderInventorySubunits() {
           <div class="space-y-1 mb-3">
             <div class="flex items-center space-x-2">
               <span class="text-xl">${icon}</span>
-              <h4 class="text-sm font-extrabold text-gray-900 group-hover:text-blue-700 transition-colors">
+              <h4 class="text-sm font-extrabold text-gray-900 group-hover:text-blue-700 transition-colors cursor-help" title="${subTooltip}">
                 ${s.name}
               </h4>
             </div>
             <div class="font-mono text-[10px] font-bold text-gray-400 uppercase">
               ${s.stage_key}
             </div>
-            <p class="text-[11px] text-gray-500 line-clamp-2 leading-relaxed">
-              ${s.description || 'Inventory sub-unit operation'}
-            </p>
           </div>
         </div>
 
         <div>
-          <!-- Output / Role Notice -->
-          <div class="mb-3 p-2 bg-slate-50 border border-slate-100 rounded-lg text-[11px]">
-            ${isReceive ? `
-              <span class="text-blue-800 font-bold block text-[10px] flex items-center space-x-1">
-                <span>📥</span><span>Input BoM Intake &amp; Purchase Orders</span>
-              </span>
-              <span class="text-[10px] text-gray-500">Generates POs; flows to Verify for QA</span>
-            ` : (isVerify ? `
-              <span class="text-amber-800 font-bold block text-[10px] flex items-center space-x-1">
-                <span>🔍</span><span>Quality Inspection &amp; Verification Gate</span>
-              </span>
-              <span class="text-[10px] text-gray-500">Routes OK items to Scan; Faulty to Quarantine</span>
-            ` : (isScan ? `
-              <span class="text-emerald-800 font-bold block text-[10px] flex items-center space-x-1">
-                <span>🏷️</span><span>Cleanroom Stock &amp; Barcode Scanning</span>
-              </span>
-              <span class="text-[10px] text-gray-500">Tracked items available for Build kits</span>
-            ` : `
-              <span class="text-blue-800 font-bold block text-[10px] flex items-center space-x-1">
-                <span>📦</span><span>Inventory Sub-Unit</span>
-              </span>
-              <span class="text-[10px] text-gray-500">Customizable inventory operation</span>
-            `))}
-          </div>
-
           <!-- Summary Pills -->
           <div class="mb-4 grid grid-cols-2 gap-2 text-[11px]">
             <div class="p-1.5 bg-slate-50 border border-slate-100 rounded-lg text-center">
@@ -1020,7 +937,7 @@ function renderInventorySubunits() {
             </div>
             <div class="p-1.5 bg-slate-50 border border-slate-100 rounded-lg text-center">
               <span class="font-bold text-gray-800">${propsCount}</span>
-              <span class="text-[10px] text-gray-500 block">Properties</span>
+              <span class="text-[10px] text-gray-500 block">Parameters</span>
             </div>
           </div>
 
@@ -1099,16 +1016,21 @@ function renderBuildSubassemblies(buildStageKey = null) {
     const isFirst = idx === 0;
     const isLast = idx === subassemblies.length - 1;
 
+    const seqNum = s.sequence_num || (idx + 1);
+    const subTooltip = escapeHtml(s.description || 'Modular unit operation');
+
     return `
       <div onclick="showUnitCustomizationView('${s.id}', 'build')"
+           title="${subTooltip}"
            class="group bg-white border border-gray-200 hover:border-purple-400 hover:shadow-lg rounded-2xl p-5 transition-all duration-200 cursor-pointer flex flex-col justify-between relative overflow-hidden card-hover-effect">
         
         <div>
-          <!-- Top Row: Unit Sequence, Reorder Controls & Type Badge -->
+          <!-- Top Row: Unit Sequence Circle, Reorder Controls & Type Badge -->
           <div class="flex items-center justify-between mb-3 text-xs">
-            <div class="flex items-center space-x-1.5">
-              <span class="px-2 py-0.5 rounded font-bold text-[10px] bg-slate-100 text-slate-700 border border-slate-200 font-mono">
-                Stage ${s.sequence_num || (idx + 1)}
+            <div class="flex items-center space-x-2">
+              <span class="w-7 h-7 rounded-full bg-gradient-to-br from-indigo-600 to-teal-600 text-white font-extrabold text-xs inline-flex items-center justify-center shadow-xs shrink-0"
+                    title="Stage ${seqNum}">
+                ${seqNum}
               </span>
               <div class="flex items-center space-x-0.5 bg-slate-100 p-0.5 rounded-md border border-slate-200 text-[10px]" title="Reorder Subunit Sequence">
                 <button type="button" onclick="reorderStage(event, '${s.id}', 'up')"
@@ -1129,12 +1051,9 @@ function renderBuildSubassemblies(buildStageKey = null) {
             <div class="font-mono text-[10px] font-bold text-gray-400 uppercase">
               ${s.stage_key}
             </div>
-            <h4 class="text-sm font-extrabold text-gray-900 group-hover:text-purple-700 transition-colors">
+            <h4 class="text-sm font-extrabold text-gray-900 group-hover:text-purple-700 transition-colors cursor-help" title="${subTooltip}">
               ${s.name}
             </h4>
-            <p class="text-[11px] text-gray-500 line-clamp-2 leading-relaxed">
-              ${s.description || 'Modular unit operation'}
-            </p>
           </div>
         </div>
 
@@ -1160,7 +1079,7 @@ function renderBuildSubassemblies(buildStageKey = null) {
             </div>
             <div class="p-1.5 bg-slate-50 border border-slate-100 rounded-lg text-center">
               <span class="font-bold text-gray-800">${propsCount}</span>
-              <span class="text-[10px] text-gray-500 block">Properties</span>
+              <span class="text-[10px] text-gray-500 block">Parameters</span>
             </div>
           </div>
 
@@ -1258,12 +1177,16 @@ async function showUnitCustomizationView(stageId, returnContext = 'overview') {
     // 4. Ensure Tab Pane for Stages is active and visible
     const stagesPane = document.getElementById('tab-pane-stages');
     const bomPane = document.getElementById('tab-pane-bom');
+    const paramsPane = document.getElementById('tab-pane-parameters');
     const stagesBtn = document.getElementById('tab-btn-stages');
     const bomBtn = document.getElementById('tab-btn-bom');
+    const paramsBtn = document.getElementById('tab-btn-parameters');
     if (stagesPane) stagesPane.classList.remove('hidden');
     if (bomPane) bomPane.classList.add('hidden');
+    if (paramsPane) paramsPane.classList.add('hidden');
     if (stagesBtn) stagesBtn.classList.add('active');
     if (bomBtn) bomBtn.classList.remove('active');
+    if (paramsBtn) paramsBtn.classList.remove('active');
 
     // 5. Switch internal stage views
     const vOverview = document.getElementById('stages-view-overview');
@@ -1279,7 +1202,22 @@ async function showUnitCustomizationView(stageId, returnContext = 'overview') {
     // 6. Breadcrumbs
     const bContainer = document.getElementById('unit-customization-breadcrumb-container');
     if (bContainer) {
-      if (returnContext === 'inventory') {
+      if (typeof returnContext === 'string' && returnContext.startsWith('parent:')) {
+        const parentId = returnContext.slice('parent:'.length);
+        const parentStage = stagesList.find(s => String(s.id) === String(parentId));
+        const parentLabel = parentStage ? parentStage.name : 'Composite Unit';
+        bContainer.innerHTML = `
+          <button type="button" onclick="showStagesOverviewView()" class="hover:text-indigo-600 font-bold flex items-center space-x-1 text-indigo-600">
+            <span>←</span><span>Units &amp; Subunits</span>
+          </button>
+          <span>/</span>
+          <button type="button" onclick="showUnitCustomizationView('${escapeHtml(parentId)}', 'overview')" class="hover:text-amber-700 font-bold text-amber-800">
+            ${escapeHtml(parentLabel)}
+          </button>
+          <span>/</span>
+          <span class="font-bold text-gray-800 uppercase tracking-wider text-[11px]">${escapeHtml(stage.name)}</span>
+        `;
+      } else if (returnContext === 'inventory') {
         bContainer.innerHTML = `
           <button type="button" onclick="showInventorySubunitsView()" class="hover:text-blue-600 font-bold flex items-center space-x-1 text-blue-700">
             <span>←</span><span>Inventory Sub-Units (Receive, Inspect, Store)</span>
@@ -1299,7 +1237,7 @@ async function showUnitCustomizationView(stageId, returnContext = 'overview') {
       } else {
         bContainer.innerHTML = `
           <button type="button" onclick="showStagesOverviewView()" class="hover:text-indigo-600 font-bold flex items-center space-x-1 text-indigo-600">
-            <span>←</span><span>High-Level Stages</span>
+            <span>←</span><span>Units &amp; Subunits</span>
           </button>
           <span>/</span>
           <span class="font-bold text-gray-800 uppercase tracking-wider text-[11px]">${escapeHtml(stage.name)}</span>
@@ -1325,12 +1263,16 @@ async function openAddStagePage(type = 'pipeline') {
 
   const stagesPane = document.getElementById('tab-pane-stages');
   const bomPane = document.getElementById('tab-pane-bom');
+  const paramsPane = document.getElementById('tab-pane-parameters');
   const stagesBtn = document.getElementById('tab-btn-stages');
   const bomBtn = document.getElementById('tab-btn-bom');
+  const paramsBtn = document.getElementById('tab-btn-parameters');
   if (stagesPane) stagesPane.classList.remove('hidden');
   if (bomPane) bomPane.classList.add('hidden');
+  if (paramsPane) paramsPane.classList.add('hidden');
   if (stagesBtn) stagesBtn.classList.add('active');
   if (bomBtn) bomBtn.classList.remove('active');
+  if (paramsBtn) paramsBtn.classList.remove('active');
 
   const vOverview = document.getElementById('stages-view-overview');
   const vInv = document.getElementById('stages-view-inventory');
@@ -1390,6 +1332,10 @@ async function openAddStagePage(type = 'pipeline') {
   document.getElementById('stage-name-input').value = '';
   document.getElementById('stage-sequence-input').value = (stagesList.length + 1) * 10;
   document.getElementById('stage-desc-input').value = '';
+  const roleInp = document.getElementById('stage-role-input');
+  if (roleInp) roleInp.value = 'GENERAL';
+  const dropCb = document.getElementById('stage-allow-drop-faulty');
+  if (dropCb) dropCb.checked = false;
 
   resetStageMultiSelectDropdowns();
   populateStageModalDropdowns();
@@ -1472,10 +1418,19 @@ function populateParentStageSelect(selectedParentKey = '') {
   const select = document.getElementById('stage-parent-input');
   if (!select) return;
   const currentId = document.getElementById('stage-orig-id')?.value;
-  // Candidates: Composite Units
+  // Candidates: Composite Units (strictly from database unit_category / is_composite_unit / child relationships)
   const composites = stagesList.filter(s => {
     if (currentId && String(s.id) === String(currentId)) return false;
-    return s.is_composite_unit || s.unit_category === 'COMPOSITE_UNIT' || s.unit_category === 'GROUP' || s.unit_category === 'PARENT' || s.assembly_type === 'COMPOSITE_UNIT' || s.assembly_type === 'BUILD_UNIT' || s.assembly_type === 'GROUP_CONTAINER' || s.stage_key === 'BUILD' || s.stage_key === 'INVENTORY' || s.stage_key === 'INCOMING_INSPECTION' || s.stage_key === 'SUBASSEMBLY' || s.stage_key === 'MAIN_ASSEMBLY' || s.stage_key === 'PRODUCTION_TEST';
+    const hasChildren = stagesList.some(ch => ch.parent_stage_key === s.stage_key);
+    return Boolean(
+      s.is_composite_unit ||
+      s.unit_category === 'COMPOSITE_UNIT' ||
+      s.unit_category === 'GROUP' ||
+      s.unit_category === 'PARENT' ||
+      s.assembly_type === 'COMPOSITE_UNIT' ||
+      s.assembly_type === 'GROUP_CONTAINER' ||
+      hasChildren
+    );
   });
 
   select.innerHTML = '<option value="">-- None (Standalone Unit) --</option>' + composites.map(p => `
@@ -1546,14 +1501,19 @@ function renderGroupMembers(stageKey) {
     return;
   }
 
+  const parentStage = stagesList.find(s => s.stage_key === stageKey);
+  const parentReturnCtx = parentStage ? `parent:${parentStage.id}` : 'overview';
+
   container.innerHTML = memberUnits.map((unit, idx) => {
     const bomCount = unit.is_first_operational_unit ? 'Master BoM' : `${(unit.source_stages || []).length} source(s)`;
     const outCount = (unit.output_items || []).length || (unit.output_product_name ? 1 : 0);
     const propsCount = (unit.assigned_parameters || []).length;
     const isFirst = idx === 0;
     const isLast = idx === memberUnits.length - 1;
+    const seqNum = unit.sequence_num || (idx + 1);
+    const unitTip = escapeHtml(unit.description || unit.name);
     return `
-      <div class="flex items-center justify-between p-3 bg-slate-50 hover:bg-slate-100 rounded-xl border border-gray-200 transition-colors">
+      <div class="flex items-center justify-between p-3 bg-slate-50 hover:bg-slate-100 rounded-xl border border-gray-200 transition-colors" title="${unitTip}">
         <div class="flex items-center space-x-3">
           <div class="flex flex-col space-y-0.5 bg-white p-0.5 rounded-md border border-gray-200 text-[10px]" title="Reorder Subunit">
             <button type="button" onclick="reorderStage(event, '${unit.id}', 'up')"
@@ -1563,8 +1523,8 @@ function renderGroupMembers(stageKey) {
                     class="px-1 py-0.2 hover:bg-indigo-50 rounded transition-colors ${isLast ? 'opacity-30 cursor-not-allowed text-gray-400' : 'text-gray-700 hover:text-indigo-600 font-bold'}"
                     ${isLast ? 'disabled' : ''} title="Move Subunit Down">▼</button>
           </div>
-          <span class="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-800 font-mono text-xs font-bold flex items-center justify-center">
-            ${unit.sequence_num || (idx + 1)}
+          <span class="w-7 h-7 rounded-full bg-gradient-to-br from-teal-600 to-indigo-600 text-white text-xs font-extrabold flex items-center justify-center shadow-xs shrink-0" title="Stage ${seqNum}">
+            ${seqNum}
           </span>
           <div>
             <div class="flex items-center space-x-2">
@@ -1576,12 +1536,12 @@ function renderGroupMembers(stageKey) {
               <span>•</span>
               <span>📤 <strong>${outCount}</strong> output(s)</span>
               <span>•</span>
-              <span>🏷️ <strong>${propsCount}</strong> property spec(s)</span>
+              <span>🏷️ <strong>${propsCount}</strong> parameter(s)</span>
             </div>
           </div>
         </div>
         <div class="flex items-center space-x-2">
-          <button type="button" onclick="showUnitCustomizationView('${unit.id}')" class="px-2.5 py-1 text-xs font-semibold text-indigo-700 bg-white hover:bg-indigo-50 border border-indigo-200 rounded-lg shadow-2xs">
+          <button type="button" onclick="showUnitCustomizationView('${unit.id}', '${escapeHtml(parentReturnCtx)}')" class="px-2.5 py-1 text-xs font-semibold text-indigo-700 bg-white hover:bg-indigo-50 border border-indigo-200 rounded-lg shadow-2xs">
             Edit Subunit →
           </button>
         </div>
@@ -1590,13 +1550,24 @@ function renderGroupMembers(stageKey) {
   }).join('');
 }
 
-function handleAddUnitIntoCurrentGroup() {
+async function handleAddUnitIntoCurrentGroup() {
   const compositeKey = document.getElementById('stage-key-input')?.value.trim().toUpperCase();
-  openAddStagePage();
+  const compositeId = document.getElementById('stage-orig-id')?.value.trim();
+  await openAddStagePage();
+  if (compositeId) {
+    currentCustomizationContext = `parent:${compositeId}`;
+  }
   handleUnitCategoryChange('SUBUNIT');
   if (compositeKey) {
     populateParentStageSelect(compositeKey);
     handleParentGroupChange(compositeKey);
+  }
+}
+
+function onStageRoleChange(role) {
+  const dropCb = document.getElementById('stage-allow-drop-faulty');
+  if (dropCb && (role === 'INCOMING_INSPECTION' || role === 'INTAKE')) {
+    dropCb.checked = true;
   }
 }
 
@@ -1615,6 +1586,7 @@ function handleUnitCategoryChange(category) {
   const parentNotice = document.getElementById('parent-unit-notice');
   const groupMembersSection = document.getElementById('group-members-section');
   const parentContainer = document.getElementById('stage-parent-container');
+  const roleCapRow = document.getElementById('stage-role-capabilities-row');
   const inputsSection = document.getElementById('stage-inputs-section');
   const outputSection = document.getElementById('stage-output-section');
   const widgetsSection = document.getElementById('stage-widgets-section');
@@ -1626,6 +1598,7 @@ function handleUnitCategoryChange(category) {
     // Composite Units coordinate Subunits: no widgets, no inputs, no outputs, no properties, no parent
     if (parentNotice) parentNotice.classList.remove('hidden');
     if (parentContainer) parentContainer.classList.add('hidden');
+    if (roleCapRow) roleCapRow.classList.add('hidden');
     if (inputsSection) inputsSection.classList.add('hidden');
     if (outputSection) outputSection.classList.add('hidden');
     if (widgetsSection) widgetsSection.classList.add('hidden');
@@ -1648,6 +1621,7 @@ function handleUnitCategoryChange(category) {
     if (parentNotice) parentNotice.classList.add('hidden');
     if (groupMembersSection) groupMembersSection.classList.add('hidden');
     if (parentContainer) parentContainer.classList.add('hidden');
+    if (roleCapRow) roleCapRow.classList.remove('hidden');
     if (inputsSection) inputsSection.classList.remove('hidden');
     if (outputSection) outputSection.classList.remove('hidden');
     if (widgetsSection) widgetsSection.classList.remove('hidden');
@@ -1661,6 +1635,7 @@ function handleUnitCategoryChange(category) {
     if (parentNotice) parentNotice.classList.add('hidden');
     if (groupMembersSection) groupMembersSection.classList.add('hidden');
     if (parentContainer) parentContainer.classList.remove('hidden');
+    if (roleCapRow) roleCapRow.classList.remove('hidden');
     if (inputsSection) inputsSection.classList.remove('hidden');
     if (outputSection) outputSection.classList.remove('hidden');
     if (widgetsSection) widgetsSection.classList.remove('hidden');
@@ -1674,10 +1649,15 @@ function handleUnitCategoryChange(category) {
 }
 
 function populateUnitForm(stage) {
-  const isTopBuild = isTopLevelBuildStage(stage);
-  
+  const hasChildren = stagesList.some(ch => ch.parent_stage_key === stage.stage_key);
   let category = stage.unit_category;
-  if (stage.is_composite_unit || category in {'COMPOSITE_UNIT': 1, 'GROUP': 1, 'PARENT': 1} || isTopBuild || stage.stage_key === 'INVENTORY' || stage.stage_key === 'INCOMING_INSPECTION' || stage.stage_key === 'SUBASSEMBLY' || stage.stage_key === 'MAIN_ASSEMBLY' || stage.stage_key === 'PRODUCTION_TEST' || stage.assembly_type === 'COMPOSITE_UNIT' || stage.assembly_type === 'BUILD_UNIT' || stage.assembly_type === 'GROUP_CONTAINER') {
+  if (
+    stage.is_composite_unit ||
+    category in {'COMPOSITE_UNIT': 1, 'GROUP': 1, 'PARENT': 1} ||
+    stage.assembly_type === 'COMPOSITE_UNIT' ||
+    stage.assembly_type === 'GROUP_CONTAINER' ||
+    hasChildren
+  ) {
     category = 'COMPOSITE_UNIT';
   } else if (stage.is_subunit || category === 'SUBUNIT' || Boolean(stage.parent_stage_key)) {
     category = 'SUBUNIT';
@@ -1744,6 +1724,12 @@ function populateUnitForm(stage) {
   });
   updateStagePropertiesBadge();
 
+  // Populate operational role & drop-faulty capability
+  const roleInp = document.getElementById('stage-role-input');
+  if (roleInp) roleInp.value = stage.stage_role || 'GENERAL';
+  const dropCb = document.getElementById('stage-allow-drop-faulty');
+  if (dropCb) dropCb.checked = Boolean(stage.allow_drop_faulty);
+
   // Populate widgets
   const widgets = stage.enabled_widgets || {};
   const printer = widgets.tag_printer || {};
@@ -1779,18 +1765,14 @@ function populateUnitForm(stage) {
 }
 
 function handleStageCardClick(stageKey, stageId) {
-  const stage = stagesList.find(s => String(s.id) === String(stageId));
-  if (stageKey === 'INVENTORY') {
-    showInventorySubunitsView();
-  } else if (isTopLevelBuildStage(stage)) {
-    showBuildSubassembliesView(stageKey);
-  } else {
-    showUnitCustomizationView(stageId, 'overview');
-  }
+  showUnitCustomizationView(stageId, 'overview');
 }
 
 function handleCancelUnitCustomization() {
-  if (currentCustomizationContext === 'inventory') {
+  if (typeof currentCustomizationContext === 'string' && currentCustomizationContext.startsWith('parent:')) {
+    const parentId = currentCustomizationContext.slice('parent:'.length);
+    showUnitCustomizationView(parentId, 'overview');
+  } else if (currentCustomizationContext === 'inventory') {
     showInventorySubunitsView();
   } else if (currentCustomizationContext === 'build') {
     showBuildSubassembliesView(currentActiveBuildStageKey);
@@ -2291,11 +2273,11 @@ function populateStageModalDropdowns() {
   renderInputMultiSelectDropdown();
   renderOutputMultiSelectDropdown();
 
-  // 5. Component Properties checkboxes (from Component Properties Superset)
+  // 5. Recorded Parameters checkboxes
   const propsContainer = document.getElementById('stage-properties-container');
   if (propsContainer) {
     if (componentPropertiesList.length === 0) {
-      propsContainer.innerHTML = `<p class="col-span-3 text-gray-400 italic text-[11px] py-2">No properties in superset yet.</p>`;
+      propsContainer.innerHTML = `<p class="col-span-3 text-gray-400 italic text-[11px] py-2">No parameters defined yet.</p>`;
     } else {
       propsContainer.innerHTML = componentPropertiesList.map(p => `
         <div class="flex items-center justify-between space-x-2 p-2.5 rounded-xl border border-gray-200 bg-white hover:bg-slate-50 text-xs transition-colors">
@@ -2306,7 +2288,7 @@ function populateStageModalDropdowns() {
               <span class="text-[10px] text-gray-400 block font-mono font-normal">${escapeHtml(p.property_key)}</span>
             </span>
           </label>
-          <label class="flex items-center space-x-1 shrink-0 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800 cursor-pointer" title="Allow mutating this property at this stage">
+          <label class="flex items-center space-x-1 shrink-0 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800 cursor-pointer" title="Allow mutating this parameter at this stage">
             <input type="checkbox" name="stage_mutable_property_checkbox" value="${escapeHtml(p.property_key)}" class="rounded text-amber-600 focus:ring-amber-500">
             <span>Mutable</span>
           </label>
@@ -2599,7 +2581,7 @@ async function saveStageCustomization(event) {
   if (isComposite) {
     const hasProps = document.querySelectorAll('input[name="stage_property_checkbox"]:checked').length > 0;
     if (currentStageSources.length > 0 || currentStageOutputs.length > 0 || hasProps) {
-      showToast('Composite Units coordinate Subunits and cannot define source units, outputs, or property tracking specifications.', 'error');
+      showToast('Composite Units coordinate Subunits and cannot define source units, outputs, or parameter tracking specifications.', 'error');
       return;
     }
   }
@@ -2632,6 +2614,8 @@ async function saveStageCustomization(event) {
   };
 
   const resolvedCategory = isComposite ? 'COMPOSITE_UNIT' : (parentKey ? 'SUBUNIT' : 'STANDALONE_UNIT');
+  const selectedRole = isComposite ? '' : (document.getElementById('stage-role-input')?.value || 'GENERAL');
+  const allowDropFaulty = isComposite ? false : Boolean(document.getElementById('stage-allow-drop-faulty')?.checked);
   const payload = {
     pu_id: currentPuId,
     stage_key: stageKey,
@@ -2640,6 +2624,8 @@ async function saveStageCustomization(event) {
     sequence: seq,
     description: desc,
     unit_category: resolvedCategory,
+    stage_role: selectedRole,
+    allow_drop_faulty: allowDropFaulty,
     assembly_type: resolvedCategory,
     is_subassembly: resolvedCategory === 'SUBUNIT',
     parent_stage_key: isComposite ? '' : parentKey,

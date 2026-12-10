@@ -1,144 +1,168 @@
 /**
- * Masar Production Status Controller
- * Manages the Digital Traceability Register for Sender (Alice) and Receiver (Bob) hardware units
+ * Masar Production Status Controller (Read-Only Status Review)
+ * Displays Final Products (Released & Passed output from the PU's final stage)
+ * above an expandable Operational Units Status table for every unit and subunit.
  */
 
-let currentUnits = [];
+let selectedProductionPuId = null;
+let opStatusCardExpanded = false;
 
-async function loadProduction() {
+function _escProd(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function _formatProdDate(dt) {
+  if (!dt) return '—';
+  if (typeof formatDate === 'function') return formatDate(dt);
+  return new Date(dt).toLocaleString();
+}
+
+function toggleOperationalStatusCard() {
+  opStatusCardExpanded = !opStatusCardExpanded;
+  const panel = document.getElementById('prod-op-status-panel');
+  const caret = document.getElementById('caret-op-status-card');
+  const hint = document.getElementById('hint-op-status-card');
+  if (panel) panel.classList.toggle('hidden', !opStatusCardExpanded);
+  if (caret) caret.textContent = opStatusCardExpanded ? '▼' : '▶';
+  if (hint) hint.textContent = opStatusCardExpanded ? 'Click to collapse' : 'Click to expand';
+}
+
+async function loadProduction(puIdOverride) {
+  const puId = puIdOverride || selectedProductionPuId;
+  if (!puId) return;
+
   try {
-    const res = await ProductionAPI.getStatus();
+    const res = await ProductionAPI.getStatus(puId);
     if (!res.success) return;
-    const d = res.data;
-    currentUnits = d.units || [];
+    const d = res.data || {};
 
-    const elSenders = document.getElementById('prod-senders');
-    const elReceivers = document.getElementById('prod-receivers');
-    const elPairs = document.getElementById('prod-pairs');
-    const elRework = document.getElementById('prod-rework');
-    const elDeviations = document.getElementById('prod-deviations');
+    const releasedCount = d.final_stage_released_count ?? d.units_released ?? 0;
+    const totalAvailable = d.total_available_components ?? 0;
+    const totalStages = d.total_operational_units ?? (d.unit_availability ? d.unit_availability.length : 0);
+    const totalFaulty = d.total_faulty_components ?? 0;
+    const finalStage = d.final_stage || null;
+
     const elReleased = document.getElementById('prod-released');
+    const elReleasedCard = document.getElementById('prod-released-card');
+    const elFinalHint = document.getElementById('prod-final-stage-hint');
+    const elTotalAvail = document.getElementById('prod-total-available');
+    const elTotalStages = document.getElementById('prod-total-stages');
+    const elFaulty = document.getElementById('prod-faulty');
     const elUnitCount = document.getElementById('prod-unit-count');
+    const elFinalTitle = document.getElementById('prod-final-outputs-title');
+    const elFinalCount = document.getElementById('prod-final-output-count');
 
-    if (elSenders) elSenders.innerText = d.total_senders;
-    if (elReceivers) elReceivers.innerText = d.total_receivers;
-    if (elPairs) elPairs.innerText = d.total_paired_sets;
-    if (elRework) elRework.innerText = d.units_under_rework;
-    if (elDeviations) elDeviations.innerText = d.active_deviations;
-    if (elReleased) elReleased.innerText = d.units_released;
-    if (elUnitCount) elUnitCount.innerText = `${currentUnits.length} total units`;
+    if (elReleased) elReleased.innerText = releasedCount;
+    if (elTotalAvail) elTotalAvail.innerText = totalAvailable;
+    if (elTotalStages) elTotalStages.innerText = totalStages;
+    if (elFaulty) elFaulty.innerText = totalFaulty;
+    if (elUnitCount) elUnitCount.innerText = `${totalStages} ${totalStages === 1 ? 'unit' : 'units'}`;
 
-    renderProductionTable(currentUnits);
+    if (finalStage) {
+      if (elFinalHint) elFinalHint.innerText = `Final Stage: ${finalStage.name}`;
+      if (elReleasedCard) elReleasedCard.title = `Output units from final stage: ${finalStage.name}`;
+      if (elFinalTitle) elFinalTitle.innerText = `Final Products (Released & Passed) — ${finalStage.name}`;
+    } else {
+      if (elFinalHint) elFinalHint.innerText = 'No final stage configured';
+      if (elFinalTitle) elFinalTitle.innerText = 'Final Products (Released & Passed)';
+    }
+
+    if (elFinalCount) elFinalCount.innerText = `${releasedCount} released`;
+
+    renderFinalOutputsTable(d.final_stage_outputs || [], finalStage);
+    renderUnitAvailabilityTable(d.unit_availability || []);
   } catch (err) {
     console.error('Failed to load production status:', err);
-    showToast('Failed to load production register: ' + err.message, 'error');
+    if (typeof showToast === 'function') {
+      showToast('Failed to load production status: ' + err.message, 'error');
+    }
   }
 }
 
-function renderProductionTable(units) {
-  const tbody = document.getElementById('prod-table-body');
+function renderUnitAvailabilityTable(rows) {
+  const tbody = document.getElementById('prod-availability-body');
   if (!tbody) return;
 
-  if (!units || units.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="11" class="py-6 text-center text-gray-400">No units found in register.</td></tr>`;
+  if (!rows || rows.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="6" class="py-6 text-center text-gray-400">No operational units configured for this Production Unit.</td></tr>`;
     return;
   }
 
-  tbody.innerHTML = units.map(u => {
-    const latestTest = u.test_executions && u.test_executions.length > 0
-      ? u.test_executions[u.test_executions.length - 1]
-      : null;
-
-    const isAlice = u.unit_type === 'SENDER_ALICE';
-    const typeBadge = isAlice
-      ? '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-200">SENDER (ALICE)</span>'
-      : '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">RECEIVER (BOB)</span>';
-
-    const setBadge = u.system_set_id
-      ? `<span class="bg-indigo-50 px-2 py-0.5 rounded text-indigo-700 font-bold border border-indigo-200 font-mono">${u.system_set_id}</span>`
-      : '<span class="text-gray-400 italic font-mono text-[11px]">Unpaired</span>';
-
-    const reworkBadge = u.rework_history && u.rework_history.length > 0
-      ? `<span class="px-1.5 py-0.5 rounded text-[10px] bg-amber-100 text-amber-800 font-bold border border-amber-200">${u.rework_history.length} Event(s)</span>`
-      : '<span class="text-gray-400">0</span>';
-
-    const devBadge = u.deviations && u.deviations.length > 0
-      ? `<span class="px-1.5 py-0.5 rounded text-[10px] bg-rose-100 text-rose-800 font-bold border border-rose-200">${u.deviations.length} Active</span>`
-      : '<span class="text-gray-400">0</span>';
-
-    const testLink = latestTest && latestTest.report_url
-      ? `<a href="${latestTest.report_url}" target="_blank" class="inline-flex items-center space-x-1 text-indigo-600 hover:text-indigo-800 font-medium underline font-mono text-[11px]"><span>📄</span><span>${latestTest.test_report_id || 'FAT-Report'}</span></a>`
-      : '<span class="text-gray-400">Pending</span>';
-
-    const isPassed = ['RELEASED', 'ACCEPTED', 'TEST_PASSED'].includes(u.release_status);
-    const releaseBadge = isPassed
-      ? `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">${u.release_status}</span>`
-      : `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">${u.release_status}</span>`;
+  tbody.innerHTML = rows.map(r => {
+    const availClass = r.available_count > 0
+      ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+      : 'bg-slate-100 text-slate-500 border-slate-200';
+    const faultyClass = r.faulty_count > 0
+      ? 'bg-rose-100 text-rose-800 border-rose-200 font-bold'
+      : 'text-gray-400';
+    const rowHighlight = r.is_final_stage ? 'bg-emerald-50/40' : '';
 
     return `
-      <tr class="hover:bg-indigo-50/40 transition-colors">
-        <td class="py-2.5 px-3 font-mono font-bold text-gray-900">${u.serial_number}</td>
-        <td class="py-2.5 px-3">${typeBadge}</td>
-        <td class="py-2.5 px-3">${setBadge}</td>
-        <td class="py-2.5 px-3 font-mono text-gray-700">${u.paired_peer_serial || '—'}</td>
-        <td class="py-2.5 px-3 font-mono text-gray-700 font-medium">${u.product_baseline?.baseline_id || 'BL-DEF'}</td>
-        <td class="py-2.5 px-3 text-gray-600 font-mono text-[11px]">${u.hw_revision || '—'} / ${u.mechanical_revision || '—'}</td>
-        <td class="py-2.5 px-3 text-gray-600 font-mono text-[11px]">${u.sw_version || '—'} / ${u.fw_version || '—'}</td>
-        <td class="py-2.5 px-3">${reworkBadge}</td>
-        <td class="py-2.5 px-3">${devBadge}</td>
-        <td class="py-2.5 px-3">${testLink}</td>
-        <td class="py-2.5 px-3">${releaseBadge}</td>
+      <tr class="hover:bg-indigo-50/30 transition-colors ${rowHighlight}"
+          title="${_escProd(r.description || r.name)}">
+        <td class="py-2.5 px-3 font-mono font-bold text-gray-500">${r.order}</td>
+        <td class="py-2.5 px-3 font-bold text-gray-900">
+          <div class="flex flex-wrap items-center gap-2">
+            <span>${_escProd(r.name)}</span>
+            ${r.is_final_stage ? '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">🏁 Final Stage</span>' : ''}
+          </div>
+        </td>
+        <td class="py-2.5 px-3 text-gray-600">${r.parent_name ? _escProd(r.parent_name) : '<span class="text-gray-400">Standalone</span>'}</td>
+        <td class="py-2.5 px-3 text-center">
+          <span class="inline-flex items-center justify-center min-w-[2.25rem] px-2.5 py-0.5 rounded-full text-xs font-mono font-extrabold border ${availClass}">
+            ${r.available_count}
+          </span>
+        </td>
+        <td class="py-2.5 px-3 text-center font-mono text-gray-700 font-semibold">${r.reserved_count || 0}</td>
+        <td class="py-2.5 px-3 text-center">
+          ${r.faulty_count > 0
+            ? `<span class="px-2 py-0.5 rounded text-[10px] font-mono border ${faultyClass}">${r.faulty_count}</span>`
+            : '<span class="text-gray-400 font-mono">0</span>'}
+        </td>
       </tr>
     `;
   }).join('');
 }
 
-function openPairModal() {
-  const senderSelect = document.getElementById('pair-sender-select');
-  const receiverSelect = document.getElementById('pair-receiver-select');
-  if (!senderSelect || !receiverSelect) return;
+function renderFinalOutputsTable(outputs, finalStage) {
+  const tbody = document.getElementById('prod-final-outputs-body');
+  if (!tbody) return;
 
-  senderSelect.innerHTML = '<option value="">-- Choose Sender (Alice) --</option>' +
-    currentUnits.filter(u => u.unit_type === 'SENDER_ALICE').map(s => `
-      <option value="${s.id}">${s.serial_number} ${s.system_set_id ? `(Current Set: ${s.system_set_id})` : '(Available)'}</option>
-    `).join('');
-
-  receiverSelect.innerHTML = '<option value="">-- Choose Receiver (Bob) --</option>' +
-    currentUnits.filter(u => u.unit_type === 'RECEIVER_BOB').map(b => `
-      <option value="${b.id}">${b.serial_number} ${b.system_set_id ? `(Current Set: ${b.system_set_id})` : '(Available)'}</option>
-    `).join('');
-
-  const modal = document.getElementById('pair-modal');
-  if (modal) modal.classList.remove('hidden');
-}
-
-function closePairModal() {
-  const modal = document.getElementById('pair-modal');
-  if (modal) modal.classList.add('hidden');
-}
-
-async function submitPairing(e) {
-  if (e) e.preventDefault();
-  const sId = document.getElementById('pair-sender-select').value;
-  const rId = document.getElementById('pair-receiver-select').value;
-  const setId = document.getElementById('pair-set-id').value;
-
-  if (!sId || !rId || !setId) {
-    showToast('Please select both Alice, Bob, and provide a Set ID', 'warning');
+  if (!outputs || outputs.length === 0) {
+    const stageHint = finalStage ? ` in ${_escProd(finalStage.name)}` : '';
+    tbody.innerHTML = `<tr><td colspan="6" class="py-6 text-center text-gray-400">No final products recorded${stageHint} yet.</td></tr>`;
     return;
   }
 
-  try {
-    const res = await ProductionAPI.pairUnits(sId, rId, setId);
-    if (!res.success) throw new Error(res.error || 'Pairing failed');
-    closePairModal();
-    showToast(`Successfully paired into Set ${setId}!`, 'success');
-    await loadProduction();
-  } catch (err) {
-    showToast(err.message, 'error');
-  }
+  tbody.innerHTML = outputs.map(item => {
+    const dt = item.updated_at || item.created_at;
+    return `
+      <tr class="hover:bg-emerald-50/30 transition-colors">
+        <td class="py-2.5 px-3 font-mono font-bold text-gray-900">${_escProd(item.serial_number)}</td>
+        <td class="py-2.5 px-3 font-mono font-semibold text-indigo-700">${_escProd(item.product_code || '—')}</td>
+        <td class="py-2.5 px-3 font-medium text-gray-800">${_escProd(item.product_name || '—')}</td>
+        <td class="py-2.5 px-3">
+          <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+            ${_escProd(item.status || 'RELEASED')}
+          </span>
+        </td>
+        <td class="py-2.5 px-3 text-gray-600">${_escProd(item.created_by || '—')}</td>
+        <td class="py-2.5 px-3 font-mono text-[11px] text-gray-500">${_escProd(_formatProdDate(dt))}</td>
+      </tr>
+    `;
+  }).join('');
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  loadProduction();
+  MasarLayout.resolvePuContext({
+    onSelect: (pu) => {
+      selectedProductionPuId = pu.id;
+      loadProduction(pu.id);
+    }
+  });
 });

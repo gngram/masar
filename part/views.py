@@ -1,3 +1,4 @@
+from django.db import models
 from django.http import JsonResponse
 from rest_framework import status
 from rest_framework.views import APIView
@@ -13,7 +14,11 @@ def api_response(success=True, data=None, error=None, status_code=200):
 
 class PartCategoryListView(APIView):
     def get(self, request):
-        categories = PartCategory.objects.all().order_by('name')
+        categories = (
+            PartCategory.objects.all()
+            .annotate(parts_count=models.Count('parts'))
+            .order_by('name')
+        )
         data = []
         for cat in categories:
             data.append({
@@ -22,7 +27,7 @@ class PartCategoryListView(APIView):
                 "name": cat.name,
                 "description": cat.description,
                 "path": cat.path or cat.name,
-                "parts_count": cat.parts.count()
+                "parts_count": cat.parts_count,
             })
         return api_response(data=data)
 

@@ -1,11 +1,16 @@
 /**
  * Masar Procurement & Purchase Orders Controller
- * Manages optical foundry orders, CoC verification, and spend tracking
+ * Scoped per Production Unit; prompts user to choose a PU before displaying status.
  */
 
-async function loadProcurement() {
+let selectedProcurementPuId = null;
+
+async function loadProcurement(puIdOverride) {
+  const puId = puIdOverride || selectedProcurementPuId;
+  if (!puId) return;
+
   try {
-    const res = await ProcurementAPI.getProcurement();
+    const res = await ProcurementAPI.getProcurement(puId);
     if (!res.success) return;
     const orders = res.data.orders || [];
 
@@ -13,9 +18,9 @@ async function loadProcurement() {
     const elSpend = document.getElementById('proc-monthly-spend');
     const elPendingCoC = document.getElementById('proc-pending-coc');
 
-    if (elOpenOrders) elOpenOrders.innerText = res.data.open_orders_count;
-    if (elSpend) elSpend.innerText = formatCurrency(res.data.monthly_spend_usd);
-    if (elPendingCoC) elPendingCoC.innerText = res.data.pending_coc_inspections;
+    if (elOpenOrders) elOpenOrders.innerText = res.data.open_orders_count ?? 0;
+    if (elSpend) elSpend.innerText = formatCurrency(res.data.monthly_spend_usd ?? 0);
+    if (elPendingCoC) elPendingCoC.innerText = res.data.pending_coc_inspections ?? res.data.pending_delivery_count ?? 0;
 
     renderProcurementTable(orders);
   } catch (err) {
@@ -29,7 +34,7 @@ function renderProcurementTable(orders) {
   if (!tbody) return;
 
   if (!orders || orders.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-gray-400">No purchase orders found.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-gray-400">No purchase orders found for this Production Unit.</td></tr>`;
     return;
   }
 
@@ -51,5 +56,10 @@ function renderProcurementTable(orders) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  loadProcurement();
+  MasarLayout.resolvePuContext({
+    onSelect: (pu) => {
+      selectedProcurementPuId = pu.id;
+      loadProcurement(pu.id);
+    }
+  });
 });

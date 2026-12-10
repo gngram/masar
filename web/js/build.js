@@ -282,10 +282,10 @@ const BuildPage = {
 
           <!-- Bottom Actions -->
           <div class="pt-3 border-t border-gray-100 space-y-2">
-            <!-- Execution Link (Non-Admin & Admin) -->
+            <!-- Execution / Status Link -->
             <a href="stage.html?stage=${encodeURIComponent(sa.stage_key)}&pu=${encodeURIComponent(this.currentPU.id)}"
                class="w-full py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 rounded-xl text-xs font-bold shadow-sm transition-all flex items-center justify-center space-x-1.5">
-              <span>🚀 Open Execution Console</span>
+              <span>${isAdmin ? '📊 View Unit Status' : '🚀 Open Execution Console'}</span>
               <span>→</span>
             </a>
 

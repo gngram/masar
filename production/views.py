@@ -13,9 +13,19 @@ def api_response(success=True, data=None, error=None, status_code=200):
         payload["error"] = error
     return JsonResponse(payload, status=status_code)
 
+def _parse_pu_uuid(raw_pu_id):
+    if not raw_pu_id:
+        return None, False
+    try:
+        return uuid.UUID(str(raw_pu_id)), True
+    except (ValueError, TypeError):
+        return None, True
+
+
 def serialize_unit(u):
     return {
         "id": str(u.id),
+        "production_unit_id": str(u.production_unit_id) if u.production_unit_id else None,
         "serial_number": u.serial_number,
         "unit_type": u.unit_type,
         "system_set_id": u.system_set_id,
@@ -39,6 +49,9 @@ def serialize_unit(u):
 class ProductionUnitListView(APIView):
     def get(self, request):
         units = ProductionUnit.objects.all().order_by('-created_at')
+        pu_uuid, has_filter = _parse_pu_uuid(request.query_params.get('pu_id') or request.query_params.get('pu'))
+        if has_filter:
+            units = units.filter(production_unit_id=pu_uuid) if pu_uuid else units.none()
         unit_type = request.query_params.get('unit_type')
         if unit_type:
             units = units.filter(unit_type=unit_type)
@@ -54,7 +67,9 @@ class ProductionUnitListView(APIView):
         if ProductionUnit.objects.filter(serial_number=sn).exists():
             return api_response(success=False, error="unit serial number already exists", status_code=status.HTTP_409_CONFLICT)
 
+        pu_uuid, _ = _parse_pu_uuid(d.get('production_unit_id') or d.get('pu_id'))
         unit = ProductionUnit.objects.create(
+            production_unit_id=pu_uuid,
             serial_number=sn,
             unit_type=ut,
             product_baseline=d.get('product_baseline', {}),
@@ -200,20 +215,148 @@ class BuildOrderListView(APIView):
 
 class ProductionStatusCardView(APIView):
     def get(self, request):
+        from django.db import models as dj_models
+        from identity.models import PipelineStage, StageFinishedProduct, StageRole
+
         units = ProductionUnit.objects.all().order_by('-created_at')
+        pu_uuid, has_filter = _parse_pu_uuid(request.query_params.get('pu_id') or request.query_params.get('pu'))
+        if has_filter:
+            units = units.filter(production_unit_id=pu_uuid) if pu_uuid else units.none()
         senders = sum(1 for u in units if 'SENDER' in u.unit_type.upper())
         receivers = sum(1 for u in units if 'RECEIVER' in u.unit_type.upper())
         paired = len(set(u.system_set_id for u in units if u.system_set_id))
         reworks = sum(1 for u in units if len(u.rework_history) > 0)
         deviations = sum(len(u.deviations) for u in units)
-        released = sum(1 for u in units if u.release_status in ('RELEASED', 'ACCEPTED', 'TEST_PASSED'))
+
+        # Generic PU-scoped pipeline unit availability & final-stage released outputs
+        if has_filter and not pu_uuid:
+            all_stages = []
+            stage_prods_qs = StageFinishedProduct.objects.none()
+        elif pu_uuid:
+            all_stages = list(PipelineStage.objects.filter(production_unit_id=pu_uuid).order_by('sequence_num', 'id'))
+            stage_prods_qs = StageFinishedProduct.objects.filter(production_unit_id=pu_uuid).exclude(status='DROPPED')
+        else:
+            all_stages = list(PipelineStage.objects.all().order_by('sequence_num', 'id'))
+            stage_prods_qs = StageFinishedProduct.objects.exclude(status='DROPPED')
+
+        parent_meta = {}
+        for st in all_stages:
+            if not st.parent_stage_key and not st.is_subassembly:
+                parent_meta[st.stage_key] = (st.sequence_num, st.name)
+
+        op_stages = [st for st in all_stages if not st.is_composite_unit]
+        op_stages.sort(
+            key=lambda s: (
+                parent_meta.get(s.parent_stage_key, (s.sequence_num, ''))[0] if s.parent_stage_key else s.sequence_num,
+                1 if s.parent_stage_key else 0,
+                s.sequence_num,
+                str(s.id),
+            )
+        )
+
+        # Determine final operational stage (explicit RELEASE role if configured, else final stage in sequence)
+        release_stages = [st for st in op_stages if st.resolve_stage_role() == StageRole.RELEASE]
+        final_stage_obj = release_stages[-1] if release_stages else (op_stages[-1] if op_stages else None)
+
+        agg_rows = stage_prods_qs.values('stage_key').annotate(
+            available=dj_models.Count(
+                'id',
+                filter=(
+                    dj_models.Q(status__in=['AVAILABLE', 'DONE', 'COMPLETED', 'INSPECTED', 'RELEASED'])
+                    & ~dj_models.Q(inspection_status='FAULTY')
+                ),
+            ),
+            reserved=dj_models.Count(
+                'id',
+                filter=(
+                    dj_models.Q(status__in=['RESERVED', 'IN_PROGRESS', 'WIP', 'PENDING_INSPECTION', 'QUALITY_CHECK'])
+                    & ~dj_models.Q(inspection_status='FAULTY')
+                ),
+            ),
+            faulty=dj_models.Count(
+                'id',
+                filter=(dj_models.Q(inspection_status='FAULTY') | dj_models.Q(status='REJECTED')),
+            ),
+            conforming=dj_models.Count(
+                'id',
+                filter=~(dj_models.Q(inspection_status='FAULTY') | dj_models.Q(status='REJECTED')),
+            ),
+            total=dj_models.Count('id'),
+        )
+        agg_by_key = {r['stage_key']: r for r in agg_rows}
+
+        unit_availability = []
+        total_available = 0
+        total_faulty = 0
+        for idx, st in enumerate(op_stages, start=1):
+            row = agg_by_key.get(st.stage_key, {})
+            avail = row.get('available', 0)
+            resv = row.get('reserved', 0)
+            flt = row.get('faulty', 0)
+            total_available += avail
+            total_faulty += flt
+            parent_name = parent_meta.get(st.parent_stage_key, (0, ''))[1] if st.parent_stage_key else ''
+            is_final = bool(final_stage_obj and st.id == final_stage_obj.id)
+            unit_availability.append({
+                "order": idx,
+                "stage_key": st.stage_key,
+                "name": st.name,
+                "description": st.description or "",
+                "sequence_num": st.sequence_num,
+                "parent_stage_key": st.parent_stage_key or "",
+                "parent_name": parent_name,
+                "stage_role": st.resolve_stage_role(),
+                "is_final_stage": is_final,
+                "available_count": avail,
+                "reserved_count": resv,
+                "faulty_count": flt,
+                "total_active_count": row.get('total', 0),
+            })
+
+        final_stage_released_count = 0
+        final_stage_outputs = []
+        final_stage_meta = None
+        if final_stage_obj:
+            final_stage_meta = {
+                "stage_key": final_stage_obj.stage_key,
+                "name": final_stage_obj.name,
+                "sequence_num": final_stage_obj.sequence_num,
+            }
+            final_qs = stage_prods_qs.filter(
+                stage_key=final_stage_obj.stage_key
+            ).exclude(
+                dj_models.Q(inspection_status='FAULTY') | dj_models.Q(status='REJECTED')
+            ).order_by('-created_at')
+            final_stage_released_count = final_qs.count()
+            final_stage_outputs = [
+                {
+                    "id": str(p.id),
+                    "serial_number": p.serial_number,
+                    "product_code": p.product_code,
+                    "product_name": p.product_name,
+                    "status": p.status,
+                    "inspection_status": p.inspection_status,
+                    "created_by": p.created_by,
+                    "created_at": p.created_at.isoformat(),
+                }
+                for p in final_qs[:100]
+            ]
 
         return api_response(data={
+            "production_unit_id": str(pu_uuid) if pu_uuid else None,
+            "final_stage": final_stage_meta,
+            "final_stage_released_count": final_stage_released_count,
+            "units_released": final_stage_released_count,
+            "total_available_components": total_available,
+            "total_faulty_components": total_faulty,
+            "total_operational_units": len(op_stages),
+            "unit_availability": unit_availability,
+            "final_stage_outputs": final_stage_outputs,
+            # Backward-compatible fields
             "units": [serialize_unit(u) for u in units],
             "total_senders": senders,
             "total_receivers": receivers,
             "total_paired_sets": paired,
             "units_under_rework": reworks,
             "active_deviations": deviations,
-            "units_released": released
         })

@@ -1,5 +1,5 @@
 import uuid
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 from part.models import Part
 
@@ -26,6 +26,13 @@ class BuildOrder(models.Model):
 class ProductionUnit(models.Model):
     """Core hardware traceability register for Alice (Sender) and Bob (Receiver) units."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    production_unit = models.ForeignKey(
+        'identity.ProductionUnit',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='hardware_units',
+    )
     serial_number = models.CharField(max_length=128, unique=True)
     unit_type = models.CharField(max_length=64)  # SENDER_ALICE, RECEIVER_BOB
     system_set_id = models.CharField(max_length=128, null=True, blank=True)
@@ -48,23 +55,29 @@ class ProductionUnit(models.Model):
 
     class Meta:
         db_table = 'hardware_production_units'
+        indexes = [
+            models.Index(fields=['system_set_id'], name='hpu_system_set_idx'),
+            models.Index(fields=['release_status'], name='hpu_release_status_idx'),
+        ]
 
     def __str__(self):
         return f"{self.serial_number} [{self.unit_type}] - {self.release_status}"
 
     def pair_with(self, peer, set_id):
-        self.system_set_id = set_id
-        self.paired_peer_serial = peer.serial_number
-        peer.system_set_id = set_id
-        peer.paired_peer_serial = self.serial_number
-        self.save()
-        peer.save()
+        with transaction.atomic():
+            self.system_set_id = set_id
+            self.paired_peer_serial = peer.serial_number
+            peer.system_set_id = set_id
+            peer.paired_peer_serial = self.serial_number
+            self.save(update_fields=['system_set_id', 'paired_peer_serial', 'updated_at'])
+            peer.save(update_fields=['system_set_id', 'paired_peer_serial', 'updated_at'])
 
     def unpair(self, peer=None):
-        self.system_set_id = None
-        self.paired_peer_serial = None
-        self.save()
-        if peer:
-            peer.system_set_id = None
-            peer.paired_peer_serial = None
-            peer.save()
+        with transaction.atomic():
+            self.system_set_id = None
+            self.paired_peer_serial = None
+            self.save(update_fields=['system_set_id', 'paired_peer_serial', 'updated_at'])
+            if peer:
+                peer.system_set_id = None
+                peer.paired_peer_serial = None
+                peer.save(update_fields=['system_set_id', 'paired_peer_serial', 'updated_at'])

@@ -14,12 +14,23 @@ def serve_page(template_name):
     return view
 
 def healthz(request):
+    from django.db import connection
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+        db_status = "ok"
+        http_status = 200
+    except Exception:
+        db_status = "error"
+        http_status = 503
     return JsonResponse({
-        "status": "healthy",
+        "status": "healthy" if db_status == "ok" else "degraded",
+        "database": db_status,
         "service": "masar-manufacturing-portal",
         "engine": "python-django-masar",
-        "auth": "oidc-ready"
-    })
+        "auth": "bearer-token"
+    }, status=http_status)
 
 urlpatterns = [
     # Health probe
@@ -32,13 +43,10 @@ urlpatterns = [
     path('api/v1/', include('production.urls')),
     path('api/v1/', include('procurement.urls')),
     path('api/v1/', include('customization.urls')),
-    path('api/v1/', include('cards.urls')),
 
     # Frontend HTML Pages
     path('', serve_page('index.html'), name='root'),
     path('index.html', serve_page('index.html'), name='index'),
-    path('dashboard', serve_page('dashboard.html'), name='dashboard_alias'),
-    path('dashboard.html', serve_page('dashboard.html'), name='dashboard'),
     path('production', serve_page('production.html'), name='production_alias'),
     path('production.html', serve_page('production.html'), name='production'),
     path('stock', serve_page('stock.html'), name='stock_alias'),

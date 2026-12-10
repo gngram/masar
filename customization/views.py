@@ -5,7 +5,7 @@ from rest_framework.views import APIView
 from rest_framework import status
 from django.db import transaction, models
 from identity.models import (
-    MasterBomComponent, ComponentPropertyDefinition, UnitCategory
+    MasterBomComponent, ComponentPropertyDefinition, UnitCategory, StageRole
 )
 
 def api_response(success=True, data=None, error=None, status_code=200):
@@ -399,6 +399,10 @@ def serialize_customization_stage(s):
         "is_standalone_unit": is_standalone,
         "is_subunit": is_subunit,
         "is_first_operational_unit": is_first_op,
+        "stage_role": "" if is_composite else s.resolve_stage_role(),
+        "stage_role_explicit": "" if is_composite else (s.stage_role or ""),
+        "allow_drop_faulty": False if is_composite else s.resolve_allow_drop_faulty(),
+        "allow_drop_faulty_explicit": None if is_composite else s.allow_drop_faulty,
         # Backward-compatible legacy aliases
         "is_group_unit": is_composite,
         "is_standalone": is_standalone,
@@ -816,8 +820,20 @@ class StageCustomizationListView(APIView):
             parent_stage_key = ''
             is_sub = False
             assembly_type = 'COMPOSITE_UNIT'
+            stage_role = ''
+            allow_drop_faulty = False
             enabled_widgets = {}
         else:  # STANDALONE_UNIT or SUBUNIT
+            raw_role = str(request.data.get('stage_role', '') or '').strip().upper()
+            if raw_role and raw_role not in StageRole.VALID:
+                return api_response(
+                    success=False,
+                    error=f"Invalid stage_role '{raw_role}'. Must be one of: {', '.join(sorted(StageRole.VALID))}.",
+                    status_code=status.HTTP_400_BAD_REQUEST
+                )
+            stage_role = raw_role
+            raw_drop = request.data.get('allow_drop_faulty', None)
+            allow_drop_faulty = None if raw_drop is None or raw_drop == '' else _parse_bool(raw_drop, default=False)
             parent_stage_key = parent_input
             if not parent_stage_key and (is_sub or unit_category == UnitCategory.SUBUNIT):
                 fallback_parent = PipelineStage.objects.filter(
@@ -867,6 +883,8 @@ class StageCustomizationListView(APIView):
                 is_subassembly=is_sub,
                 assembly_type=assembly_type,
                 unit_category=unit_category,
+                stage_role=stage_role,
+                allow_drop_faulty=allow_drop_faulty,
                 parent_stage_key=parent_stage_key,
                 output_product_code=out_code,
                 output_product_name=out_name,
@@ -948,6 +966,8 @@ class StageCustomizationDetailView(APIView):
                 stage.mutable_parameters = []
                 stage.custom_fields = []
                 stage.enabled_widgets = {}
+                stage.stage_role = ''
+                stage.allow_drop_faulty = False
                 stage.parent_stage_key = ''
                 stage.is_subassembly = False
                 stage.assembly_type = 'COMPOSITE_UNIT'
@@ -962,6 +982,18 @@ class StageCustomizationDetailView(APIView):
                     stage.is_subassembly = False
                 if 'enabled_widgets' in request.data:
                     stage.enabled_widgets = request.data['enabled_widgets'] if isinstance(request.data['enabled_widgets'], dict) else {}
+                if 'stage_role' in request.data:
+                    raw_role = str(request.data.get('stage_role') or '').strip().upper()
+                    if raw_role and raw_role not in StageRole.VALID:
+                        return api_response(
+                            success=False,
+                            error=f"Invalid stage_role '{raw_role}'. Must be one of: {', '.join(sorted(StageRole.VALID))}.",
+                            status_code=status.HTTP_400_BAD_REQUEST
+                        )
+                    stage.stage_role = raw_role
+                if 'allow_drop_faulty' in request.data:
+                    raw_drop = request.data.get('allow_drop_faulty')
+                    stage.allow_drop_faulty = None if raw_drop is None or raw_drop == '' else _parse_bool(raw_drop, default=False)
 
             if 'name' in request.data: stage.name = request.data['name'].strip()
             if 'sequence_num' in request.data: stage.sequence_num = int(request.data['sequence_num'])

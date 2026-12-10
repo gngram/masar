@@ -35,3 +35,27 @@ class StockTests(TestCase):
         data = res.json()
         self.assertEqual(data['data']['total_skus'], 1)
         self.assertEqual(data['data']['total_items_in_stock'], 8)
+
+    def test_stock_tracking_audit_log_on_create_and_adjust(self):
+        from stock.models import StockTracking
+
+        res_create = self.client.post('/api/v1/stock/items', {
+            'item_code': 'OPT-PATCH-99',
+            'name': 'PM Fiber Patch Cord',
+            'quantity_on_hand': 10.0,
+        }, content_type='application/json')
+        self.assertEqual(res_create.status_code, 201)
+        item_id = res_create.json()['data']['id']
+
+        res_adj = self.client.patch(f'/api/v1/stock/items/{item_id}/field', {
+            'field': 'quantity_on_hand',
+            'value': 15.0,
+        }, content_type='application/json')
+        self.assertEqual(res_adj.status_code, 200)
+
+        logs = list(StockTracking.objects.filter(stock_item_id=item_id).order_by('timestamp'))
+        self.assertEqual(len(logs), 2)
+        self.assertEqual(logs[0].change_type, 'INITIAL_RECEIPT')
+        self.assertEqual(logs[0].quantity_delta, 10.0)
+        self.assertEqual(logs[1].change_type, 'ADJUST')
+        self.assertEqual(logs[1].quantity_delta, 5.0)

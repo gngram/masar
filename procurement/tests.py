@@ -199,3 +199,31 @@ class ProcurementTests(TestCase):
         res = self.client.post(f'/api/v1/procurement/orders/{po.id}/status', data={"status": "Submitted"}, content_type='application/json')
         self.assertEqual(res.status_code, 400)
         self.assertIn("Cannot submit an empty purchase order", res.json()['error'])
+
+    def test_get_order_by_po_number_and_procurement_card_kpis(self):
+        PurchaseOrder.objects.create(
+            po_number="PO-LOOKUP-101",
+            supplier_name="Thorlabs",
+            status="Submitted",
+            total_amount=1500.0,
+            items=[{"item_code": "LSR-1", "name": "Laser", "quantity": 1, "unit_price": 1500.0}],
+        )
+        PurchaseOrder.objects.create(
+            po_number="PO-LOOKUP-102",
+            supplier_name="Hamamatsu",
+            status="Received",
+            total_amount=2500.0,
+            items=[{"item_code": "DET-1", "name": "Detector", "quantity": 1, "unit_price": 2500.0}],
+        )
+        # Lookup by non-UUID po_number must return 200 (not raise ValidationError)
+        res_get = self.client.get('/api/v1/procurement/orders/PO-LOOKUP-101')
+        self.assertEqual(res_get.status_code, 200)
+        self.assertEqual(res_get.json()['data']['po_number'], 'PO-LOOKUP-101')
+
+        # Procurement card KPIs match title-case PurchaseOrderStatus values
+        res_card = self.client.get('/api/v1/cards/procurement')
+        self.assertEqual(res_card.status_code, 200)
+        card = res_card.json()['data']
+        self.assertEqual(card['open_orders_count'], 1)
+        self.assertEqual(card['pending_delivery_count'], 1)
+        self.assertEqual(card['monthly_spend_usd'], 4000.0)

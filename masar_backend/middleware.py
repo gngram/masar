@@ -1,8 +1,10 @@
 from django.conf import settings
+from django.utils import timezone
+
 
 class MasarAuthMiddleware:
     """Enterprise security and authentication middleware for Masar REST API.
-    Supports OIDC Bearer tokens, API Tokens, and Developer Bypass mode.
+    Supports Bearer API tokens (with optional expiry) and opt-in Developer Bypass mode.
     """
     def __init__(self, get_response):
         self.get_response = get_response
@@ -22,8 +24,14 @@ class MasarAuthMiddleware:
             try:
                 from identity.models import ApiToken
                 token_obj = ApiToken.objects.select_related('user').filter(token=token_str).first()
+                is_expired = bool(
+                    token_obj
+                    and getattr(token_obj, 'expires_at', None)
+                    and token_obj.expires_at <= timezone.now()
+                )
                 if (
                     token_obj
+                    and not is_expired
                     and token_obj.user
                     and token_obj.user.is_active
                     and (token_obj.is_server_admin or token_obj.user.is_server_admin or token_obj.user.roles.exists())
@@ -33,7 +41,7 @@ class MasarAuthMiddleware:
                     request.is_server_admin = bool(token_obj.is_server_admin or token_obj.user.is_server_admin)
                     request.auth_mode = 'bearer-token'
                 else:
-                    # Explicit Bearer token was provided but is invalid, revoked, or belongs to a removed/inactive user.
+                    # Explicit Bearer token was provided but is invalid, expired, revoked, or belongs to an inactive user.
                     # Never fall back to dev-bypass when an explicit Bearer token fails validation.
                     request.is_authenticated = False
                     request.current_user = None
@@ -44,10 +52,13 @@ class MasarAuthMiddleware:
                 request.current_user = None
                 request.is_server_admin = False
                 request.auth_mode = 'invalid-token'
-        elif bypass_token == settings.AUTH_BYPASS_MASTER_TOKEN or settings.AUTH_BYPASS_ENABLED:
-            request.is_authenticated = True
-            request.is_server_admin = True
-            request.auth_mode = 'dev-bypass'
+        elif settings.AUTH_BYPASS_ENABLED:
+            # Dev bypass is strictly gated on settings.AUTH_BYPASS_ENABLED.
+            # If an explicit X-Bypass-Token header is supplied, verify it matches.
+            if not bypass_token or bypass_token == settings.AUTH_BYPASS_MASTER_TOKEN:
+                request.is_authenticated = True
+                request.is_server_admin = True
+                request.auth_mode = 'dev-bypass'
 
         response = self.get_response(request)
         response['X-Auth-Mode'] = request.auth_mode

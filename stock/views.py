@@ -1,7 +1,18 @@
+import uuid
+from django.db import models, transaction
 from django.http import JsonResponse
 from rest_framework.views import APIView
 from rest_framework import status
-from stock.models import StockLocation, StockItem
+from stock.models import StockLocation, StockItem, StockTracking
+
+
+def _parse_pu_uuid(raw_pu_id):
+    if not raw_pu_id:
+        return None, False
+    try:
+        return uuid.UUID(str(raw_pu_id)), True
+    except (ValueError, TypeError):
+        return None, True
 
 def api_response(success=True, data=None, error=None, status_code=200):
     payload = {"success": success}
@@ -14,6 +25,7 @@ def api_response(success=True, data=None, error=None, status_code=200):
 def serialize_stock_item(item):
     return {
         "id": str(item.id),
+        "production_unit_id": str(item.production_unit_id) if item.production_unit_id else None,
         "item_code": item.item_code,
         "name": item.name,
         "category": item.category,
@@ -32,6 +44,9 @@ def serialize_stock_item(item):
 class StockItemListView(APIView):
     def get(self, request):
         qs = StockItem.objects.all().order_by('category', 'item_code')
+        pu_uuid, has_filter = _parse_pu_uuid(request.query_params.get('pu_id') or request.query_params.get('pu'))
+        if has_filter:
+            qs = qs.filter(production_unit_id=pu_uuid) if pu_uuid else qs.none()
         category = request.query_params.get('category')
         if category:
             qs = qs.filter(category=category)
@@ -44,20 +59,30 @@ class StockItemListView(APIView):
         if not item_code or not name:
             return api_response(success=False, error="item_code and name are required", status_code=status.HTTP_400_BAD_REQUEST)
 
-        item = StockItem.objects.create(
-            item_code=item_code,
-            name=name,
-            category=data.get('category', 'Optical'),
-            quantity_on_hand=float(data.get('quantity_on_hand', 0.0)),
-            quantity_allocated=float(data.get('quantity_allocated', 0.0)),
-            reorder_point=float(data.get('reorder_point', 0.0)),
-            unit=data.get('unit', 'PCS'),
-            batch_lot_number=data.get('batch_lot_number', ''),
-            storage_location=data.get('storage_location', ''),
-            is_serialized=bool(data.get('is_serialized', False)),
-            serial_numbers=data.get('serial_numbers', []),
-            status=data.get('status', 'AVAILABLE')
-        )
+        pu_uuid, _ = _parse_pu_uuid(data.get('production_unit_id') or data.get('pu_id'))
+        with transaction.atomic():
+            qty_on_hand = float(data.get('quantity_on_hand', 0.0))
+            item = StockItem.objects.create(
+                production_unit_id=pu_uuid,
+                item_code=item_code,
+                name=name,
+                category=data.get('category', 'General'),
+                quantity_on_hand=qty_on_hand,
+                quantity_allocated=float(data.get('quantity_allocated', 0.0)),
+                reorder_point=float(data.get('reorder_point', 0.0)),
+                unit=data.get('unit', 'PCS'),
+                batch_lot_number=data.get('batch_lot_number', ''),
+                storage_location=data.get('storage_location', ''),
+                is_serialized=bool(data.get('is_serialized', False)),
+                serial_numbers=data.get('serial_numbers', []),
+                status=data.get('status', 'AVAILABLE')
+            )
+            StockTracking.objects.create(
+                stock_item=item,
+                change_type='INITIAL_RECEIPT',
+                quantity_delta=qty_on_hand,
+                notes=f"Initial stock item created ({item.item_code})",
+            )
         return api_response(data=serialize_stock_item(item), status_code=status.HTTP_201_CREATED)
 
 class StockItemCategoryUpdateView(APIView):
@@ -85,13 +110,23 @@ class StockItemFieldUpdateView(APIView):
             'unit', 'batch_lot_number', 'storage_location', 'status'
         ]
         if field in allowed_fields:
+            old_val = getattr(item, field)
             if field in ('quantity_on_hand', 'quantity_allocated', 'reorder_point'):
                 try:
                     value = float(value)
-                except ValueError:
+                except (ValueError, TypeError):
                     return api_response(success=False, error=f"Invalid numeric value for {field}", status_code=status.HTTP_400_BAD_REQUEST)
-            setattr(item, field, value)
-            item.save()
+            with transaction.atomic():
+                setattr(item, field, value)
+                item.save()
+                if field in ('quantity_on_hand', 'quantity_allocated'):
+                    delta = float(value) - float(old_val or 0.0)
+                    StockTracking.objects.create(
+                        stock_item=item,
+                        change_type='ALLOCATE' if field == 'quantity_allocated' else 'ADJUST',
+                        quantity_delta=delta,
+                        notes=f"Updated {field}: {old_val} -> {value}",
+                    )
             return api_response(data=serialize_stock_item(item))
 
         return api_response(success=False, error=f"Field {field} cannot be updated", status_code=status.HTTP_400_BAD_REQUEST)
@@ -109,7 +144,11 @@ class StockItemDetailView(APIView):
 
 class StockLocationListView(APIView):
     def get(self, request):
-        locations = StockLocation.objects.all().order_by('name')
+        locations = (
+            StockLocation.objects.all()
+            .annotate(items_count=models.Count('items'))
+            .order_by('name')
+        )
         res = []
         for loc in locations:
             res.append({
@@ -118,7 +157,7 @@ class StockLocationListView(APIView):
                 "name": loc.name,
                 "description": loc.description,
                 "path": loc.path or loc.name,
-                "items_count": loc.items.count()
+                "items_count": loc.items_count,
             })
         return api_response(data=res)
 
@@ -134,12 +173,16 @@ class StockLocationListView(APIView):
 class StockCardView(APIView):
     def get(self, request):
         items = StockItem.objects.all()
+        pu_uuid, has_filter = _parse_pu_uuid(request.query_params.get('pu_id') or request.query_params.get('pu'))
+        if has_filter:
+            items = items.filter(production_unit_id=pu_uuid) if pu_uuid else items.none()
         total_skus = items.count()
         total_items_in_stock = sum(int(i.quantity_on_hand) for i in items)
         low_stock_alerts_count = sum(1 for i in items if i.quantity_on_hand <= i.reorder_point)
         quarantined_items_count = sum(1 for i in items if i.status == 'QUARANTINED')
 
         return api_response(data={
+            "production_unit_id": str(pu_uuid) if pu_uuid else None,
             "total_skus": total_skus,
             "total_items_in_stock": total_items_in_stock,
             "low_stock_alerts_count": low_stock_alerts_count,

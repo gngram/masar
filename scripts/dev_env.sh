@@ -29,8 +29,8 @@ if [[ -f "$MASAR_ROOT/.env" ]]; then
     set +a
 fi
 
-run() { python "$MASAR_ROOT/manage.py" runserver 0.0.0.0:8080 "$@"; }
-run-server() { python "$MASAR_ROOT/manage.py" runserver 0.0.0.0:8080 "$@"; }
+run() { python "$MASAR_ROOT/manage.py" runserver 0.0.0.0:8081 "$@"; }
+run-server() { python "$MASAR_ROOT/manage.py" runserver 0.0.0.0:8081 "$@"; }
 migrate() { python "$MASAR_ROOT/manage.py" migrate "$@"; }
 makemigrations() { python "$MASAR_ROOT/manage.py" makemigrations "$@"; }
 masar-test() { python "$MASAR_ROOT/manage.py" test "$@"; }

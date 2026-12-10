@@ -1,25 +1,35 @@
-import sys
 import getpass
 import logging
+import sys
 import bcrypt
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_ADMIN_EMAIL = "ganga.ram@tii.ae"
-DEFAULT_ADMIN_PASSWORD = "Magic@008002"
-DEFAULT_ADMIN_NAME = "Ganga Ram"
+MIN_ADMIN_PASSWORD_LENGTH = 8
+
 
 def get_bcrypt_hash(plain_password: str) -> str:
     salt = bcrypt.gensalt(rounds=10)
     return bcrypt.hashpw(plain_password.encode('utf-8'), salt).decode('utf-8')
 
-def seed_initial_data(apps=None, admin_email=None, admin_name=None, admin_password=None):
+
+def create_server_admin(admin_email: str, admin_name: str, admin_password: str, apps=None):
+    """Create or update a Server Super Admin account from explicitly provided credentials.
+    Never uses hardcoded credentials.
     """
-    Idempotent bootstrap seeder for Masar.
-    Provisions default ServerAdmin.
-    Production units are created dynamically by the administrator, and
-    automatically provision default workflow stages upon creation.
-    """
+    email = str(admin_email or '').strip().lower()
+    full_name = str(admin_name or '').strip()
+    password = str(admin_password or '')
+
+    if not email or '@' not in email:
+        raise ValueError("A valid administrator email address is required.")
+    if len(password) < MIN_ADMIN_PASSWORD_LENGTH:
+        raise ValueError(
+            f"Administrator password must be at least {MIN_ADMIN_PASSWORD_LENGTH} characters long."
+        )
+    if not full_name:
+        full_name = email.split('@')[0].replace('.', ' ').replace('_', ' ').title()
+
     if apps:
         try:
             AdminModel = apps.get_model('identity', 'ServerAdmin')
@@ -28,93 +38,161 @@ def seed_initial_data(apps=None, admin_email=None, admin_name=None, admin_passwo
     else:
         from identity.models import TenantUser as AdminModel
 
-    # Server Admin
-    target_email = admin_email or DEFAULT_ADMIN_EMAIL
-    target_name = admin_name or DEFAULT_ADMIN_NAME
-    target_password = admin_password or DEFAULT_ADMIN_PASSWORD
-    admin_hash = get_bcrypt_hash(target_password)
+    admin_hash = get_bcrypt_hash(password)
+    admin = AdminModel.objects.filter(email__iexact=email).first()
+    field_names = {f.name for f in AdminModel._meta.get_fields()}
 
-    admin = AdminModel.objects.filter(email=target_email).first()
     if not admin:
         kwargs = {
-            'email': target_email,
-            'full_name': target_name,
+            'email': email,
+            'full_name': full_name,
             'password_hash': admin_hash,
             'is_active': True,
         }
-        # Check if role field exists on AdminModel
-        field_names = [f.name for f in AdminModel._meta.get_fields()]
         if 'role' in field_names:
-            kwargs['role'] = "SERVER_SUPER_ADMIN"
+            kwargs['role'] = 'SERVER_SUPER_ADMIN'
         if 'is_server_admin' in field_names:
             kwargs['is_server_admin'] = True
-        AdminModel.objects.create(**kwargs)
-    elif hasattr(admin, 'is_server_admin') and not admin.is_server_admin:
-        admin.is_server_admin = True
-        if hasattr(admin, 'role'):
-            admin.role = "SERVER_SUPER_ADMIN"
+        admin = AdminModel.objects.create(**kwargs)
+    else:
+        admin.full_name = full_name
+        admin.password_hash = admin_hash
+        admin.is_active = True
+        if 'is_server_admin' in field_names:
+            admin.is_server_admin = True
+        if 'role' in field_names:
+            admin.role = 'SERVER_SUPER_ADMIN'
         admin.save()
 
+    return admin
 
-def prompt_interactive_admin_creation(force=False):
+
+def seed_initial_data(apps=None, admin_email=None, admin_name=None, admin_password=None):
+    """Backward-compatible helper referenced by migration 0004_seed_initial_data.
+    Never seeds hardcoded credentials: only creates an admin when explicit credentials
+    are provided.
     """
-    Interactive terminal prompt allowing the user to create the initial admin
-    account when the application is started without a database, or via initadmin command.
-    """
+    if not admin_email or not admin_password:
+        return None
+    return create_server_admin(
+        admin_email=admin_email,
+        admin_name=admin_name or '',
+        admin_password=admin_password,
+        apps=apps,
+    )
+
+
+def has_active_server_admin() -> bool:
+    """Return True if at least one active Server Super Admin exists in the database."""
     from identity.models import TenantUser
+    return TenantUser.objects.filter(is_server_admin=True, is_active=True).exists()
 
-    if not force and TenantUser.objects.filter(is_server_admin=True).count() > 0:
-        return
 
-    # If running in non-interactive environment (CI, script pipe, background daemon) and not forced
-    if not sys.stdin.isatty() and not force:
-        seed_initial_data()
-        return
+def _read_password(prompt_text: str, password_fn=None) -> str:
+    if password_fn is not None:
+        return password_fn(prompt_text)
+    if sys.stdin.isatty():
+        return getpass.getpass(prompt_text)
+    return input(prompt_text)
+
+
+def prompt_interactive_admin_creation(force: bool = False, input_fn=None, password_fn=None) -> bool:
+    """Prompt on the terminal to create the initial Server Super Admin account.
+    Returns True if an admin exists or was created, False otherwise.
+    """
+    if not force and has_active_server_admin():
+        return True
+
+    is_interactive = (input_fn is not None) or (sys.stdin is not None and sys.stdin.isatty())
+    if not is_interactive:
+        logger.warning(
+            "No Server Super Admin account exists in the database and stdin is non-interactive. "
+            "Run 'python manage.py initadmin' on a terminal to create one."
+        )
+        print(
+            "\n[!] No Server Super Admin account found in the database.\n"
+            "    Run 'python manage.py initadmin' on an interactive terminal to create one.\n"
+        )
+        return False
+
+    read_input = input_fn or input
 
     print("\n" + "=" * 72)
     print("      MASAR (مسار) INITIAL SETUP: CREATE SERVER SUPER ADMIN")
     print("=" * 72)
-    print("No Server Super Admin was found in the database.")
-    print("Please configure your administrator account:")
-    print("------------------------------------------------------------------------")
+    if not force:
+        print("No Server Super Admin account was found in the database.")
+    print("Please create a Server Super Admin account below:")
+    print("-" * 72)
 
     try:
-        email = input(f"Admin ID / Email [default: {DEFAULT_ADMIN_EMAIL}]: ").strip()
-        if not email:
-            email = DEFAULT_ADMIN_EMAIL
+        while True:
+            email = str(read_input("Admin Email: ") or '').strip().lower()
+            if email and '@' in email and '.' in email.split('@')[-1]:
+                break
+            print("  [!] Please enter a valid email address (e.g. admin@company.com).")
 
-        full_name = input(f"Admin Full Name [default: {DEFAULT_ADMIN_NAME}]: ").strip()
+        full_name = str(read_input("Admin Full Name: ") or '').strip()
         if not full_name:
-            full_name = DEFAULT_ADMIN_NAME
+            full_name = email.split('@')[0].replace('.', ' ').replace('_', ' ').title()
 
-        password = ""
-        if sys.stdin.isatty():
-            try:
-                password = getpass.getpass(f"Admin Password [default: {DEFAULT_ADMIN_PASSWORD}]: ").strip()
-            except Exception:
-                password = input(f"Admin Password [default: {DEFAULT_ADMIN_PASSWORD}]: ").strip()
-        else:
-            password = input(f"Admin Password [default: {DEFAULT_ADMIN_PASSWORD}]: ").strip()
-        if not password:
-            password = DEFAULT_ADMIN_PASSWORD
+        while True:
+            password = str(_read_password("Admin Password (min 8 characters): ", password_fn=password_fn) or '')
+            if len(password) < MIN_ADMIN_PASSWORD_LENGTH:
+                print(f"  [!] Password must be at least {MIN_ADMIN_PASSWORD_LENGTH} characters long.")
+                continue
+            confirm = str(_read_password("Confirm Admin Password: ", password_fn=password_fn) or '')
+            if password != confirm:
+                print("  [!] Passwords do not match. Please try again.")
+                continue
+            break
 
-        seed_initial_data(admin_email=email, admin_name=full_name, admin_password=password)
-        print("------------------------------------------------------------------------")
-        print(f"[✓] Server Super Admin created successfully: {email}")
+        admin = create_server_admin(
+            admin_email=email,
+            admin_name=full_name,
+            admin_password=password,
+        )
+        print("-" * 72)
+        print(f"[✓] Server Super Admin created successfully: {admin.email} ({admin.full_name})")
         print("=" * 72 + "\n")
+        return True
     except (KeyboardInterrupt, EOFError):
-        print("\n[!] Setup cancelled by user. Initializing with default administrator.")
-        seed_initial_data()
+        print("\n[!] Admin account creation cancelled. No admin account was created.")
+        print("    You can create one anytime by running: python manage.py initadmin\n")
+        return False
+
+
+def ensure_admin_account_interactive(input_fn=None, password_fn=None) -> bool:
+    """Check whether the database already has an active Server Admin account.
+    If present, use the existing database account; otherwise prompt on the terminal to create one.
+    """
+    from identity.models import TenantUser
+
+    existing_admins = list(
+        TenantUser.objects.filter(is_server_admin=True, is_active=True).values_list('email', flat=True)
+    )
+    if existing_admins:
+        print(f"[*] Database ready: using existing Server Admin account ({existing_admins[0]}).")
+        return True
+
+    return prompt_interactive_admin_creation(force=False, input_fn=input_fn, password_fn=password_fn)
+
 
 def on_post_migrate(sender, **kwargs):
-    """Signal receiver executed automatically at the end of manage.py migrate."""
+    """Signal receiver executed automatically at the end of manage.py migrate.
+    Prompts interactively on a terminal if no admin exists; never seeds hardcoded credentials.
+    """
+    if 'test' in sys.argv:
+        return
     try:
-        # Check if interactive prompt is possible
-        from identity.models import TenantUser
-        if TenantUser.objects.filter(is_server_admin=True).count() == 0:
-            if sys.stdin.isatty() and 'test' not in sys.argv:
-                prompt_interactive_admin_creation()
+        if not has_active_server_admin():
+            interactive = kwargs.get('interactive', True)
+            if interactive and sys.stdin is not None and sys.stdin.isatty():
+                prompt_interactive_admin_creation(force=False)
             else:
-                seed_initial_data()
+                logger.info(
+                    "No Server Super Admin account found in database. "
+                    "Run 'python manage.py initadmin' to create one."
+                )
     except Exception as e:
-        logger.warning("Post-migrate seeding encountered an issue: %s", e)
+        logger.warning("Post-migrate admin check encountered an issue: %s", e)

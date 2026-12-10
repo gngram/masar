@@ -8,15 +8,21 @@
 
 ## 1. Getting Started: Accessing the Admin Console
 
-### 1.1. Default Admin Credentials
+### 1.1. Initial Server Super Admin Setup
 
-Masar comes configured with a default Server Super Admin account seeded in the database:
+Masar does **not** ship with hardcoded administrator credentials or pre-populated user accounts in the default database.
+
+- When starting the server (`python manage.py runserver`) against an existing database that already contains a Server Super Admin account, Masar uses that account automatically.
+- If no administrator account exists in the database, Masar automatically prompts you in the terminal to create the initial `SERVER_SUPER_ADMIN` account (email, full name, and password).
+- You can also create or update an administrator account anytime from the terminal:
+  ```bash
+  python manage.py initadmin
+  ```
 
 | Parameter | Value |
 | :--- | :--- |
 | **Portal URL** | `http://localhost:8080/` |
-| **Admin Email** | `ganga.ram@tii.ae` |
-| **Admin Password** | `Magic@008002` |
+| **Admin Account** | Created interactively on first startup or via `python manage.py initadmin` |
 | **Role Authority** | `SERVER_SUPER_ADMIN` |
 
 > [!NOTE]

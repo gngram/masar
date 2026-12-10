@@ -986,6 +986,642 @@ class IdentityTests(TestCase):
             'quantity': '50',
         })
 
+    def test_strict_auth_enforcement_logout_expiry_and_audit_trail(self):
+        from datetime import timedelta
+        from django.test import override_settings
+        from django.utils import timezone
+        from identity.models import ApiToken, AuditEvent
+
+        # 1. Backdoor passwords must NOT work
+        self.admin.set_password('StrongTestPass!2026')
+        self.admin.save()
+        for bad_pw in ('admin123', 'admin', 'operator123', 'operator'):
+            r = self.client.post(
+                '/api/v1/identity/login',
+                {'email': 'admin@tii.ae', 'password': bad_pw},
+                content_type='application/json',
+            )
+            self.assertEqual(r.status_code, 401, f"Backdoor password '{bad_pw}' should be rejected")
+
+        # 2. When AUTH_BYPASS_ENABLED=False, protected endpoints require Bearer token (even with X-Bypass-Token)
+        with override_settings(AUTH_BYPASS_ENABLED=False):
+            for path in (
+                '/api/v1/parts',
+                '/api/v1/stock/items',
+                '/api/v1/production/units',
+                '/api/v1/procurement/orders',
+                '/api/v1/cards/production-status',
+                '/api/v1/audit/events',
+            ):
+                r_unauth = self.client.get(path, HTTP_X_BYPASS_TOKEN='masar-dev-bypass-secret-token-2026')
+                self.assertEqual(r_unauth.status_code, 401, f"{path} should reject unauthenticated access")
+
+            # Login still works (AllowAny) and issues a token with expires_at
+            login_res = self.client.post(
+                '/api/v1/identity/login',
+                {'email': 'admin@tii.ae', 'password': 'StrongTestPass!2026'},
+                content_type='application/json',
+            )
+            self.assertEqual(login_res.status_code, 200)
+            tok = login_res.json()['token']
+            tok_obj = ApiToken.objects.get(token=tok)
+            self.assertIsNotNone(tok_obj.expires_at)
+
+            # Authenticated request succeeds
+            r_ok = self.client.get('/api/v1/cards/production-status', HTTP_AUTHORIZATION=f'Bearer {tok}')
+            self.assertEqual(r_ok.status_code, 200)
+
+            # Expired token is rejected with 401
+            tok_obj.expires_at = timezone.now() - timedelta(minutes=1)
+            tok_obj.save(update_fields=['expires_at'])
+            r_exp = self.client.get('/api/v1/cards/production-status', HTTP_AUTHORIZATION=f'Bearer {tok}')
+            self.assertEqual(r_exp.status_code, 401)
+
+            # Restore expiry, then logout revokes token immediately
+            tok_obj.expires_at = timezone.now() + timedelta(hours=1)
+            tok_obj.save(update_fields=['expires_at'])
+            r_logout = self.client.post('/api/v1/auth/logout', HTTP_AUTHORIZATION=f'Bearer {tok}')
+            self.assertEqual(r_logout.status_code, 200)
+            self.assertEqual(r_logout.json()['revoked'], 1)
+            r_after = self.client.get('/api/v1/auth/me', HTTP_AUTHORIZATION=f'Bearer {tok}')
+            self.assertEqual(r_after.status_code, 401)
+
+        # 3. Audit events recorded for LOGIN and LOGOUT
+        actions = list(AuditEvent.objects.values_list('action', flat=True))
+        self.assertIn('LOGIN', actions)
+        self.assertIn('LOGOUT', actions)
+
+    def test_admin_can_configure_pu_but_cannot_work_on_workstations_and_widgets_are_workstation_user_only(self):
+        """Task 1: Admin (Server Admin & PU Admin) can configure the PU and view status,
+        cannot perform workstation operations, and widgets are loaded for assigned workstation users only.
+        """
+        from procurement.models import PurchaseOrder
+
+        widgets_cfg = {
+            'auto_tag_generator': {'enabled': True, 'prefix': 'QKD-INC-', 'digits': 5, 'include_date': True},
+            'tag_scanner': {'enabled': True, 'verify_against_bom': True},
+            'tag_printer': {'enabled': True, 'label_size': 'standard_sticker'},
+        }
+        PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='INCOMING_INSPECTION',
+            name='Incoming Inspection', sequence_num=1, unit_category='COMPOSITE_UNIT',
+        )
+        st1 = PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='ITP-01.01',
+            name='Incoming identity and condition', parent_stage_key='INCOMING_INSPECTION',
+            sequence_num=1, unit_category='SUBUNIT', is_subassembly=True,
+            enabled_widgets=widgets_cfg,
+        )
+        PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='ITP-01.02',
+            name='Critical incoming inspection', parent_stage_key='INCOMING_INSPECTION',
+            sequence_num=2, unit_category='SUBUNIT', is_subassembly=True,
+            source_stages=['ITP-01.01'], enabled_widgets=widgets_cfg,
+        )
+
+        # Log in as Server Admin
+        admin_tok = self.client.post(
+            '/api/v1/identity/login',
+            {'email': 'admin@tii.ae', 'password': 'AdminPass123!'},
+            content_type='application/json',
+        ).json()['token']
+
+        # Create a PU Admin and log in
+        pu_admin = TenantUser.objects.create(email='puadmin@tii.ae', full_name='PU Admin', is_active=True)
+        pu_admin.set_password('PuAdminPass123!')
+        pu_admin.save()
+        UserRole.objects.create(user=pu_admin, role='PU_ADMIN', production_unit=self.pu)
+        pu_admin_tok = self.client.post(
+            '/api/v1/identity/login',
+            {'email': 'puadmin@tii.ae', 'password': 'PuAdminPass123!'},
+            content_type='application/json',
+        ).json()['token']
+
+        # Create workstation operator assigned strictly to ITP-01.01
+        op = TenantUser.objects.create(email='ws.op@tii.ae', full_name='WS Op', is_active=True)
+        op.set_password('OpPass123!')
+        op.save()
+        UserRole.objects.create(user=op, role='Operator:ITP-01.01', production_unit=self.pu)
+        op_tok = self.client.post(
+            '/api/v1/identity/login',
+            {'email': 'ws.op@tii.ae', 'password': 'OpPass123!'},
+            content_type='application/json',
+        ).json()['token']
+
+        # 1. Server Admin CAN configure the production unit (update PU, update stage config, view settings stages with widgets)
+        cfg_pu = self.client.patch(
+            f'/api/v1/auth/production-units/{self.pu.id}',
+            {'description': 'Admin configured line'},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {admin_tok}',
+        )
+        self.assertEqual(cfg_pu.status_code, 200)
+
+        cfg_stage = self.client.put(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/{st1.id}',
+            {'name': 'Incoming identity and condition', 'sequence_num': 1, 'description': 'Updated by admin'},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {admin_tok}',
+        )
+        self.assertEqual(cfg_stage.status_code, 200)
+
+        settings_stages = self.client.get(
+            f'/api/v1/settings/stages?pu_id={self.pu.id}',
+            HTTP_AUTHORIZATION=f'Bearer {admin_tok}',
+        )
+        self.assertEqual(settings_stages.status_code, 200)
+        st1_settings = next(s for s in settings_stages.json()['data'] if s['stage_key'] == 'ITP-01.01')
+        self.assertIn('auto_tag_generator', st1_settings['enabled_widgets'])
+
+        # 2. Workstation user creates a product in ITP-01.01 (allowed)
+        op_create = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.01/products',
+            {'product_code': 'QKD-OPT-01', 'product_name': 'Laser Module', 'serial_number': 'SN-WS-001'},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {op_tok}',
+        )
+        self.assertEqual(op_create.status_code, 201)
+        prod_id = op_create.json()['id']
+
+        # 3. Widgets in /stages endpoint are loaded ONLY for assigned workstation users
+        op_stages = self.client.get(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages',
+            HTTP_AUTHORIZATION=f'Bearer {op_tok}',
+        ).json()['stages']
+        op_st1 = next(s for s in op_stages if s['stage_key'] == 'ITP-01.01')
+        op_st2 = next(s for s in op_stages if s['stage_key'] == 'ITP-01.02')
+        self.assertTrue(op_st1['can_work'])
+        self.assertIn('auto_tag_generator', op_st1['enabled_widgets'])
+        self.assertFalse(op_st2['can_work'])
+        self.assertEqual(op_st2['enabled_widgets'], {})
+
+        # Workstation user can preview auto-tag next-id for their assigned stage, but not unassigned stage
+        self.assertEqual(
+            self.client.get(
+                f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.01/next-id',
+                HTTP_AUTHORIZATION=f'Bearer {op_tok}',
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get(
+                f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.02/next-id',
+                HTTP_AUTHORIZATION=f'Bearer {op_tok}',
+            ).status_code,
+            403,
+        )
+
+        # 4. Both Server Admin and PU Admin can ONLY see status (can_work=False, enabled_widgets={}) and CANNOT perform workstation actions
+        po = PurchaseOrder.objects.create(
+            po_number='PO-ADM-BLOCK-1',
+            supplier_name='Thorlabs',
+            status='Submitted',
+            items=[{'item_code': 'QKD-OPT-01', 'name': 'Laser Module', 'quantity': 2, 'received_quantity': 0}],
+        )
+        for tok in (admin_tok, pu_admin_tok):
+            # Can read status & products list
+            st_list = self.client.get(
+                f'/api/v1/auth/production-units/{self.pu.id}/stages',
+                HTTP_AUTHORIZATION=f'Bearer {tok}',
+            )
+            self.assertEqual(st_list.status_code, 200)
+            for s in st_list.json()['stages']:
+                self.assertFalse(s['can_work'])
+                self.assertEqual(s['enabled_widgets'], {})
+
+            prod_list = self.client.get(
+                f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.01/products',
+                HTTP_AUTHORIZATION=f'Bearer {tok}',
+            )
+            self.assertEqual(prod_list.status_code, 200)
+            self.assertFalse(prod_list.json()['can_work'])
+            self.assertEqual(len(prod_list.json()['products']), 1)
+
+            avail = self.client.get(
+                f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.02/available-inputs',
+                HTTP_AUTHORIZATION=f'Bearer {tok}',
+            )
+            self.assertEqual(avail.status_code, 200)
+            self.assertFalse(avail.json()['can_work'])
+
+            # Cannot use widgets next-id or perform ANY workstation write operation (all 403)
+            self.assertEqual(
+                self.client.get(
+                    f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.01/next-id',
+                    HTTP_AUTHORIZATION=f'Bearer {tok}',
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(
+                    f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.01/products',
+                    {'product_code': 'QKD-OPT-01', 'product_name': 'Blocked'},
+                    content_type='application/json',
+                    HTTP_AUTHORIZATION=f'Bearer {tok}',
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.put(
+                    f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.01/products/{prod_id}',
+                    {'properties': {'Quantity': '2'}},
+                    content_type='application/json',
+                    HTTP_AUTHORIZATION=f'Bearer {tok}',
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(
+                    f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.02/reserve/{prod_id}',
+                    HTTP_AUTHORIZATION=f'Bearer {tok}',
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(
+                    f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.02/release/{prod_id}',
+                    HTTP_AUTHORIZATION=f'Bearer {tok}',
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(
+                    f'/api/v1/auth/production-units/{self.pu.id}/inspect/{prod_id}',
+                    {'inspection_status': 'FAULTY', 'defect_reason': 'Blocked'},
+                    content_type='application/json',
+                    HTTP_AUTHORIZATION=f'Bearer {tok}',
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(
+                    f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.01/record-parameters',
+                    {'product_id': prod_id, 'parameters': {'temp': '22'}},
+                    content_type='application/json',
+                    HTTP_AUTHORIZATION=f'Bearer {tok}',
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(
+                    f'/api/v1/procurement/orders/{po.id}/receive',
+                    {
+                        'pu_id': str(self.pu.id),
+                        'received_items': [{'item_code': 'QKD-OPT-01', 'name': 'Laser Module', 'received_qty': 1}],
+                    },
+                    content_type='application/json',
+                    HTTP_AUTHORIZATION=f'Bearer {tok}',
+                ).status_code,
+                403,
+            )
+
+    def test_drop_faulty_component_in_incoming_inspection(self):
+        """Task 2: Workstation users in Incoming Inspection can drop faulty components,
+        removing them from active lists and downstream inputs while recording an audit event.
+        """
+        from identity.models import AuditEvent
+
+        PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='INCOMING_INSPECTION',
+            name='Incoming Inspection', sequence_num=1, unit_category='COMPOSITE_UNIT',
+        )
+        PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='ITP-01.01',
+            name='Incoming identity and condition', parent_stage_key='INCOMING_INSPECTION',
+            sequence_num=1, unit_category='SUBUNIT', is_subassembly=True,
+        )
+        PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='ITP-01.02',
+            name='Critical incoming inspection', parent_stage_key='INCOMING_INSPECTION',
+            sequence_num=2, unit_category='SUBUNIT', is_subassembly=True,
+            source_stages=['ITP-01.01'],
+        )
+        PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='ITP-02',
+            name='Kitting verification', sequence_num=2, unit_category='STANDALONE_UNIT',
+            source_stages=['ITP-01.02'],
+        )
+
+        # Operator assigned to Incoming Inspection subunits + another operator on ITP-02 + Server Admin
+        inc_op = TenantUser.objects.create(email='inc.op@tii.ae', full_name='Incoming Inspector', is_active=True)
+        inc_op.set_password('IncPass123!')
+        inc_op.save()
+        UserRole.objects.create(user=inc_op, role='Operator:ITP-01.01', production_unit=self.pu)
+        UserRole.objects.create(user=inc_op, role='Operator:ITP-01.02', production_unit=self.pu)
+        inc_tok = self.client.post(
+            '/api/v1/identity/login',
+            {'email': 'inc.op@tii.ae', 'password': 'IncPass123!'},
+            content_type='application/json',
+        ).json()['token']
+
+        kit_op = TenantUser.objects.create(email='kit.op@tii.ae', full_name='Kitting Op', is_active=True)
+        kit_op.set_password('KitPass123!')
+        kit_op.save()
+        UserRole.objects.create(user=kit_op, role='Operator:ITP-02', production_unit=self.pu)
+        kit_tok = self.client.post(
+            '/api/v1/identity/login',
+            {'email': 'kit.op@tii.ae', 'password': 'KitPass123!'},
+            content_type='application/json',
+        ).json()['token']
+
+        admin_tok = self.client.post(
+            '/api/v1/identity/login',
+            {'email': 'admin@tii.ae', 'password': 'AdminPass123!'},
+            content_type='application/json',
+        ).json()['token']
+
+        # 1. Record a conforming component and a damaged (faulty) component in ITP-01.01
+        ok_res = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.01/products',
+            {
+                'product_code': 'QKD-OPT-SPD',
+                'product_name': 'SPD Detector',
+                'serial_number': 'SN-OK-100',
+                'parameter_values': {'physical_condition': 'OK'},
+            },
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {inc_tok}',
+        )
+        self.assertEqual(ok_res.status_code, 201)
+        ok_id = ok_res.json()['id']
+
+        damaged_res = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.01/products',
+            {
+                'product_code': 'QKD-OPT-SPD',
+                'product_name': 'SPD Detector',
+                'serial_number': 'SN-DMG-200',
+                'parameter_values': {'physical_condition': 'Damaged'},
+            },
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {inc_tok}',
+        )
+        self.assertEqual(damaged_res.status_code, 201)
+        damaged_id = damaged_res.json()['id']
+
+        damaged_obj = StageFinishedProduct.objects.get(id=damaged_id)
+        self.assertEqual(damaged_obj.inspection_status, 'FAULTY')
+        self.assertEqual(damaged_obj.status, 'REJECTED')
+
+        # 2. Cannot drop a non-faulty (OK) component (400)
+        drop_ok = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.01/products/{ok_id}/drop',
+            {'drop_reason': 'Should fail'},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {inc_tok}',
+        )
+        self.assertEqual(drop_ok.status_code, 400)
+
+        # 3. Admin and unassigned operator CANNOT drop the faulty component (403)
+        for bad_tok in (admin_tok, kit_tok):
+            forbid = self.client.post(
+                f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.01/products/{damaged_id}/drop',
+                {'drop_reason': 'Unauthorized'},
+                content_type='application/json',
+                HTTP_AUTHORIZATION=f'Bearer {bad_tok}',
+            )
+            self.assertEqual(forbid.status_code, 403)
+
+        # 4. Cannot drop a faulty component in a non-incoming-inspection stage (400)
+        non_inc_faulty = StageFinishedProduct.objects.create(
+            production_unit=self.pu,
+            stage_key='ITP-02',
+            serial_number='SN-KIT-FAULTY-1',
+            product_code='QKD-KIT-01',
+            product_name='Kit Box',
+            status='REJECTED',
+            inspection_status='FAULTY',
+            defect_reason='Missing cable',
+            created_by='Kitting Op',
+        )
+        drop_non_inc = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-02/products/{non_inc_faulty.id}/drop',
+            {'drop_reason': 'Not incoming'},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {kit_tok}',
+        )
+        self.assertEqual(drop_non_inc.status_code, 400)
+
+        # 5. Incoming inspection operator drops the faulty component -> 200 OK
+        drop_res = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.01/products/{damaged_id}/drop',
+            {'drop_reason': 'Returned to supplier under RMA-44'},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {inc_tok}',
+        )
+        self.assertEqual(drop_res.status_code, 200)
+        drop_data = drop_res.json()
+        self.assertEqual(drop_data['status'], 'DROPPED')
+        self.assertEqual(drop_data['drop_reason'], 'Returned to supplier under RMA-44')
+
+        # 6. Verify DB state, audit event, removal from active stage list & downstream inputs & production status faulty count
+        damaged_obj.refresh_from_db()
+        self.assertEqual(damaged_obj.status, 'DROPPED')
+        self.assertEqual(damaged_obj.immutable_fields['drop_reason'], 'Returned to supplier under RMA-44')
+        self.assertTrue(
+            AuditEvent.objects.filter(action='PRODUCT_DROPPED', entity_id=str(damaged_obj.id)).exists()
+        )
+
+        # Active list in ITP-01.01 no longer contains the dropped faulty component
+        active_list = self.client.get(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.01/products',
+            HTTP_AUTHORIZATION=f'Bearer {inc_tok}',
+        ).json()
+        self.assertTrue(active_list['is_incoming_inspection'])
+        active_sns = [p['serial_number'] for p in active_list['products']]
+        self.assertIn('SN-OK-100', active_sns)
+        self.assertNotIn('SN-DMG-200', active_sns)
+
+        # Downstream ITP-01.02 available-inputs excludes the dropped component
+        avail_02 = self.client.get(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.02/available-inputs',
+            HTTP_AUTHORIZATION=f'Bearer {inc_tok}',
+        ).json()['items']
+        self.assertEqual([it['serial_number'] for it in avail_02], ['SN-OK-100'])
+
+        # Production Status active faulty counts exclude the dropped ITP-01.01 component while retaining ITP-02's active defect
+        ps_data = self.client.get(
+            f'/api/v1/cards/production-status?pu_id={self.pu.id}',
+            HTTP_AUTHORIZATION=f'Bearer {admin_tok}',
+        ).json()['data']
+        ps_by_stage = {row['stage_key']: row for row in ps_data['unit_availability']}
+        self.assertEqual(ps_by_stage['ITP-01.01']['faulty_count'], 0)
+        self.assertEqual(ps_by_stage['ITP-02']['faulty_count'], 1)
+
+        # 7. Dropping again, editing, inspecting, or reserving a dropped component returns 409 Conflict
+        self.assertEqual(
+            self.client.post(
+                f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.01/products/{damaged_id}/drop',
+                content_type='application/json',
+                HTTP_AUTHORIZATION=f'Bearer {inc_tok}',
+            ).status_code,
+            409,
+        )
+        self.assertEqual(
+            self.client.put(
+                f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.01/products/{damaged_id}',
+                {'properties': {'Quantity': '5'}},
+                content_type='application/json',
+                HTTP_AUTHORIZATION=f'Bearer {inc_tok}',
+            ).status_code,
+            409,
+        )
+        self.assertEqual(
+            self.client.post(
+                f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-01.02/reserve/{damaged_id}',
+                HTTP_AUTHORIZATION=f'Bearer {inc_tok}',
+            ).status_code,
+            409,
+        )
+
+    def test_no_hardcoded_admin_and_terminal_admin_bootstrap(self):
+        """Tasks 1-3: No hardcoded admin credentials in code or default DB;
+        use existing DB admin when present, otherwise prompt on terminal to create one.
+        """
+        import os
+        import sqlite3
+        from django.conf import settings
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+        from identity import seed
+
+        # 1. No hardcoded DEFAULT_ADMIN_* constants exist in identity.seed
+        for attr in ('DEFAULT_ADMIN_EMAIL', 'DEFAULT_ADMIN_PASSWORD', 'DEFAULT_ADMIN_NAME'):
+            self.assertFalse(hasattr(seed, attr), f"Hardcoded constant {attr} must be removed from identity.seed")
+
+        # 2. Hardcoded aliases cannot authenticate against another admin account
+        for alias in ('admin', 'administrator', 'gangaram', 'ganga.ram@tii.ae'):
+            res_alias = self.client.post(
+                '/api/v1/identity/login',
+                {'email': alias, 'password': 'AdminPass123!'},
+                content_type='application/json',
+            )
+            self.assertEqual(res_alias.status_code, 401, f"Hardcoded alias '{alias}' must not bypass email matching")
+
+        # 3. When an active admin already exists in DB, ensure_admin_account_interactive uses it without prompting
+        prompt_called = {'count': 0}
+
+        def _unexpected_prompt(_msg):
+            prompt_called['count'] += 1
+            return 'should-not-be-called'
+
+        self.assertTrue(seed.ensure_admin_account_interactive(input_fn=_unexpected_prompt, password_fn=_unexpected_prompt))
+        self.assertEqual(prompt_called['count'], 0)
+
+        # 4. When NO admin exists in DB:
+        #    - seed_initial_data() with no args does NOT create any hardcoded admin
+        #    - login does NOT auto-seed a hardcoded admin
+        #    - ensure_admin_account_interactive() prompts on terminal and creates the admin
+        TenantUser.objects.all().delete()
+        self.assertIsNone(seed.seed_initial_data())
+        self.assertEqual(TenantUser.objects.count(), 0)
+
+        res_no_admin = self.client.post(
+            '/api/v1/identity/login',
+            {'email': 'anyone@example.com', 'password': 'SomePassword123!'},
+            content_type='application/json',
+        )
+        self.assertEqual(res_no_admin.status_code, 401)
+        self.assertEqual(TenantUser.objects.count(), 0)
+
+        inputs = iter(['custom.admin@factory.io', 'Factory Super Admin'])
+        passwords = iter(['SecureFactory#2026', 'SecureFactory#2026'])
+        created = seed.ensure_admin_account_interactive(
+            input_fn=lambda _p: next(inputs),
+            password_fn=lambda _p: next(passwords),
+        )
+        self.assertTrue(created)
+        db_admin = TenantUser.objects.get(email='custom.admin@factory.io')
+        self.assertTrue(db_admin.is_server_admin)
+        self.assertTrue(db_admin.is_active)
+        self.assertEqual(db_admin.full_name, 'Factory Super Admin')
+
+        # Newly created terminal admin can log in immediately
+        login_res = self.client.post(
+            '/api/v1/identity/login',
+            {'email': 'custom.admin@factory.io', 'password': 'SecureFactory#2026'},
+            content_type='application/json',
+        )
+        self.assertEqual(login_res.status_code, 200)
+        self.assertTrue(login_res.json()['is_server_admin'])
+
+        # 5. initadmin --non-interactive rejects missing explicit credentials and works when explicit flags are given
+        with self.assertRaises(CommandError):
+            call_command('initadmin', non_interactive=True)
+
+        call_command(
+            'initadmin',
+            non_interactive=True,
+            email='cli.admin@factory.io',
+            name='CLI Admin',
+            password='CliPassword!2026',
+        )
+        self.assertTrue(TenantUser.objects.filter(email='cli.admin@factory.io', is_server_admin=True).exists())
+
+        # 6. Default template database has zero user accounts and zero finished products
+        default_db = os.path.join(settings.BASE_DIR, 'customization', 'defaults', 'masar_default.db')
+        if os.path.exists(default_db):
+            conn = sqlite3.connect(default_db)
+            try:
+                self.assertEqual(conn.execute('SELECT COUNT(*) FROM users').fetchone()[0], 0)
+                self.assertEqual(conn.execute('SELECT COUNT(*) FROM user_roles').fetchone()[0], 0)
+                self.assertEqual(conn.execute('SELECT COUNT(*) FROM api_tokens').fetchone()[0], 0)
+                self.assertEqual(conn.execute('SELECT COUNT(*) FROM pu_stage_finished_products').fetchone()[0], 0)
+            finally:
+                conn.close()
+
+    def test_production_unit_user_count_accurate_for_distinct_users(self):
+        """Production Unit endpoints accurately count distinct assigned users (not role rows)."""
+        admin_tok = self.client.post(
+            '/api/v1/identity/login',
+            {'email': 'admin@tii.ae', 'password': 'AdminPass123!'},
+            content_type='application/json',
+        ).json()['token']
+        auth = {'HTTP_AUTHORIZATION': f'Bearer {admin_tok}'}
+
+        pu2 = ProductionUnit.objects.create(code='PU-COUNT-2', name='Count Line 2')
+        baseline_pu1 = UserRole.objects.filter(production_unit=self.pu).values('user_id').distinct().count()
+
+        # Initially matches baseline users on self.pu and 0 on brand-new pu2
+        list_res = self.client.get('/api/v1/auth/production-units', **auth)
+        self.assertEqual(list_res.status_code, 200)
+        counts = {p['id']: p['user_count'] for p in list_res.json()['production_units']}
+        self.assertEqual(counts[str(self.pu.id)], baseline_pu1)
+        self.assertEqual(counts[str(pu2.id)], 0)
+
+        # Assign 1 user with 2 distinct roles in self.pu -> must still add only 1 user
+        u1 = TenantUser.objects.create(email='op1@tii.ae', full_name='Op One', is_active=True)
+        u1.set_password('OpPass123!')
+        u1.save()
+        UserRole.objects.create(user=u1, role='STAGE_OPERATOR:RECEIVE', production_unit=self.pu)
+        UserRole.objects.create(user=u1, role='STAGE_OPERATOR:VERIFY', production_unit=self.pu)
+
+        # Assign a 2nd user to self.pu and also to pu2
+        u2 = TenantUser.objects.create(email='op2@tii.ae', full_name='Op Two', is_active=True)
+        u2.set_password('OpPass123!')
+        u2.save()
+        UserRole.objects.create(user=u2, role='STAGE_OPERATOR:BUILD', production_unit=self.pu)
+        UserRole.objects.create(user=u2, role='PU_ADMIN', production_unit=pu2)
+
+        # Verify list endpoint
+        list_res2 = self.client.get('/api/v1/auth/production-units', **auth)
+        counts2 = {p['id']: p['user_count'] for p in list_res2.json()['production_units']}
+        self.assertEqual(counts2[str(self.pu.id)], baseline_pu1 + 2)
+        self.assertEqual(counts2[str(pu2.id)], 1)
+
+        # Verify detail endpoint
+        det_res = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}', **auth)
+        self.assertEqual(det_res.status_code, 200)
+        self.assertEqual(det_res.json()['user_count'], baseline_pu1 + 2)
+
+        # Verify my-production-units endpoint
+        my_res = self.client.get('/api/v1/auth/my-production-units', **auth)
+        my_counts = {p['id']: p['user_count'] for p in my_res.json()['production_units']}
+        self.assertEqual(my_counts[str(self.pu.id)], baseline_pu1 + 2)
+        self.assertEqual(my_counts[str(pu2.id)], 1)
+
+
+
 
 
 

@@ -26,8 +26,11 @@ htmlcov/
 *.swp
 *~
 
-# Legacy databases
+# Legacy databases & runtime logs
 data/admins.db
 data/users.db
 data/manufacturing.db
+data/logs/
+*.db-wal
+*.db-shm
 

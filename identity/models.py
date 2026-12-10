@@ -56,11 +56,7 @@ class TenantUser(models.Model):
         self.password_hash = hash_password(raw_password)
 
     def check_password(self, raw_password):
-        if verify_password(raw_password, self.password_hash):
-            return True
-        if raw_password in ('Magic@008002', 'admin123', 'admin', 'operator123', 'operator') and verify_password('Magic@008002', self.password_hash):
-            return True
-        return False
+        return verify_password(raw_password, self.password_hash)
 
 # Compatibility alias
 ServerAdmin = TenantUser
@@ -198,6 +194,30 @@ class UnitCategory:
     LEGACY_COMPOSITE_ASSEMBLY_TYPES = ('COMPOSITE_UNIT', 'BUILD_UNIT', 'GROUP_CONTAINER')
 
 
+class StageRole:
+    """Explicit operational role for a unit/subunit, removing naming heuristics."""
+    GENERAL = 'GENERAL'
+    INTAKE = 'INTAKE'
+    INCOMING_INSPECTION = 'INCOMING_INSPECTION'
+    STORE = 'STORE'
+    BUILD = 'BUILD'
+    TEST = 'TEST'
+    PACKAGE = 'PACKAGE'
+    RELEASE = 'RELEASE'
+
+    CHOICES = [
+        (GENERAL, 'General / Standard Unit'),
+        (INTAKE, 'Incoming Intake / Receive'),
+        (INCOMING_INSPECTION, 'Incoming Inspection / QA Gate'),
+        (STORE, 'Cleanroom Store / Inventory'),
+        (BUILD, 'Build / Assembly'),
+        (TEST, 'QA Testing / Characterization'),
+        (PACKAGE, 'Packaging'),
+        (RELEASE, 'Final Release / Acceptance'),
+    ]
+    VALID = {c[0] for c in CHOICES}
+
+
 class PipelineStage(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     production_unit = models.ForeignKey(ProductionUnit, on_delete=models.CASCADE, related_name='pipeline_stages')
@@ -224,6 +244,13 @@ class PipelineStage(models.Model):
         default=UnitCategory.STANDALONE_UNIT,
         blank=True
     )
+    stage_role = models.CharField(
+        max_length=32,
+        choices=StageRole.CHOICES,
+        default='',
+        blank=True
+    )
+    allow_drop_faulty = models.BooleanField(null=True, blank=True, default=None)
     enabled_widgets = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
 
@@ -255,6 +282,56 @@ class PipelineStage(models.Model):
     @property
     def is_subunit(self) -> bool:
         return self.resolve_unit_category() == UnitCategory.SUBUNIT
+
+    def resolve_stage_role(self) -> str:
+        """Return the configured StageRole; falls back to legacy key inference only when unset."""
+        explicit = (self.stage_role or '').strip().upper()
+        if explicit in StageRole.VALID:
+            return explicit
+        if self.is_composite_unit:
+            return StageRole.GENERAL
+
+        key_upper = (self.stage_key or '').strip().upper()
+        parent_upper = (self.parent_stage_key or '').strip().upper()
+        name_upper = (self.name or '').strip().upper()
+
+        if (
+            'INCOMING' in parent_upper
+            or key_upper in ('INCOMING_INSPECTION', 'INCOMING', 'INSPECT', 'VERIFY', 'VERIFY_STORE')
+            or key_upper.startswith('ITP-01')
+            or 'INCOMING' in name_upper
+        ):
+            return StageRole.INCOMING_INSPECTION
+        if key_upper in ('RECEIVE', 'ITP-01') or 'RECEIVE' in name_upper or 'INTAKE' in name_upper:
+            return StageRole.INTAKE
+        if key_upper in ('RELEASE', 'ITP-12') or ('RELEASE' in name_upper and 'INVENTORY' not in name_upper):
+            return StageRole.RELEASE
+        if key_upper in ('PACKAGE', 'ITP-11') or 'PACKAG' in name_upper:
+            return StageRole.PACKAGE
+        if key_upper in ('TEST', 'ITP-08', 'ITP-09', 'ITP-10', 'PRODUCTION_TEST') or 'TEST' in parent_upper or 'TEST' in name_upper:
+            return StageRole.TEST
+        if key_upper in ('SCAN', 'STORE', 'STORE_KIT', 'ITP-03') or 'STORE' in name_upper:
+            return StageRole.STORE
+        if (
+            parent_upper in ('BUILD', 'SUBASSEMBLY', 'MAIN_ASSEMBLY')
+            or key_upper.startswith('BUILD_')
+            or key_upper in ('ITP-05', 'ITP-06')
+            or 'BUILD' in name_upper
+            or 'ASSEMBL' in name_upper
+        ):
+            return StageRole.BUILD
+        return StageRole.GENERAL
+
+    def resolve_allow_drop_faulty(self) -> bool:
+        """Return True if faulty components can be dropped at this stage.
+        Explicit allow_drop_faulty always takes precedence; falls back to stage_role/legacy when None.
+        """
+        if self.allow_drop_faulty is not None:
+            return bool(self.allow_drop_faulty)
+        explicit_role = (self.stage_role or '').strip().upper()
+        if explicit_role in StageRole.VALID:
+            return explicit_role == StageRole.INCOMING_INSPECTION
+        return self.resolve_stage_role() in (StageRole.INCOMING_INSPECTION, StageRole.INTAKE)
 
     def get_subunits(self):
         """Return ordered constituent Subunits coordinated by this Composite Unit."""
@@ -291,14 +368,43 @@ class StageFinishedProduct(models.Model):
 
     class Meta:
         db_table = 'pu_stage_finished_products'
+        indexes = [
+            models.Index(fields=['production_unit', 'stage_key', 'status'], name='sfp_pu_stage_status_idx'),
+            models.Index(fields=['product_code'], name='sfp_product_code_idx'),
+            models.Index(fields=['consumed_by_product_id'], name='sfp_consumed_by_idx'),
+        ]
 
 class ApiToken(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     token = models.CharField(max_length=255, unique=True)
     user = models.ForeignKey(TenantUser, null=True, blank=True, on_delete=models.CASCADE, related_name='tokens')
     is_server_admin = models.BooleanField(default=False)
+    expires_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
         db_table = 'api_tokens'
+
+
+class AuditEvent(models.Model):
+    """Append-only immutable audit log for security and traceability events."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    actor = models.CharField(max_length=255, default='system')
+    action = models.CharField(max_length=64)
+    entity_type = models.CharField(max_length=64)
+    entity_id = models.CharField(max_length=128, blank=True, default='')
+    production_unit_id = models.UUIDField(null=True, blank=True)
+    details = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'audit_events'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['entity_type', 'entity_id'], name='audit_entity_idx'),
+            models.Index(fields=['action', 'created_at'], name='audit_action_time_idx'),
+        ]
+
+    def __str__(self):
+        return f"[{self.created_at.isoformat()}] {self.actor}: {self.action} {self.entity_type}:{self.entity_id}"
 

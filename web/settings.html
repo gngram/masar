@@ -6,7 +6,7 @@
   <title>Masar Customization</title>
   <link rel="icon" type="image/svg+xml" href="assets/masar-logo.svg">
   <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=20261210s">
 </head>
 <body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col font-sans">
 
@@ -28,15 +28,7 @@
         </div>
       </div>
 
-      <div class="flex items-center space-x-4">
-        <div class="flex items-center space-x-1.5 px-3 py-1 rounded bg-gray-800 text-gray-300 border border-gray-700">
-          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-          <span>Auth: <strong class="text-emerald-300 font-medium">Local bcrypt (Admin &amp; Users Database)</strong></span>
-        </div>
-        <div class="text-gray-300">
-          User: <strong class="text-white">Line Administrator</strong> <span class="text-gray-400">(TII Admin)</span>
-        </div>
-      </div>
+      <div id="header-user-controls" class="flex items-center"></div>
     </div>
   </header>
 
@@ -44,7 +36,7 @@
   <main class="max-w-7xl mx-auto p-6 w-full flex-1">
     <!-- Breadcrumb -->
     <div class="text-xs text-gray-500 mb-4 flex items-center space-x-2">
-      <a href="index.html" class="hover:text-indigo-600 font-medium">Masar Hub</a>
+      <a href="index.html" class="hover:text-indigo-600 font-medium">Main Page</a>
       <span>/</span>
       <span id="breadcrumb-pu-name" class="font-semibold text-gray-800 uppercase tracking-wider text-[11px]">
         Production Unit Customization
@@ -52,7 +44,7 @@
     </div>
 
     <!-- Title & Controls Header with Production Unit Selector -->
-    <div class="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm mb-6 flex flex-wrap justify-between items-center gap-4">
+    <div class="masar-page-banner bg-white border border-gray-200 rounded-2xl p-6 shadow-sm mb-6 flex flex-wrap justify-between items-center gap-4">
       <div>
         <div class="flex items-center space-x-2.5 mb-1">
           <span class="text-2xl">🏭</span>
@@ -85,33 +77,37 @@
       <!-- Left Vertical Tab Navigation Column -->
       <aside class="w-full md:w-64 border-b md:border-b-0 md:border-r border-gray-200 bg-slate-50/80 p-4 space-y-2 flex-shrink-0">
         <div class="text-[10px] uppercase font-bold text-gray-400 tracking-wider px-3 py-1">
-          Customization Units
+          Customization
         </div>
-        <button id="tab-btn-bom" onclick="switchSettingsTab('bom')"
-                class="masar-tab-btn-v active w-full px-4 py-3 rounded-xl text-xs font-bold text-left flex items-center space-x-2 transition-all">
-          <span class="text-base">🧩</span>
-          <span class="flex-1">BoM Components & Properties</span>
-        </button>
         <button id="tab-btn-stages" onclick="switchSettingsTab('stages')"
-                class="masar-tab-btn-v w-full px-4 py-3 rounded-xl text-xs font-bold text-left flex items-center space-x-2 transition-all">
+                class="masar-tab-btn-v active w-full px-4 py-3 rounded-xl text-xs font-bold text-left flex items-center space-x-2 transition-all">
           <span class="text-base">🏭</span>
-          <span class="flex-1">Units & Subunits</span>
+          <span class="flex-1">Units &amp; Subunits</span>
+        </button>
+        <button id="tab-btn-bom" onclick="switchSettingsTab('bom')"
+                class="masar-tab-btn-v w-full px-4 py-3 rounded-xl text-xs font-bold text-left flex items-center space-x-2 transition-all">
+          <span class="text-base">🧩</span>
+          <span class="flex-1">Bill of Materials</span>
+        </button>
+        <button id="tab-btn-parameters" onclick="switchSettingsTab('parameters')"
+                class="masar-tab-btn-v w-full px-4 py-3 rounded-xl text-xs font-bold text-left flex items-center space-x-2 transition-all">
+          <span class="text-base">🏷️</span>
+          <span class="flex-1">Recorded Parameters</span>
         </button>
       </aside>
 
       <div class="flex-1 p-6 min-w-0">
-        <!-- 1. Master BoM & Component Properties Tab -->
-        <div id="tab-pane-bom" class="space-y-8">
-          <!-- Section 1: Master Bill of Materials (BoM Components Superset) -->
+        <!-- 1. Bill of Materials Tab (Expandable Traced & Untraced Components) -->
+        <div id="tab-pane-bom" class="hidden space-y-6">
           <div class="bg-slate-50/60 border border-gray-200 rounded-xl p-5 space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-3">
               <div>
                 <h3 class="text-sm font-bold text-gray-900 flex items-center space-x-2">
                   <span>🧩</span>
-                  <span id="bom-section-title">Production Unit BoM Components</span>
+                  <span id="bom-section-title">Bill of Materials</span>
                 </h3>
                 <p class="text-xs text-gray-500 mt-0.5">
-                  Trackable input materials and components configured for this manufacturing unit.
+                  Components configured for this production unit, organized into expandable Traced and Untraced lists.
                 </p>
               </div>
               <div class="flex items-center space-x-3 text-xs">
@@ -125,132 +121,153 @@
               </div>
             </div>
 
-            <!-- Part 1: Traceable BoM Components -->
-            <div class="space-y-2">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center space-x-2">
-                  <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
-                    🔒 Traceable Items
-                  </span>
-                  <span id="bom-traceable-count" class="text-[11px] font-mono font-bold text-gray-600">0 items</span>
+            <!-- Expandable List 1: Traced Components -->
+            <div class="border border-indigo-200/90 rounded-xl overflow-hidden bg-white shadow-sm">
+              <button type="button"
+                      onclick="toggleBomSection('traceable')"
+                      class="w-full px-4 py-3 bg-gradient-to-r from-indigo-50/90 to-sky-50/70 hover:from-indigo-100/70 hover:to-sky-100/70 flex flex-wrap items-center justify-between gap-2 text-left transition-colors cursor-pointer">
+                <div class="flex items-center space-x-2.5">
+                  <span id="caret-bom-traceable" class="text-xs font-bold text-indigo-700 transition-transform inline-block w-4 text-center">▶</span>
+                  <span class="text-sm">🔒</span>
+                  <span class="text-xs font-extrabold text-indigo-950 uppercase tracking-wide">Traced Components</span>
+                  <span id="bom-traceable-count" class="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">0 items</span>
                 </div>
-                <span class="text-[11px] text-gray-500">Electronic, photonic &amp; assembly items — full serialized traceability and stage properties</span>
-              </div>
-              <div class="border border-indigo-200/80 rounded-xl overflow-hidden bg-white shadow-sm">
+                <span id="hint-bom-traceable" class="text-[11px] font-semibold text-indigo-700/80">Click to expand</span>
+              </button>
+              <div id="bom-traceable-panel" class="hidden border-t border-indigo-100 overflow-x-auto">
                 <table class="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr class="bg-indigo-50/60 border-b border-indigo-100 text-gray-600 font-bold uppercase text-[10px]">
+                    <tr class="bg-indigo-50/50 border-b border-indigo-100 text-gray-600 font-bold uppercase text-[10px]">
                       <th class="py-2.5 px-4 w-40">Component ID</th>
                       <th class="py-2.5 px-4 w-56">Component Name</th>
-                      <th class="py-2.5 px-4 w-32">Category</th>
+                      <th class="py-2.5 px-4 w-36">Category</th>
                       <th class="py-2.5 px-4">Description</th>
-                      <th class="py-2.5 px-4 text-right w-48">Actions</th>
+                      <th class="py-2.5 px-4 text-right w-28">Actions</th>
                     </tr>
                   </thead>
                   <tbody id="master-bom-traceable-body" class="divide-y divide-gray-100 font-normal text-gray-700">
                     <tr>
-                      <td colspan="5" class="py-6 text-center text-gray-400 italic">Loading traceable components...</td>
+                      <td colspan="5" class="py-6 text-center text-gray-400 italic">Loading traced components...</td>
                     </tr>
                   </tbody>
                 </table>
               </div>
             </div>
 
-            <!-- Part 2: Non-Traceable BoM Components -->
-            <div class="space-y-2 pt-2">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center space-x-2">
-                  <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                    📦 Non-Traceable Items
-                  </span>
-                  <span id="bom-nontraceable-count" class="text-[11px] font-mono font-bold text-gray-600">0 items</span>
+            <!-- Expandable List 2: Untraced Components -->
+            <div class="border border-amber-200/90 rounded-xl overflow-hidden bg-white shadow-sm">
+              <button type="button"
+                      onclick="toggleBomSection('nontraceable')"
+                      class="w-full px-4 py-3 bg-gradient-to-r from-amber-50/90 to-orange-50/60 hover:from-amber-100/70 hover:to-orange-100/60 flex flex-wrap items-center justify-between gap-2 text-left transition-colors cursor-pointer">
+                <div class="flex items-center space-x-2.5">
+                  <span id="caret-bom-nontraceable" class="text-xs font-bold text-amber-800 transition-transform inline-block w-4 text-center">▶</span>
+                  <span class="text-sm">📦</span>
+                  <span class="text-xs font-extrabold text-amber-950 uppercase tracking-wide">Untraced Components</span>
+                  <span id="bom-nontraceable-count" class="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold bg-amber-100 text-amber-900 border border-amber-300">0 items</span>
                 </div>
-                <span class="text-[11px] text-amber-800 font-medium">Traced fields only: <strong>Batch Number</strong>, <strong>PO Number</strong>, and <strong>Quantity</strong></span>
-              </div>
-              <div class="border border-amber-200/90 rounded-xl overflow-hidden bg-white shadow-sm">
+                <span id="hint-bom-nontraceable" class="text-[11px] font-semibold text-amber-800/80">Click to expand</span>
+              </button>
+              <div id="bom-nontraceable-panel" class="hidden border-t border-amber-100 overflow-x-auto">
                 <table class="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr class="bg-amber-50/70 border-b border-amber-100 text-gray-600 font-bold uppercase text-[10px]">
+                    <tr class="bg-amber-50/60 border-b border-amber-100 text-gray-600 font-bold uppercase text-[10px]">
                       <th class="py-2.5 px-4 w-40">Component ID</th>
                       <th class="py-2.5 px-4 w-56">Component Name</th>
-                      <th class="py-2.5 px-4 w-32">Category</th>
-                      <th class="py-2.5 px-4">Tracked Fields</th>
-                      <th class="py-2.5 px-4 text-right w-48">Actions</th>
+                      <th class="py-2.5 px-4 w-36">Category</th>
+                      <th class="py-2.5 px-4">Description</th>
+                      <th class="py-2.5 px-4 text-right w-28">Actions</th>
                     </tr>
                   </thead>
                   <tbody id="master-bom-nontraceable-body" class="divide-y divide-gray-100 font-normal text-gray-700">
                     <tr>
-                      <td colspan="5" class="py-6 text-center text-gray-400 italic">Loading non-traceable components...</td>
+                      <td colspan="5" class="py-6 text-center text-gray-400 italic">Loading untraced components...</td>
                     </tr>
                   </tbody>
                 </table>
               </div>
             </div>
           </div>
+        </div>
 
-          <!-- Section 2: Master Component Properties (Properties Superset) -->
+        <!-- 2. Recorded Parameters Tab (Search + Define Parameter + Expandable Defined Parameters List) -->
+        <div id="tab-pane-parameters" class="hidden space-y-6">
           <div class="bg-slate-50/60 border border-gray-200 rounded-xl p-5 space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-3">
               <div>
                 <h3 class="text-sm font-bold text-gray-900 flex items-center space-x-2">
                   <span>🏷️</span>
-                  <span>Master Component Properties (Properties Superset)</span>
+                  <span>Recorded Parameters</span>
                 </h3>
                 <p class="text-xs text-gray-500 mt-0.5">
-                  Universal catalog of attributes that components possess across stages (e.g. serial number, manufacturer, batch/lot).
+                  Universal catalog of parameters recorded across units and components.
                 </p>
               </div>
-              <button onclick="openAddPropertyModal()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs flex items-center space-x-1 shadow-sm transition-colors">
-                <span>+</span><span>Define Property</span>
-              </button>
+              <div class="flex items-center space-x-3 text-xs">
+                <div class="relative">
+                  <input type="text" id="param-search-input" oninput="filterComponentProperties(this.value)" placeholder="Search parameters..." class="px-3 py-1.5 pl-8 border border-gray-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-1 focus:ring-emerald-500 w-56">
+                  <span class="absolute left-2.5 top-2 text-gray-400">🔍</span>
+                </div>
+                <button onclick="openAddPropertyModal()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs flex items-center space-x-1 shadow-sm transition-colors">
+                  <span>+</span><span>Define Parameter</span>
+                </button>
+              </div>
             </div>
 
-            <!-- Properties Table -->
-            <div class="border border-gray-200 rounded-xl overflow-hidden bg-white shadow-sm">
-              <table class="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr class="bg-slate-100/70 border-b border-gray-200 text-gray-600 font-bold uppercase text-[10px]">
-                    <th class="py-2.5 px-4 w-44">Property Key</th>
-                    <th class="py-2.5 px-4 w-52">Display Name</th>
-                    <th class="py-2.5 px-4 w-28">Data Type</th>
-                    <th class="py-2.5 px-4 w-28">Requirement</th>
-                    <th class="py-2.5 px-4">Description</th>
-                    <th class="py-2.5 px-4 text-right w-28">Actions</th>
-                  </tr>
-                </thead>
-                <tbody id="component-properties-table-body" class="divide-y divide-gray-100 font-normal text-gray-700">
-                  <tr>
-                    <td colspan="6" class="py-6 text-center text-gray-400 italic">Loading properties...</td>
-                  </tr>
-                </tbody>
-              </table>
+            <!-- Expandable List: Defined Parameters -->
+            <div class="border border-emerald-200/90 rounded-xl overflow-hidden bg-white shadow-sm">
+              <button type="button"
+                      onclick="toggleParametersSection()"
+                      class="w-full px-4 py-3 bg-gradient-to-r from-emerald-50/90 to-teal-50/70 hover:from-emerald-100/70 hover:to-teal-100/70 flex flex-wrap items-center justify-between gap-2 text-left transition-colors cursor-pointer">
+                <div class="flex items-center space-x-2.5">
+                  <span id="caret-params-list" class="text-xs font-bold text-emerald-700 transition-transform inline-block w-4 text-center">▶</span>
+                  <span class="text-sm">📋</span>
+                  <span class="text-xs font-extrabold text-emerald-950 uppercase tracking-wide">Defined Parameters</span>
+                  <span id="params-total-count" class="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">0 parameters</span>
+                </div>
+                <span id="hint-params-list" class="text-[11px] font-semibold text-emerald-700/80">Click to expand</span>
+              </button>
+              <div id="params-accordion-panel" class="hidden border-t border-emerald-100 overflow-x-auto">
+                <table class="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr class="bg-slate-100/70 border-b border-gray-200 text-gray-600 font-bold uppercase text-[10px]">
+                      <th class="py-2.5 px-4 w-44">Parameter Key</th>
+                      <th class="py-2.5 px-4 w-52">Display Name</th>
+                      <th class="py-2.5 px-4 w-28">Data Type</th>
+                      <th class="py-2.5 px-4 w-28">Requirement</th>
+                      <th class="py-2.5 px-4">Description</th>
+                      <th class="py-2.5 px-4 text-right w-28">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="component-properties-table-body" class="divide-y divide-gray-100 font-normal text-gray-700">
+                    <tr>
+                      <td colspan="6" class="py-6 text-center text-gray-400 italic">Loading parameters...</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>
 
-        <!-- 2. Composite Units, Standalone Units & Subunits Customization Tab -->
-        <div id="tab-pane-stages" class="hidden space-y-6">
+        <!-- 3. Composite Units, Standalone Units & Subunits Customization Tab (Default Active) -->
+        <div id="tab-pane-stages" class="space-y-6">
 
           <!-- View 1: High-Level Units Cards View (3 Columns) -->
           <div id="stages-view-overview" class="space-y-6">
             <div class="bg-slate-50/60 border border-gray-200 rounded-xl p-5 space-y-4">
               <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-3">
-                <div>
-                  <h3 class="text-sm font-bold text-gray-900 flex items-center space-x-2">
-                    <span>🏭</span>
-                    <span>Composite Units, Standalone Units &amp; Subunits</span>
-                  </h3>
-                  <p class="text-xs text-gray-500 mt-0.5">
-                    Top-level Composite Units and Standalone Units in sequential order. Click any unit to customize its Subunits, BoM inputs, outputs, and properties.
-                  </p>
-                </div>
+                <h3 class="text-sm font-bold text-gray-900 flex items-center space-x-2 cursor-help"
+                    title="Top-level Composite Units and Standalone Units in sequential order. Click any unit to customize its Subunits, BoM inputs, outputs, and parameters.">
+                  <span>🏭</span>
+                  <span>Composite Units, Standalone Units &amp; Subunits</span>
+                </h3>
                 <button onclick="openAddStagePage('pipeline')" class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-xs flex items-center space-x-1.5 shadow-sm transition-colors">
                   <span>+</span><span>Define Unit</span>
                 </button>
               </div>
 
               <!-- High Level Units 3-Column Grid -->
-              <div id="high-level-stages-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 pt-1">
+              <div id="high-level-stages-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 pt-1">
                 <div class="col-span-3 py-8 text-center text-gray-400 italic">
                   Loading units...
                 </div>
@@ -288,7 +305,7 @@
               </div>
 
               <!-- Inventory Subunits 3-Column Grid -->
-              <div id="inventory-subunits-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 pt-1">
+              <div id="inventory-subunits-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 pt-1">
                 <div class="col-span-3 py-8 text-center text-gray-400 italic">
                   Loading inventory subunits...
                 </div>
@@ -331,7 +348,7 @@
               </div>
 
               <!-- Subunits 3-Column Grid -->
-              <div id="build-subassemblies-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 pt-1">
+              <div id="build-subassemblies-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 pt-1">
                 <div class="col-span-3 py-8 text-center text-gray-400 italic">
                   Loading subunits...
                 </div>
@@ -377,9 +394,9 @@
                     <div>
                       <label class="block font-semibold text-gray-700 mb-1">
                         Unit Display Name <span class="text-rose-500">*</span>
-                        <span class="text-[10px] text-gray-400 font-normal">(e.g. Optical Engine Subunit)</span>
+                        <span class="text-[10px] text-gray-400 font-normal">(e.g. Sub-Assembly Station)</span>
                       </label>
-                      <input type="text" id="stage-name-input" maxlength="128" required placeholder="e.g. Optical Engine Subunit" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                      <input type="text" id="stage-name-input" maxlength="128" required placeholder="e.g. Sub-Assembly Station" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
                     </div>
                   </div>
 
@@ -406,6 +423,33 @@
                     </div>
                   </div>
 
+                  <!-- Operational Role & Drop-Faulty Capability (Standalone Units & Subunits) -->
+                  <div id="stage-role-capabilities-row" class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs pt-1">
+                    <div>
+                      <label class="block font-semibold text-gray-700 mb-1" for="stage-role-input">
+                        Operational Role
+                        <span class="text-[10px] text-gray-400 font-normal">(Used by Production Status)</span>
+                      </label>
+                      <select id="stage-role-input" onchange="onStageRoleChange(this.value)" class="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none font-semibold">
+                        <option value="GENERAL">General / Standard Unit</option>
+                        <option value="INTAKE">Incoming Intake / Receive</option>
+                        <option value="INCOMING_INSPECTION">Incoming Inspection / QA Gate</option>
+                        <option value="STORE">Cleanroom Store / Inventory</option>
+                        <option value="BUILD">Build / Assembly</option>
+                        <option value="TEST">QA Testing / Characterization</option>
+                        <option value="PACKAGE">Packaging</option>
+                        <option value="RELEASE">Final Release / Acceptance</option>
+                      </select>
+                    </div>
+                    <div class="flex flex-col justify-end">
+                      <label class="flex items-center space-x-2.5 p-2.5 border border-rose-200 rounded-lg bg-rose-50/50 hover:bg-rose-50 cursor-pointer"
+                             title="Enable the Drop Faulty Component action on this workstation for defective items.">
+                        <input type="checkbox" id="stage-allow-drop-faulty" class="rounded text-rose-600 focus:ring-rose-500">
+                        <span class="font-semibold text-gray-800">Allow Drop Faulty Components</span>
+                      </label>
+                    </div>
+                  </div>
+
                   <div class="text-xs">
                     <label class="block font-semibold text-gray-700 mb-1">Description <span class="text-gray-400 font-normal">(Optional)</span></label>
                     <textarea id="stage-desc-input" rows="2" placeholder="Manufacturing tasks, cleanroom instructions, or inspection guidelines..." class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none"></textarea>
@@ -420,8 +464,8 @@
                   </div>
                   <p class="text-[11px] text-amber-800 leading-relaxed">
                     This entity is configured as a <strong>Composite Unit</strong>—a higher-level container that coordinates multiple <strong>Subunits</strong> (e.g. <strong>Incoming Inspection</strong> coordinating intake and inspection Subunits; or <strong>Main Assembly</strong> coordinating build Subunits).
-                    <strong>A Composite Unit does not track inputs, outputs, properties, or widgets directly.</strong>
-                    All operational specs, BoM inputs, outputs, property tracking specifications, and tools are defined in its constituent Subunits or Standalone Units.
+                    <strong>A Composite Unit does not track inputs, outputs, parameters, or widgets directly.</strong>
+                    All operational specs, BoM inputs, outputs, parameter tracking specifications, and tools are defined in its constituent Subunits or Standalone Units.
                   </p>
                 </div>
 
@@ -682,14 +726,14 @@
                   </div>
                 </div>
 
-                <!-- Section: Tracked Stage Properties (from Properties Superset) -->
+                <!-- Section: Tracked Stage Parameters -->
                 <div class="bg-white border border-gray-200 rounded-xl p-5 space-y-4 shadow-sm text-xs" id="stage-properties-section">
                   <div class="flex items-center justify-between border-b border-gray-100 pb-3">
                     <div>
-                      <h4 class="font-bold text-gray-900 text-xs flex items-center space-x-1.5">
-                        <span>🏷️</span><span>Tracked Stage Properties (Selected from Superset)</span>
+                      <h4 class="font-bold text-gray-900 text-xs flex items-center space-x-1.5 cursor-help"
+                          title="Select parameters verified and captured during this stage (e.g. serial number, manufacturer, specs).">
+                        <span>🏷️</span><span>Tracked Stage Parameters</span>
                       </h4>
-                      <p class="text-[11px] text-gray-500 mt-0.5">Select attributes verified and captured during this stage (e.g. serial number, manufacturer, specs).</p>
                     </div>
                     <span class="text-[11px] font-mono text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200" id="stage-properties-count-badge">
                       0 Selected
@@ -747,20 +791,20 @@
             Component Name <span class="text-rose-500">*</span>
             <span class="text-[10px] text-gray-400 font-normal">(Max 64 chars)</span>
           </label>
-          <input type="text" id="bom-comp-name" maxlength="64" required placeholder="e.g. 1550nm CW Laser Diode" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+          <input type="text" id="bom-comp-name" maxlength="64" required placeholder="e.g. Power Supply Module" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
         </div>
         <div>
           <label class="block font-semibold text-gray-700 mb-1">
             Traceability Classification <span class="text-rose-500">*</span>
           </label>
           <select id="bom-comp-traceable" class="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none">
-            <option value="true">Traceable Item (Serialized — Full Stage Properties)</option>
+            <option value="true">Traceable Item (Serialized — Full Stage Parameters)</option>
             <option value="false">Non-Traceable Item (Batch Number, PO Number &amp; Quantity Only)</option>
           </select>
         </div>
         <div>
           <label class="block font-semibold text-gray-700 mb-1">Category <span class="text-gray-400 font-normal">(Optional)</span></label>
-          <input type="text" id="bom-comp-category" maxlength="128" placeholder="e.g. Electronics, Optical, Fastener, Cable, Mechanical" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+          <input type="text" id="bom-comp-category" maxlength="128" placeholder="e.g. Electronics, Mechanical, Fastener, Cable" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
         </div>
         <div>
           <label class="block font-semibold text-gray-700 mb-1">Description <span class="text-gray-400 font-normal">(Optional)</span></label>
@@ -778,12 +822,12 @@
     </div>
   </div>
 
-  <!-- Modal: Add / Edit Component Property Definition -->
+  <!-- Modal: Add / Edit Recorded Parameter Definition -->
   <div id="modal-component-property" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl p-6 border border-gray-100">
       <div class="flex items-center justify-between mb-4 pb-2 border-b border-gray-100">
         <h3 id="modal-comp-prop-title" class="text-sm font-bold text-gray-900 flex items-center space-x-2">
-          <span>🏷️</span><span>Define Component Property</span>
+          <span>🏷️</span><span>Define Parameter</span>
         </h3>
         <button onclick="closePropertyModal()" class="text-gray-400 hover:text-gray-600 font-bold text-lg">✕</button>
       </div>
@@ -791,7 +835,7 @@
         <input type="hidden" id="comp-prop-orig-key">
         <div>
           <label class="block font-semibold text-gray-700 mb-1">
-            Property Key <span class="text-rose-500">*</span>
+            Parameter Key <span class="text-rose-500">*</span>
             <span class="text-[10px] text-gray-400 font-normal">(Max 64 chars, e.g. serial_number)</span>
           </label>
           <input type="text" id="comp-prop-key" maxlength="64" required placeholder="e.g. serial_number or manufacturer" class="w-full px-3 py-2 border border-gray-300 rounded-lg font-mono lowercase focus:ring-2 focus:ring-emerald-500 focus:outline-none">
@@ -838,7 +882,7 @@
             Cancel
           </button>
           <button type="submit" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-sm">
-            Save Property
+            Save Parameter
           </button>
         </div>
       </form>
@@ -854,17 +898,18 @@
     </div>
   </footer>
 
-  <script src="js/api.js?v=20261206d"></script>
-  <script src="js/layout.js?v=20261206d"></script>
+  <script src="js/api.js?v=20261210s"></script>
+  <script src="js/layout.js?v=20261210s"></script>
   <script src="js/app.js?v=20261206"></script>
-  <script src="js/settings.js?v=20261206"></script>
+  <script src="js/settings.js?v=20261210t"></script>
   <script>
     function switchSettingsTab(tab, preserveSubView = false) {
-      ['bom', 'stages'].forEach(t => {
+      const normalized = tab === 'properties' ? 'parameters' : tab;
+      ['stages', 'bom', 'parameters'].forEach(t => {
         const btn = document.getElementById(`tab-btn-${t}`);
         const pane = document.getElementById(`tab-pane-${t}`);
         if (btn && pane) {
-          if (t === tab) {
+          if (t === normalized) {
             btn.classList.add('active');
             pane.classList.remove('hidden');
           } else {
@@ -873,10 +918,12 @@
           }
         }
       });
-      if (tab === 'bom') {
-        loadMasterBomComponents();
+      if (normalized === 'bom') {
+        const q = document.getElementById('bom-search-input')?.value || '';
+        loadMasterBomComponents(q);
+      } else if (normalized === 'parameters') {
         loadComponentProperties();
-      } else if (tab === 'stages') {
+      } else if (normalized === 'stages') {
         if (!preserveSubView && typeof showStagesOverviewView === 'function') {
           showStagesOverviewView();
         }

@@ -1,15 +1,37 @@
 import uuid
+from datetime import timedelta
+from django.conf import settings
 from django.utils import timezone
 from django.db import models, transaction
 from django.http import JsonResponse
+from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 from rest_framework import status
 from identity.models import (
     ProductionUnit, TenantUser,
     UserRole, PipelineStage, UnitCategory,
-    StageFinishedProduct, ApiToken, TrackingParameter,
+    StageFinishedProduct, ApiToken, AuditEvent, TrackingParameter,
     ProcuredComponent, MasterBomComponent
 )
+
+
+def _token_expiry():
+    ttl_hours = getattr(settings, 'API_TOKEN_TTL_HOURS', 168)
+    return timezone.now() + timedelta(hours=ttl_hours) if ttl_hours and ttl_hours > 0 else None
+
+
+def _log_audit(actor, action, entity_type, entity_id='', production_unit_id=None, details=None):
+    try:
+        AuditEvent.objects.create(
+            actor=str(actor or 'system')[:255],
+            action=str(action)[:64],
+            entity_type=str(entity_type)[:64],
+            entity_id=str(entity_id or '')[:128],
+            production_unit_id=production_unit_id,
+            details=details if isinstance(details, dict) else {},
+        )
+    except Exception:
+        pass
 
 
 NON_TRACEABLE_TRACKED_FIELDS = ('batch_lot', 'po_number', 'quantity')
@@ -112,6 +134,9 @@ def _generate_non_traceable_batch_key(prod_code, batch_lot=''):
 
 class UnifiedLoginView(APIView):
     """POST /api/v1/identity/login: authenticates ServerAdmin, then TenantUser."""
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
     def post(self, request):
         email = request.data.get('email', '').strip()
         password = request.data.get('password', '')
@@ -119,23 +144,17 @@ class UnifiedLoginView(APIView):
         if not email or not password:
             return JsonResponse({"error": "Invalid login request payload"}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Failsafe: bootstrap default admin and production unit if empty
-        if TenantUser.objects.filter(is_server_admin=True).count() == 0:
-            from identity.seed import seed_initial_data
-            seed_initial_data()
-
-        # 1. Check Server Admin
+        # 1. Check Server Admin directly in database (no hardcoded accounts or aliases)
         admin = TenantUser.objects.filter(email__iexact=email, is_server_admin=True).first()
-        if not admin and email.lower() in ('admin', 'admin@tii.ae', 'gangaram', 'ganga.ram@tii.ae', 'administrator'):
-            admin = TenantUser.objects.filter(is_server_admin=True, is_active=True).first()
 
         if admin and admin.check_password(password):
             if not admin.is_active:
                 return JsonResponse({"error": "Administrator account is inactive"}, status=status.HTTP_403_FORBIDDEN)
             token = f"adm_{uuid.uuid4().hex}"
-            ApiToken.objects.create(token=token, user=admin, is_server_admin=True)
+            ApiToken.objects.create(token=token, user=admin, is_server_admin=True, expires_at=_token_expiry())
             admin.last_login_at = timezone.now()
-            admin.save()
+            admin.save(update_fields=['last_login_at'])
+            _log_audit(admin.email, 'LOGIN', 'TenantUser', admin.id, details={'is_server_admin': True})
             admin_name = admin.full_name
             if not admin_name or admin_name == password or admin.check_password(admin_name):
                 admin_name = "Server Admin"
@@ -151,10 +170,8 @@ class UnifiedLoginView(APIView):
                 }
             })
 
-        # 2. Check Tenant User
+        # 2. Check Tenant User directly in database
         user = TenantUser.objects.filter(email__iexact=email).first()
-        if not user and email.lower() in ('operator', 'operator@tii.ae'):
-            user = TenantUser.objects.filter(email__iexact='operator@tii.ae').first()
 
         if user and user.check_password(password):
             if not user.is_active:
@@ -166,9 +183,10 @@ class UnifiedLoginView(APIView):
                     "error": "Account has no assigned production units or roles. Please contact an administrator."
                 }, status=status.HTTP_403_FORBIDDEN)
             token = f"usr_{uuid.uuid4().hex}"
-            ApiToken.objects.create(token=token, user=user, is_server_admin=False)
+            ApiToken.objects.create(token=token, user=user, is_server_admin=False, expires_at=_token_expiry())
             user.last_login_at = timezone.now()
             user.save(update_fields=['last_login_at'])
+            _log_audit(user.email, 'LOGIN', 'TenantUser', user.id, details={'is_server_admin': False})
             roles = []
             for r in user.roles.select_related('production_unit').all():
                 roles.append({
@@ -192,9 +210,18 @@ class UnifiedLoginView(APIView):
                 }
             })
 
+        if not TenantUser.objects.filter(is_server_admin=True, is_active=True).exists():
+            return JsonResponse(
+                {"error": "No administrator account is configured in the database. Create one from the terminal using 'python manage.py initadmin'."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
         return JsonResponse({"error": "Invalid email or password"}, status=status.HTTP_401_UNAUTHORIZED)
 
 class RegisterInviteView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
     def post(self, request):
         email = request.data.get('email', '').strip()
         otp = request.data.get('one_time_password', '')
@@ -218,7 +245,8 @@ class RegisterInviteView(APIView):
         user.save()
 
         token = f"usr_{uuid.uuid4().hex}"
-        ApiToken.objects.create(token=token, user=user, is_server_admin=False)
+        ApiToken.objects.create(token=token, user=user, is_server_admin=False, expires_at=_token_expiry())
+        _log_audit(user.email, 'REGISTER_INVITE', 'TenantUser', user.id)
         roles = []
         for r in user.roles.select_related('production_unit').all():
             roles.append({
@@ -237,6 +265,52 @@ class RegisterInviteView(APIView):
                 "roles": roles
             }
         })
+
+class LogoutView(APIView):
+    """POST /api/v1/auth/logout: revokes the current Bearer token."""
+    def post(self, request):
+        auth_header = request.headers.get('Authorization') or request.META.get('HTTP_AUTHORIZATION') or ''
+        revoked = 0
+        if auth_header.startswith('Bearer '):
+            token_str = auth_header[7:].strip()
+            revoked, _ = ApiToken.objects.filter(token=token_str).delete()
+        actor = getattr(getattr(request, 'current_user', None), 'email', None) or 'system'
+        _log_audit(actor, 'LOGOUT', 'ApiToken', details={'revoked': revoked})
+        return JsonResponse({"message": "Logged out successfully", "revoked": revoked})
+
+
+class AuditEventListView(APIView):
+    """GET /api/v1/audit/events: read-only append-only audit trail query."""
+    def get(self, request):
+        qs = AuditEvent.objects.all()
+        entity_type = (request.query_params.get('entity_type') or '').strip()
+        entity_id = (request.query_params.get('entity_id') or '').strip()
+        action = (request.query_params.get('action') or '').strip()
+        if entity_type:
+            qs = qs.filter(entity_type=entity_type)
+        if entity_id:
+            qs = qs.filter(entity_id=entity_id)
+        if action:
+            qs = qs.filter(action=action)
+        try:
+            limit = min(500, max(1, int(request.query_params.get('limit', 100))))
+        except (ValueError, TypeError):
+            limit = 100
+        events = [
+            {
+                "id": str(ev.id),
+                "actor": ev.actor,
+                "action": ev.action,
+                "entity_type": ev.entity_type,
+                "entity_id": ev.entity_id,
+                "production_unit_id": str(ev.production_unit_id) if ev.production_unit_id else None,
+                "details": ev.details or {},
+                "created_at": ev.created_at.isoformat(),
+            }
+            for ev in qs[:limit]
+        ]
+        return JsonResponse({"events": events, "data": events, "count": len(events)})
+
 
 class CurrentUserView(APIView):
     def get(self, request):
@@ -283,9 +357,21 @@ class CurrentUserView(APIView):
             }
         })
 
+def _get_pu_user_counts(pu_ids):
+    if not pu_ids:
+        return {}
+    rows = (
+        UserRole.objects.filter(production_unit_id__in=pu_ids)
+        .values('production_unit_id')
+        .annotate(user_count=models.Count('user_id', distinct=True))
+    )
+    return {str(row['production_unit_id']): row['user_count'] for row in rows}
+
+
 class DedicatedProductionUnitsView(APIView):
     def get(self, request):
-        pus = ProductionUnit.objects.all().order_by('code')
+        pus = list(ProductionUnit.objects.all().order_by('code'))
+        user_counts = _get_pu_user_counts([pu.id for pu in pus])
         res = []
         for pu in pus:
             res.append({
@@ -293,6 +379,7 @@ class DedicatedProductionUnitsView(APIView):
                 "code": pu.code,
                 "name": pu.name,
                 "description": pu.description,
+                "user_count": user_counts.get(str(pu.id), 0),
                 "created_at": pu.created_at.isoformat()
             })
         return JsonResponse({
@@ -312,11 +399,13 @@ class DedicatedProductionUnitsView(APIView):
         )
         from customization.views import ensure_default_stages
         ensure_default_stages(pu)
+        user_counts = _get_pu_user_counts([pu.id])
         return JsonResponse({
             "id": str(pu.id),
             "code": pu.code,
             "name": pu.name,
-            "description": pu.description
+            "description": pu.description,
+            "user_count": user_counts.get(str(pu.id), 0),
         }, status=status.HTTP_201_CREATED)
 
 class ProductionUnitDetailView(APIView):
@@ -324,11 +413,13 @@ class ProductionUnitDetailView(APIView):
         pu = ProductionUnit.objects.filter(id=pu_id).first()
         if not pu:
             return JsonResponse({"error": "Production unit not found"}, status=status.HTTP_404_NOT_FOUND)
+        user_counts = _get_pu_user_counts([pu.id])
         return JsonResponse({
             "id": str(pu.id),
             "code": pu.code,
             "name": pu.name,
             "description": pu.description,
+            "user_count": user_counts.get(str(pu.id), 0),
             "created_at": pu.created_at.isoformat(),
         })
 
@@ -372,11 +463,13 @@ class ProductionUnitDetailView(APIView):
                 pu.description = str(request.data.get('description', '')).strip()
             pu.save(update_fields=['code', 'name', 'description'])
 
+        user_counts = _get_pu_user_counts([pu.id])
         return JsonResponse({
             "id": str(pu.id),
             "code": pu.code,
             "name": pu.name,
             "description": pu.description,
+            "user_count": user_counts.get(str(pu.id), 0),
             "created_at": pu.created_at.isoformat(),
         })
 
@@ -398,16 +491,18 @@ class MyProductionUnitsView(APIView):
         is_admin = getattr(request, 'is_server_admin', False)
         if user and not is_admin:
             pu_ids = UserRole.objects.filter(user=user).values_list('production_unit_id', flat=True).distinct()
-            pus = ProductionUnit.objects.filter(id__in=pu_ids).order_by('code')
+            pus = list(ProductionUnit.objects.filter(id__in=pu_ids).order_by('code'))
         else:
-            pus = ProductionUnit.objects.all().order_by('code')
+            pus = list(ProductionUnit.objects.all().order_by('code'))
+        user_counts = _get_pu_user_counts([pu.id for pu in pus])
         res = []
         for pu in pus:
             res.append({
                 "id": str(pu.id),
                 "code": pu.code,
                 "name": pu.name,
-                "description": pu.description
+                "description": pu.description,
+                "user_count": user_counts.get(str(pu.id), 0),
             })
         return JsonResponse({
             "production_units": res,
@@ -697,6 +792,7 @@ class PipelineStagesView(APIView):
             is_composite = (cat == UnitCategory.COMPOSITE_UNIT)
             is_subunit = (cat == UnitCategory.SUBUNIT)
             is_standalone = (cat == UnitCategory.STANDALONE_UNIT)
+            can_work = (not is_composite) and _user_can_work_in_stage(request, pu_id, s.stage_key)
             res.append({
                 "id": str(s.id),
                 "production_unit_id": str(s.production_unit_id),
@@ -717,6 +813,10 @@ class PipelineStagesView(APIView):
                 "bom_inputs": [] if is_composite else (s.bom_inputs or []),
                 "source_stages": [] if is_composite else (s.source_stages or []),
                 "is_first_operational_unit": (not is_composite and s.stage_key == first_op_key),
+                "stage_role": "" if is_composite else s.resolve_stage_role(),
+                "allow_drop_faulty": False if is_composite else s.resolve_allow_drop_faulty(),
+                "is_incoming_inspection": (not is_composite and _is_incoming_inspection_stage(s, s.stage_key)),
+                "can_work": can_work,
                 "unit_category": cat,
                 # Standardized flags
                 "is_composite_unit": is_composite,
@@ -726,7 +826,8 @@ class PipelineStagesView(APIView):
                 "is_group_unit": is_composite,
                 "is_standalone": is_standalone,
                 "is_subassembly": is_subunit,
-                "enabled_widgets": {} if is_composite else (s.enabled_widgets or {}),
+                # Workstation widgets are loaded strictly for authorized workstation users
+                "enabled_widgets": (s.enabled_widgets or {}) if can_work else {},
             })
         return JsonResponse({"stages": res, "data": res})
 
@@ -852,6 +953,8 @@ def _generate_unique_internal_component_id(pu, stage, stage_key=''):
 class StageNextComponentIdView(APIView):
     """GET /api/v1/auth/production-units/<pu_id>/stages/<stage_key>/next-id: Preview next unique widget-prefixed ID."""
     def get(self, request, pu_id, stage_key):
+        if not _user_can_work_in_stage(request, pu_id, stage_key):
+            return _workstation_forbidden_response(request, pu_id, stage_key)
         pu = ProductionUnit.objects.filter(id=pu_id).first()
         if not pu:
             return JsonResponse({"error": "Production Unit not found"}, status=status.HTTP_404_NOT_FOUND)
@@ -860,6 +963,7 @@ class StageNextComponentIdView(APIView):
         prefix = _get_stage_autotag_prefix(stage, stage_key)
         return JsonResponse({
             "internal_component_id": next_id,
+            "next_id": next_id,
             "prefix": prefix,
             "stage_key": stage_key,
         })
@@ -877,16 +981,56 @@ def _get_request_actor(request):
     return '', 'Operator'
 
 
+ADMIN_ROLE_KEYS = ('PU_ADMIN', 'SERVER_ADMIN', 'SERVER_SUPER_ADMIN')
+
+
+def _is_admin_user(request, pu_id=None):
+    """Return True if the request is authenticated as a Server Admin or PU Admin.
+    Does not treat unauthenticated dev-bypass mode (current_user is None) as a logged-in admin.
+    """
+    if getattr(request, 'auth_mode', None) == 'dev-bypass' and getattr(request, 'current_user', None) is None:
+        return False
+    if getattr(request, 'is_server_admin', False):
+        return True
+    user = getattr(request, 'current_user', None)
+    if not user:
+        return False
+    if getattr(user, 'is_server_admin', False) or str(getattr(user, 'role', '') or '').strip().upper() in ADMIN_ROLE_KEYS:
+        return True
+    if pu_id is not None:
+        return UserRole.objects.filter(
+            user=user,
+            production_unit_id=pu_id,
+            role__in=ADMIN_ROLE_KEYS,
+        ).exists()
+    return UserRole.objects.filter(user=user, role__in=ADMIN_ROLE_KEYS).exists()
+
+
+def _workstation_forbidden_response(request, pu_id, stage_key):
+    if _is_admin_user(request, pu_id):
+        return JsonResponse(
+            {"error": "Administrators can configure the production unit and view status, but cannot perform workstation operations."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    return JsonResponse(
+        {"error": f"You are not assigned to work in unit '{stage_key}'. Access is read-only."},
+        status=status.HTTP_403_FORBIDDEN,
+    )
+
+
 def _user_can_work_in_stage(request, pu_id, stage_key):
     """Strictly check whether the current user is allowed to perform work/write actions
-    in `stage_key` of `pu_id`. Read-only viewing of finished products/BoM is still allowed
-    across all units, but work (add, reserve, release, edit, inspect) is strictly restricted
-    to assigned units (or Server Admin / PU_ADMIN).
+    in `stage_key` of `pu_id`. Read-only viewing of finished products/status/BoM is allowed
+    across all units, while workstation operations and widgets are strictly restricted
+    to non-admin workstation users assigned to that unit. Administrators can configure
+    production units and monitor status, but cannot work on any workstation.
     """
     if getattr(request, 'auth_mode', None) == 'invalid-token':
         return False
-    if getattr(request, 'is_server_admin', False) or getattr(request, 'auth_mode', None) == 'dev-bypass':
+    if getattr(request, 'auth_mode', None) == 'dev-bypass' and getattr(request, 'current_user', None) is None:
         return True
+    if _is_admin_user(request, pu_id):
+        return False
     user = getattr(request, 'current_user', None)
     if not user or not user.is_active:
         return False
@@ -906,8 +1050,8 @@ def _user_can_work_in_stage(request, pu_id, stage_key):
         if not r_str:
             continue
         r_upper = r_str.upper()
-        if r_upper in ('PU_ADMIN', 'SERVER_ADMIN', 'SERVER_SUPER_ADMIN'):
-            return True
+        if r_upper in ADMIN_ROLE_KEYS:
+            continue
         unit_part = r_str.split(':', 1)[1].strip().upper() if ':' in r_str else r_upper
         norm_unit = unit_part.replace('_', '-')
         if unit_part == stage_upper or norm_unit == norm_stage:
@@ -915,6 +1059,66 @@ def _user_can_work_in_stage(request, pu_id, stage_key):
         if parent_upper and (unit_part == parent_upper or norm_unit == norm_parent):
             return True
     return False
+
+
+def _is_incoming_inspection_stage(stage=None, stage_key=''):
+    """Return True if faulty components may be dropped at this stage.
+    Respects the configurable PipelineStage.allow_drop_faulty / stage_role fields first,
+    with backward-compatible fallback only when those fields are unset.
+    """
+    if stage is not None:
+        return stage.resolve_allow_drop_faulty()
+
+    key_upper = str(stage_key or '').strip().upper()
+    if key_upper in ('INCOMING_INSPECTION', 'INCOMING', 'INSPECT', 'VERIFY', 'VERIFY_STORE', 'RECEIVE'):
+        return True
+    if key_upper.startswith('ITP-01'):
+        return True
+    return False
+
+
+def _derive_faulty_from_fields(imm_fields=None, param_values=None):
+    """Inspect component fields/parameters for explicit incoming-inspection failure markers.
+    Returns (is_faulty: bool, default_reason: str).
+    """
+    imm = imm_fields if isinstance(imm_fields, dict) else {}
+    pvals = param_values if isinstance(param_values, dict) else {}
+
+    def _get_val(key):
+        val = pvals.get(key)
+        if isinstance(val, dict) and 'value' in val:
+            val = val.get('value')
+        if val in (None, ''):
+            val = imm.get(key)
+            if isinstance(val, dict) and 'value' in val:
+                val = val.get('value')
+        return str(val or '').strip().upper()
+
+    phys = _get_val('physical_condition')
+    if phys in ('DAMAGED', 'FAULTY', 'DEFECTIVE'):
+        return True, f"Physical condition: {phys.title()}"
+
+    tstat = _get_val('test_status')
+    if tstat in ('FAILED', 'FAIL', 'FAULTY'):
+        return True, f"Incoming inspection test status: {tstat}"
+
+    inv_stat = _get_val('inventory_status')
+    if inv_stat in ('REJECTED', 'FAULTY'):
+        return True, f"Inventory status: {inv_stat.title()}"
+
+    return False, ''
+
+
+def _is_product_faulty(prod):
+    """Return True if a StageFinishedProduct is currently marked faulty/rejected."""
+    if not prod:
+        return False
+    if str(prod.inspection_status or '').strip().upper() == 'FAULTY':
+        return True
+    if str(prod.status or '').strip().upper() in ('FAULTY', 'REJECTED'):
+        return True
+    is_flt, _ = _derive_faulty_from_fields(prod.immutable_fields, prod.parameter_values)
+    return is_flt
 
 
 def _get_source_stage_objects(pu, stage):
@@ -1066,6 +1270,7 @@ class StageAvailableInputsView(APIView):
             return JsonResponse({
                 "input_source": "BOM",
                 "is_first_operational_unit": True,
+                "can_work": _user_can_work_in_stage(request, pu_id, stage_key),
                 "source_stages": [],
                 "previous_stages": [],
                 "items": items,
@@ -1079,11 +1284,13 @@ class StageAvailableInputsView(APIView):
         actor_id, _ = _get_request_actor(request)
         can_work = _user_can_work_in_stage(request, pu_id, stage_key)
 
-        # Consumed components are permanently removed from all active input lists
+        # Consumed, dropped, and faulty/rejected components are excluded from downstream active input lists
         upstream_prods = StageFinishedProduct.objects.filter(
             production_unit=pu,
             stage_key__in=prev_keys
-        ).exclude(status='CONSUMED').order_by('-created_at') if prev_keys else StageFinishedProduct.objects.none()
+        ).exclude(status__in=['CONSUMED', 'DROPPED', 'REJECTED', 'FAULTY']).exclude(
+            inspection_status='FAULTY'
+        ).order_by('-created_at') if prev_keys else StageFinishedProduct.objects.none()
 
         items = []
         for p in upstream_prods:
@@ -1095,9 +1302,9 @@ class StageAvailableInputsView(APIView):
                 if q not in haystack:
                     continue
             is_reserved = (p.status == 'RESERVED')
-            reserved_by_me = is_reserved and bool(actor_id) and (
+            reserved_by_me = can_work and is_reserved and bool(actor_id) and (
                 (p.reserved_by or '').strip().lower() == actor_id
-                or getattr(request, 'is_server_admin', False)
+                or (getattr(request, 'auth_mode', None) == 'dev-bypass' and getattr(request, 'current_user', None) is None)
             )
             items.append({
                 "id": str(p.id),
@@ -1146,10 +1353,7 @@ class StageReserveComponentView(APIView):
     """
     def post(self, request, pu_id, stage_key, product_id):
         if not _user_can_work_in_stage(request, pu_id, stage_key):
-            return JsonResponse(
-                {"error": f"You are not assigned to work in unit '{stage_key}'. Access is read-only."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            return _workstation_forbidden_response(request, pu_id, stage_key)
         pu = ProductionUnit.objects.filter(id=pu_id).first()
         stage = PipelineStage.objects.filter(production_unit=pu, stage_key=stage_key).first() if pu else None
         if not pu or not stage:
@@ -1168,6 +1372,16 @@ class StageReserveComponentView(APIView):
                 return JsonResponse(
                     {"error": f"Component from unit '{comp.stage_key}' is not a valid source input for '{stage_key}'."},
                     status=status.HTTP_400_BAD_REQUEST,
+                )
+            if comp.status == 'DROPPED':
+                return JsonResponse(
+                    {"error": "Component has been dropped and cannot be reserved."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if _is_product_faulty(comp):
+                return JsonResponse(
+                    {"error": "Faulty or rejected components cannot be reserved for downstream production."},
+                    status=status.HTTP_409_CONFLICT,
                 )
             if comp.status == 'CONSUMED':
                 return JsonResponse(
@@ -1202,12 +1416,9 @@ class StageReleaseComponentView(APIView):
     """
     def post(self, request, pu_id, stage_key, product_id):
         if not _user_can_work_in_stage(request, pu_id, stage_key):
-            return JsonResponse(
-                {"error": f"You are not assigned to work in unit '{stage_key}'. Access is read-only."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            return _workstation_forbidden_response(request, pu_id, stage_key)
         actor_id, _ = _get_request_actor(request)
-        is_admin = bool(getattr(request, 'is_server_admin', False) or getattr(request, 'auth_mode', None) == 'dev-bypass')
+        is_dev_bypass = bool(getattr(request, 'auth_mode', None) == 'dev-bypass' and getattr(request, 'current_user', None) is None)
 
         with transaction.atomic():
             comp = StageFinishedProduct.objects.select_for_update().filter(
@@ -1215,11 +1426,13 @@ class StageReleaseComponentView(APIView):
             ).first()
             if not comp:
                 return JsonResponse({"error": "Component not found"}, status=status.HTTP_404_NOT_FOUND)
+            if comp.status == 'DROPPED':
+                return JsonResponse({"error": "Dropped components cannot be released."}, status=status.HTTP_409_CONFLICT)
             if comp.status == 'CONSUMED':
                 return JsonResponse({"error": "Consumed components cannot be released."}, status=status.HTTP_409_CONFLICT)
-            if comp.status == 'RESERVED' and not is_admin and (comp.reserved_by or '').strip().lower() != actor_id:
+            if comp.status == 'RESERVED' and not is_dev_bypass and (comp.reserved_by or '').strip().lower() != actor_id:
                 return JsonResponse(
-                    {"error": f"Only {comp.reserved_by_name or comp.reserved_by} or an administrator can release this reservation."},
+                    {"error": f"Only {comp.reserved_by_name or comp.reserved_by} can release this reservation."},
                     status=status.HTTP_403_FORBIDDEN,
                 )
             comp.status = 'AVAILABLE'
@@ -1255,9 +1468,17 @@ class StageFinishedProductsView(APIView):
         if not include_consumed:
             prods = prods.exclude(status='CONSUMED')
 
+        include_dropped = str(request.query_params.get('include_dropped', '')).lower() in ('true', '1', 'yes')
+        if not include_dropped:
+            prods = prods.exclude(status='DROPPED')
+
         insp_status = request.query_params.get('inspection_status')
         if insp_status and insp_status != 'ALL':
             prods = prods.filter(inspection_status=insp_status)
+
+        stage_obj = PipelineStage.objects.filter(production_unit_id=pu_id, stage_key=stage_key).first()
+        is_incoming = _is_incoming_inspection_stage(stage_obj, stage_key)
+
         res = []
         for p in prods:
             bom_list = p.bom_components if isinstance(p.bom_components, list) else []
@@ -1270,6 +1491,7 @@ class StageFinishedProductsView(APIView):
                 "product_name": p.product_name,
                 "status": p.status,
                 "inspection_status": p.inspection_status,
+                "is_faulty": _is_product_faulty(p),
                 "defect_reason": p.defect_reason,
                 "component_origin": p.component_origin,
                 "is_traceable": bool(imm_obj.get('is_traceable', True)),
@@ -1288,14 +1510,12 @@ class StageFinishedProductsView(APIView):
             "products": res,
             "data": res,
             "can_work": _user_can_work_in_stage(request, pu_id, stage_key),
+            "is_incoming_inspection": is_incoming,
         })
 
     def post(self, request, pu_id, stage_key):
         if not _user_can_work_in_stage(request, pu_id, stage_key):
-            return JsonResponse(
-                {"error": f"You are not assigned to work in unit '{stage_key}'. Access is read-only."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            return _workstation_forbidden_response(request, pu_id, stage_key)
         pu = ProductionUnit.objects.filter(id=pu_id).first()
         if not pu:
             return JsonResponse({"error": "Production Unit not found"}, status=status.HTTP_404_NOT_FOUND)
@@ -1477,7 +1697,7 @@ class StageFinishedProductsView(APIView):
                         sn = _generate_unique_internal_component_id(pu, stage, stage_key) if autotag_enabled else f"{base_candidate}-{uuid.uuid4().hex[:4].upper()}"
 
             actor_id, _ = _get_request_actor(request)
-            is_admin_actor = bool(getattr(request, 'is_server_admin', False) or getattr(request, 'auth_mode', None) == 'dev-bypass')
+            is_dev_bypass = bool(getattr(request, 'auth_mode', None) == 'dev-bypass' and getattr(request, 'current_user', None) is None)
 
             # Collect all upstream StageFinishedProduct IDs being consumed into this finished component
             raw_bom = list(request.data.get('bom_components') or [])
@@ -1511,12 +1731,17 @@ class StageFinishedProductsView(APIView):
                             {"error": f"Referenced input component '{cid}' was not found."},
                             status=status.HTTP_404_NOT_FOUND,
                         )
+                    if up.status == 'DROPPED':
+                        return JsonResponse(
+                            {"error": f"Component '{up.product_name}' ({up.serial_number}) has been dropped and cannot be consumed."},
+                            status=status.HTTP_409_CONFLICT,
+                        )
                     if up.status == 'CONSUMED':
                         return JsonResponse(
                             {"error": f"Component '{up.product_name}' ({up.serial_number}) has already been consumed."},
                             status=status.HTTP_409_CONFLICT,
                         )
-                    if up.status == 'RESERVED' and not is_admin_actor and (up.reserved_by or '').strip().lower() != actor_id:
+                    if up.status == 'RESERVED' and not is_dev_bypass and (up.reserved_by or '').strip().lower() != actor_id:
                         return JsonResponse(
                             {"error": f"Component '{up.product_name}' ({up.serial_number}) is reserved by {up.reserved_by_name or up.reserved_by}."},
                             status=status.HTTP_409_CONFLICT,
@@ -1560,15 +1785,28 @@ class StageFinishedProductsView(APIView):
                     "quantity": str(bc.get('quantity') or '1'),
                 })
 
+            req_status = request.data.get('status', 'AVAILABLE')
+            req_insp_status = request.data.get('inspection_status', 'OK')
+            req_defect_reason = request.data.get('defect_reason', '')
+
+            if item_traceable:
+                derived_faulty, derived_reason = _derive_faulty_from_fields(imm_fields, param_values)
+                if derived_faulty:
+                    req_insp_status = 'FAULTY'
+                    if req_status in ('AVAILABLE', '', None):
+                        req_status = 'REJECTED'
+                    if not req_defect_reason:
+                        req_defect_reason = derived_reason
+
             p = StageFinishedProduct.objects.create(
                 production_unit=pu,
                 stage_key=stage_key,
                 serial_number=sn,
                 product_code=request.data.get('product_code', ''),
                 product_name=request.data.get('product_name', ''),
-                status=request.data.get('status', 'AVAILABLE'),
-                inspection_status=request.data.get('inspection_status', 'OK'),
-                defect_reason=request.data.get('defect_reason', ''),
+                status=req_status,
+                inspection_status=req_insp_status,
+                defect_reason=req_defect_reason,
                 component_origin=request.data.get('component_origin', 'PROCURED'),
                 immutable_fields=imm_fields,
                 bom_components=attached_bom,
@@ -1591,6 +1829,21 @@ class StageFinishedProductsView(APIView):
                     'status', 'consumed_by_product_id', 'consumed_in_stage', 'consumed_at',
                     'reserved_by', 'reserved_by_name', 'reserved_for_stage', 'reserved_at',
                 ])
+
+            _log_audit(
+                user_name,
+                'PRODUCT_CREATED',
+                'StageFinishedProduct',
+                p.id,
+                production_unit_id=pu.id if pu else None,
+                details={
+                    'stage_key': stage_key,
+                    'serial_number': p.serial_number,
+                    'product_code': p.product_code,
+                    'is_traceable': item_traceable,
+                    'consumed_count': len(upstream_to_consume),
+                },
+            )
 
         return JsonResponse({
             "id": str(p.id),
@@ -1643,9 +1896,11 @@ class FinishedProductDetailView(APIView):
             return JsonResponse({"error": "Product not found"}, status=status.HTTP_404_NOT_FOUND)
         target_stage_key = stage_key or p.stage_key
         if not _user_can_work_in_stage(request, pu_id, target_stage_key):
+            return _workstation_forbidden_response(request, pu_id, target_stage_key)
+        if p.status == 'DROPPED':
             return JsonResponse(
-                {"error": f"You are not assigned to work in unit '{target_stage_key}'. Access is read-only."},
-                status=status.HTTP_403_FORBIDDEN,
+                {"error": "Dropped components are immutable and cannot be modified."},
+                status=status.HTTP_409_CONFLICT,
             )
         is_non_traceable = (p.immutable_fields or {}).get('is_traceable') is False
         if 'stage_key' in request.data:
@@ -1669,6 +1924,10 @@ class FinishedProductDetailView(APIView):
                 if mutable_keys and k not in mutable_keys and norm_k not in mutable_keys and k in existing_imm and existing_imm.get(k) not in ('', None):
                     continue
                 existing_imm[k] = v
+                if not is_non_traceable and norm_k in ('physical_condition', 'test_status', 'inventory_status'):
+                    pvals = dict(p.parameter_values or {})
+                    pvals[norm_k] = v
+                    p.parameter_values = pvals
             if is_non_traceable:
                 merged_pv = dict(p.parameter_values or {})
                 for k in ('batch_lot', 'batch_number', 'po_number', 'quantity'):
@@ -1687,6 +1946,14 @@ class FinishedProductDetailView(APIView):
                 p.immutable_fields, p.parameter_values = _extract_non_traceable_values(p.immutable_fields or {}, merged_pv)
             else:
                 p.parameter_values.update(request.data['parameter_values'])
+        if not is_non_traceable and 'inspection_status' not in request.data:
+            derived_faulty, derived_reason = _derive_faulty_from_fields(p.immutable_fields, p.parameter_values)
+            if derived_faulty:
+                p.inspection_status = 'FAULTY'
+                if p.status in ('AVAILABLE', 'PENDING_INSPECTION'):
+                    p.status = 'REJECTED'
+                if not p.defect_reason:
+                    p.defect_reason = derived_reason
         p.save()
         return JsonResponse({"id": str(p.id), "message": "Updated product"})
 
@@ -2046,9 +2313,11 @@ class InspectProductView(APIView):
         if not p:
             return JsonResponse({"error": "Product not found"}, status=status.HTTP_404_NOT_FOUND)
         if not _user_can_work_in_stage(request, pu_id, p.stage_key):
+            return _workstation_forbidden_response(request, pu_id, p.stage_key)
+        if p.status == 'DROPPED':
             return JsonResponse(
-                {"error": f"You are not assigned to work in unit '{p.stage_key}'. Access is read-only."},
-                status=status.HTTP_403_FORBIDDEN,
+                {"error": "Dropped components cannot be inspected."},
+                status=status.HTTP_409_CONFLICT,
             )
 
         serialized_units = request.data.get('serialized_units')
@@ -2059,15 +2328,20 @@ class InspectProductView(APIView):
             recorded_by = 'QA Inspector'
         now_iso = timezone.now().isoformat()
 
+        is_legacy_flow = p.stage_key in ('RECEIVE', 'VERIFY', 'VERIFY_STORE', 'INSPECT')
+
         # 1. Traceable item: expanded to individual rows per unit
-        insp_stage_key = p.stage_key if p.stage_key in ['INSPECT', 'VERIFY', 'VERIFY_STORE'] else 'VERIFY'
+        insp_stage_key = p.stage_key if (not is_legacy_flow or p.stage_key in ['INSPECT', 'VERIFY', 'VERIFY_STORE']) else 'VERIFY'
         if serialized_units and isinstance(serialized_units, list) and len(serialized_units) > 0:
             created_units = []
             for u in serialized_units:
                 sn = u.get('serial_number') or f"SN-{uuid.uuid4().hex[:8].upper()}"
                 u_verdict = (u.get('inspection_status') or u.get('verdict') or 'OK').upper()
                 u_defect = u.get('defect_reason', '') if u_verdict == 'FAULTY' else ''
-                u_stage = 'SCAN' if u_verdict == 'OK' else 'VERIFY'
+                if is_legacy_flow:
+                    u_stage = 'SCAN' if u_verdict == 'OK' else 'VERIFY'
+                else:
+                    u_stage = p.stage_key
                 u_status = 'AVAILABLE' if u_verdict == 'OK' else 'REJECTED'
 
                 # Merge properties
@@ -2088,6 +2362,28 @@ class InspectProductView(APIView):
                         'recorded_by': recorded_by,
                         'recorded_at': now_iso
                     }
+
+                # When inspecting a single already-serialized unit in-place on a non-legacy stage (e.g. ITP-01.01)
+                if not is_legacy_flow and len(serialized_units) == 1 and sn == p.serial_number:
+                    p.status = u_status
+                    p.inspection_status = u_verdict
+                    p.defect_reason = u_defect
+                    p.immutable_fields = merged_props
+                    if u_params:
+                        existing_params = dict(p.parameter_values or {})
+                        existing_params.update(u_params)
+                        p.parameter_values = existing_params
+                    p.created_by = recorded_by
+                    p.save()
+                    return JsonResponse({
+                        "message": "Unit inspection recorded successfully",
+                        "units": [{
+                            "id": str(p.id),
+                            "serial_number": p.serial_number,
+                            "stage_key": p.stage_key,
+                            "status": u_verdict,
+                        }],
+                    })
 
                 unit_prod = StageFinishedProduct.objects.create(
                     production_unit=p.production_unit,
@@ -2127,10 +2423,12 @@ class InspectProductView(APIView):
         p.defect_reason = request.data.get('defect_reason', '')
         if status_val == 'FAULTY':
             p.status = 'REJECTED'
-            p.stage_key = 'VERIFY'
+            if is_legacy_flow:
+                p.stage_key = 'VERIFY'
         else:
             p.status = 'AVAILABLE'
-            p.stage_key = 'SCAN'
+            if is_legacy_flow:
+                p.stage_key = 'SCAN'
 
         if 'properties' in request.data and isinstance(request.data['properties'], dict):
             p.immutable_fields.update(request.data['properties'])
@@ -2161,13 +2459,118 @@ class InspectProductView(APIView):
             "parameter_values": p.parameter_values
         })
 
+
+class DropFaultyProductView(APIView):
+    """POST /api/v1/auth/production-units/<pu_id>/products/<product_id>/drop
+    or POST /api/v1/auth/production-units/<pu_id>/stages/<stage_key>/products/<product_id>/drop
+    Drops a faulty component in Incoming Inspection so it is removed from active inspection
+    and barred from downstream consumption, while preserving full traceability & audit trail.
+    Restricted strictly to assigned workstation users (admins cannot perform workstation actions).
+    """
+    def post(self, request, pu_id, product_id, stage_key=None):
+        with transaction.atomic():
+            p = StageFinishedProduct.objects.select_for_update().filter(
+                production_unit_id=pu_id, id=product_id
+            ).first()
+            if not p:
+                return JsonResponse({"error": "Component not found"}, status=status.HTTP_404_NOT_FOUND)
+
+            effective_stage_key = stage_key or p.stage_key
+            if not _user_can_work_in_stage(request, pu_id, effective_stage_key):
+                return _workstation_forbidden_response(request, pu_id, effective_stage_key)
+
+            stage_obj = PipelineStage.objects.filter(
+                production_unit_id=pu_id, stage_key=p.stage_key
+            ).first()
+            req_stage_obj = (
+                PipelineStage.objects.filter(production_unit_id=pu_id, stage_key=stage_key).first()
+                if stage_key and stage_key != p.stage_key
+                else stage_obj
+            )
+            if not (
+                _is_incoming_inspection_stage(stage_obj, p.stage_key)
+                or _is_incoming_inspection_stage(req_stage_obj, effective_stage_key)
+            ):
+                return JsonResponse(
+                    {"error": f"Dropping faulty components is only permitted in Incoming Inspection stages (not '{p.stage_key}')."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if p.status == 'DROPPED':
+                return JsonResponse(
+                    {"error": "This faulty component has already been dropped."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if p.status == 'CONSUMED':
+                return JsonResponse(
+                    {"error": "Consumed components cannot be dropped."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if not _is_product_faulty(p):
+                return JsonResponse(
+                    {"error": "Only faulty or rejected components can be dropped."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            actor_id, actor_name = _get_request_actor(request)
+            drop_reason = str(request.data.get('drop_reason') or request.data.get('reason') or '').strip()
+            now_iso = timezone.now().isoformat()
+
+            imm = dict(p.immutable_fields or {})
+            imm['dropped_by'] = actor_name
+            imm['dropped_by_id'] = actor_id
+            imm['dropped_at'] = now_iso
+            if drop_reason:
+                imm['drop_reason'] = drop_reason
+
+            p.status = 'DROPPED'
+            p.inspection_status = 'FAULTY'
+            if drop_reason and not p.defect_reason:
+                p.defect_reason = drop_reason
+            p.immutable_fields = imm
+            p.reserved_by = ''
+            p.reserved_by_name = ''
+            p.reserved_for_stage = ''
+            p.reserved_at = None
+            p.save(update_fields=[
+                'status', 'inspection_status', 'defect_reason', 'immutable_fields',
+                'reserved_by', 'reserved_by_name', 'reserved_for_stage', 'reserved_at',
+            ])
+
+            _log_audit(
+                actor_id or actor_name,
+                'PRODUCT_DROPPED',
+                'StageFinishedProduct',
+                p.id,
+                production_unit_id=p.production_unit_id,
+                details={
+                    'stage_key': p.stage_key,
+                    'serial_number': p.serial_number,
+                    'product_code': p.product_code,
+                    'product_name': p.product_name,
+                    'defect_reason': p.defect_reason,
+                    'drop_reason': drop_reason,
+                    'dropped_by': actor_name,
+                },
+            )
+
+        return JsonResponse({
+            "message": f"Faulty component '{p.product_name}' ({p.serial_number}) dropped from incoming inspection.",
+            "id": str(p.id),
+            "serial_number": p.serial_number,
+            "stage_key": p.stage_key,
+            "status": p.status,
+            "inspection_status": p.inspection_status,
+            "dropped_by": actor_name,
+            "dropped_at": now_iso,
+            "drop_reason": drop_reason,
+        })
+
+
 class RecordStageParametersView(APIView):
     def post(self, request, pu_id, stage_key):
         if not _user_can_work_in_stage(request, pu_id, stage_key):
-            return JsonResponse(
-                {"error": f"You are not assigned to work in unit '{stage_key}'. Access is read-only."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            return _workstation_forbidden_response(request, pu_id, stage_key)
         product_id = request.data.get('product_id')
         serial_number = request.data.get('serial_number')
         query = StageFinishedProduct.objects.filter(production_unit_id=pu_id)

@@ -4,8 +4,7 @@
  */
 
 const API_CONFIG = {
-  baseUrl: '/api/v1',
-  bypassHeader: { 'X-Bypass-Token': 'masar-dev-bypass-secret-token-2026' }
+  baseUrl: '/api/v1'
 };
 
 const AuthState = {
@@ -59,12 +58,12 @@ const AuthState = {
   }
 };
 
-/* Universal JSON fetch helper with dev bypass & JWT authentication */
+/* Universal JSON fetch helper with Bearer token authentication */
 async function apiFetch(endpoint, options = {}) {
   const url = endpoint.startsWith('http') ? endpoint : `${API_CONFIG.baseUrl}${endpoint}`;
-  
+
   const token = AuthState.getToken();
-  const authHeaders = token ? { 'Authorization': `Bearer ${token}` } : API_CONFIG.bypassHeader;
+  const authHeaders = token ? { 'Authorization': `Bearer ${token}` } : {};
 
   const headers = {
     'Accept': 'application/json',
@@ -95,17 +94,16 @@ async function apiFetch(endpoint, options = {}) {
 
 /* Card APIs */
 const CardAPI = {
-  getDashboard: (puId) => apiFetch(puId ? `/cards/dashboard?pu_id=${encodeURIComponent(puId)}` : '/cards/dashboard'),
-  getProductionStatus: () => apiFetch('/cards/production-status'),
-  getStock: () => apiFetch('/cards/stock'),
-  getProcurement: () => apiFetch('/cards/procurement'),
+  getProductionStatus: (puId) => apiFetch(puId ? `/cards/production-status?pu_id=${encodeURIComponent(puId)}` : '/cards/production-status'),
+  getStock: (puId) => apiFetch(puId ? `/cards/stock?pu_id=${encodeURIComponent(puId)}` : '/cards/stock'),
+  getProcurement: (puId) => apiFetch(puId ? `/cards/procurement?pu_id=${encodeURIComponent(puId)}` : '/cards/procurement'),
   getSettings: () => apiFetch('/cards/settings')
 };
 
 /* Production & Traceability APIs */
 const ProductionAPI = {
-  getStatus: () => apiFetch('/cards/production-status'),
-  listUnits: () => apiFetch('/production/units'),
+  getStatus: (puId) => apiFetch(puId ? `/cards/production-status?pu_id=${encodeURIComponent(puId)}` : '/cards/production-status'),
+  listUnits: (puId) => apiFetch(puId ? `/production/units?pu_id=${encodeURIComponent(puId)}` : '/production/units'),
   pairUnits: (senderId, receiverId, systemSetId) => 
     apiFetch('/production/pair', {
       method: 'POST',
@@ -131,8 +129,14 @@ const ProductionAPI = {
 
 /* Stock & Inventory APIs */
 const StockAPI = {
-  getStock: () => apiFetch('/cards/stock'),
-  listItems: (category) => apiFetch(category ? `/stock/items?category=${encodeURIComponent(category)}` : '/stock/items'),
+  getStock: (puId) => apiFetch(puId ? `/cards/stock?pu_id=${encodeURIComponent(puId)}` : '/cards/stock'),
+  listItems: (category, puId) => {
+    const params = new URLSearchParams();
+    if (category) params.set('category', category);
+    if (puId) params.set('pu_id', puId);
+    const qs = params.toString();
+    return apiFetch(qs ? `/stock/items?${qs}` : '/stock/items');
+  },
   createItem: (item) => apiFetch('/stock/items', {
     method: 'POST',
     body: item
@@ -152,8 +156,8 @@ const StockAPI = {
 
 /* Procurement APIs */
 const ProcurementAPI = {
-  getProcurement: () => apiFetch('/cards/procurement'),
-  listOrders: () => apiFetch('/procurement/orders'),
+  getProcurement: (puId) => apiFetch(puId ? `/cards/procurement?pu_id=${encodeURIComponent(puId)}` : '/cards/procurement'),
+  listOrders: (puId) => apiFetch(puId ? `/procurement/orders?pu_id=${encodeURIComponent(puId)}` : '/procurement/orders'),
   getOrder: (poId) => apiFetch(`/procurement/orders/${encodeURIComponent(poId)}`),
   createOrder: (orderData) => apiFetch('/procurement/orders', {
     method: 'POST',
@@ -237,6 +241,9 @@ const AuthAPI = {
   login: (email, password) => apiFetch('/identity/login', {
     method: 'POST',
     body: { email, password }
+  }),
+  logout: () => apiFetch('/auth/logout', {
+    method: 'POST'
   }),
   getCurrentUser: () => apiFetch('/auth/me'),
   listDedicatedProductionUnits: () => apiFetch('/auth/production-units'),
@@ -427,6 +434,17 @@ const AuthAPI = {
     method: 'POST',
     body: inspectionData
   }),
+
+  // Drop Faulty Component in Incoming Inspection
+  dropFaultyProduct: (puId, productId, dropReason = '', stageKey = '') => {
+    const endpoint = stageKey
+      ? `/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/products/${productId}/drop`
+      : `/auth/production-units/${puId}/products/${productId}/drop`;
+    return apiFetch(endpoint, {
+      method: 'POST',
+      body: { drop_reason: dropReason }
+    });
+  },
 
   // Parameter Carry-Forward Across Stages
   recordStageParameters: (puId, stageKey, recordData) => apiFetch(`/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/record-parameters`, {

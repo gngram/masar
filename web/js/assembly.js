@@ -282,8 +282,8 @@ const AssemblyPage = {
                 </button>
               ` : ''}
               <a href="stage.html?stage=${encodeURIComponent(st.stage_key)}&pu=${encodeURIComponent(this.currentPU.id)}"
-                 class="flex-1 py-1.5 px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-all text-center flex items-center justify-center space-x-1 shadow-sm">
-                <span>🔧</span><span>Operate</span>
+                 class="flex-1 py-1.5 px-2.5 ${isAdmin ? 'bg-slate-700 hover:bg-slate-800' : 'bg-emerald-600 hover:bg-emerald-700'} text-white rounded-lg text-xs font-bold transition-all text-center flex items-center justify-center space-x-1 shadow-sm">
+                <span>${isAdmin ? '📊' : '🔧'}</span><span>${isAdmin ? 'View Status' : 'Operate'}</span>
               </a>
             </div>
           </div>

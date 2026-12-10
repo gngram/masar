@@ -26,7 +26,6 @@ def run_verification():
 
         # Frontend HTML Pages
         ('/', 200, "Main Hub (index.html)"),
-        ('/dashboard', 200, "Dashboard Page"),
         ('/parts', 200, "Masar Parts & BoM Explorer"),
         ('/stock', 200, "Cleanroom Stock Page"),
         ('/production', 200, "Production Traceability Page"),
@@ -39,7 +38,6 @@ def run_verification():
         ('/build.html', 200, "Build Static HTML Page"),
 
         # Core Card Endpoints
-        ('/api/v1/cards/dashboard', 200, "Dashboard Card API"),
         ('/api/v1/cards/production-status', 200, "Production Status Card API"),
         ('/api/v1/cards/stock', 200, "Stock Card API"),
         ('/api/v1/cards/procurement', 200, "Procurement Card API"),
@@ -80,10 +78,10 @@ def run_verification():
             print(f"[FAIL] {name} ({path}) -> Got HTTP {res.status_code}, expected {expected_status}")
             failed += 1
 
-    # Test Unified Login with Admin
+    # Test Unified Login rejects invalid credentials
     print("\n--- Testing Authentication ---")
     login_res = c.post('/api/v1/identity/login', {
-        'email': 'ganga.ram@tii.ae',
+        'email': 'invalid-check@masar.local',
         'password': 'WrongPassword'
     }, content_type='application/json')
     if login_res.status_code == 401:

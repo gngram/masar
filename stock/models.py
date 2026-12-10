@@ -21,6 +21,13 @@ class StockLocation(models.Model):
 class StockItem(models.Model):
     """Cleanroom inventory and Masar Stock Item with serial tracking."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    production_unit = models.ForeignKey(
+        'identity.ProductionUnit',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='stock_items',
+    )
     part = models.ForeignKey(Part, on_delete=models.SET_NULL, null=True, blank=True, related_name='stock_items')
     item_code = models.CharField(max_length=128, unique=True)
     name = models.CharField(max_length=255)
@@ -39,6 +46,10 @@ class StockItem(models.Model):
 
     class Meta:
         db_table = 'stock_items'
+        indexes = [
+            models.Index(fields=['batch_lot_number'], name='stock_batch_lot_idx'),
+            models.Index(fields=['status'], name='stock_status_idx'),
+        ]
 
     def __str__(self):
         return f"{self.item_code} - {self.name} ({self.quantity_on_hand} {self.unit})"
@@ -54,3 +65,6 @@ class StockTracking(models.Model):
 
     class Meta:
         db_table = 'stock_tracking'
+        indexes = [
+            models.Index(fields=['stock_item', 'timestamp'], name='stock_track_item_ts_idx'),
+        ]

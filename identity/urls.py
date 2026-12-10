@@ -4,9 +4,11 @@ from identity import views
 urlpatterns = [
     # Identity & unified login
     path('identity/login', views.UnifiedLoginView.as_view(), name='identity_login'),
+    path('auth/logout', views.LogoutView.as_view(), name='auth_logout'),
     path('auth/me', views.CurrentUserView.as_view(), name='current_user_auth'),
     path('identity/me', views.CurrentUserView.as_view(), name='current_user_identity'),
     path('auth/change-password', views.ChangePasswordView.as_view(), name='change_password'),
+    path('audit/events', views.AuditEventListView.as_view(), name='audit_events'),
 
     # Registration & Invite
     path('auth/register-invite', views.RegisterInviteView.as_view(), name='register_invite'),
@@ -65,6 +67,10 @@ urlpatterns = [
 
     # Inspect action (OK vs Faulty defect recording)
     path('auth/production-units/<uuid:pu_id>/inspect/<uuid:product_id>', views.InspectProductView.as_view(), name='inspect_product'),
+
+    # Drop faulty component in Incoming Inspection
+    path('auth/production-units/<uuid:pu_id>/products/<uuid:product_id>/drop', views.DropFaultyProductView.as_view(), name='drop_faulty_product'),
+    path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/products/<uuid:product_id>/drop', views.DropFaultyProductView.as_view(), name='stage_drop_faulty_product'),
 
     # Parameter carry-forward across units
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/record-parameters', views.RecordStageParametersView.as_view(), name='stage_record_parameters'),

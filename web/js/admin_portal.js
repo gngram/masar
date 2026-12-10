@@ -47,56 +47,49 @@ const AdminPortal = {
 
     const loginSection = document.getElementById('section-login');
     const adminSection = document.getElementById('section-admin-portal');
-    const tenantSection = document.getElementById('section-tenant-hub');
+    const operatorSection = document.getElementById('section-operator-workspace');
     const puSelectionSection = document.getElementById('section-pu-selection');
-    const tenantNavBar = document.getElementById('tenant-nav-bar');
     const headerEl = document.querySelector('header');
     const footerEl = document.querySelector('footer');
-    const sidebar = document.getElementById('masar-sidebar');
 
     if (!token) {
       if (isLanding) {
         document.documentElement.classList.add('auth-guest');
         if (headerEl) headerEl.style.display = 'none';
         if (footerEl) footerEl.style.display = 'none';
-        if (sidebar) sidebar.style.display = 'none';
       }
-      if (tenantNavBar) tenantNavBar.classList.add('hidden');
       if (loginSection) loginSection.classList.remove('hidden');
       if (adminSection) adminSection.classList.add('hidden');
-      if (tenantSection) tenantSection.classList.add('hidden');
+      if (operatorSection) operatorSection.classList.add('hidden');
       if (puSelectionSection) puSelectionSection.classList.add('hidden');
-      this.updateHeaderAuthStatus(null);
+      if (window.MasarLayout) {
+        if (MasarLayout.renderTopNav) MasarLayout.renderTopNav();
+        if (MasarLayout.updateHeaderUserDisplay) MasarLayout.updateHeaderUserDisplay();
+      }
       return;
     }
 
-    // Authenticated state: restore normal header, footer, and sidebar
+    // Authenticated state: restore header and footer
     document.documentElement.classList.remove('auth-guest');
     if (headerEl) headerEl.style.display = '';
     if (footerEl) footerEl.style.display = '';
-    if (sidebar) sidebar.style.display = '';
 
-    if (window.MasarLayout && !document.getElementById('masar-sidebar')) {
-      MasarLayout.injectSidebar();
-      MasarLayout.injectCustomizerModal();
-      MasarLayout.loadCustomization();
+    if (window.MasarLayout) {
+      MasarLayout.enhanceSiteHeader();
+      MasarLayout.injectUserProfileModal();
+      MasarLayout.injectChangePasswordModal();
+      MasarLayout.renderTopNav();
+      MasarLayout.updateHeaderUserDisplay();
+      MasarLayout.initEvenColumnObserver();
       MasarLayout.loadProductionUnits();
-    }
-
-    if (tenantNavBar) {
-      tenantNavBar.classList.remove('hidden');
     }
 
     if (loginSection) loginSection.classList.add('hidden');
 
-    const urlParams = new URLSearchParams(window.location.search);
-    const viewParam = urlParams.get('view');
-
-    if (isServerAdmin && viewParam !== 'hub') {
+    if (isServerAdmin) {
       if (adminSection) adminSection.classList.remove('hidden');
-      if (tenantSection) tenantSection.classList.add('hidden');
+      if (operatorSection) operatorSection.classList.add('hidden');
       if (puSelectionSection) puSelectionSection.classList.add('hidden');
-      this.updateHeaderAuthStatus('admin');
 
       if (!this.selectedPU) {
         this.selectedPU = this._getStoredPU();
@@ -108,86 +101,21 @@ const AdminPortal = {
         this.loadPUUsers(this.selectedPU);
       }
     } else {
-      if (!isServerAdmin && typeof AuthState !== 'undefined' && AuthState.refreshUser) {
+      if (typeof AuthState !== 'undefined' && AuthState.refreshUser) {
         const refreshed = await AuthState.refreshUser();
         if (!refreshed) {
           if (loginSection) loginSection.classList.remove('hidden');
           if (adminSection) adminSection.classList.add('hidden');
-          if (tenantSection) tenantSection.classList.add('hidden');
+          if (operatorSection) operatorSection.classList.add('hidden');
           if (puSelectionSection) puSelectionSection.classList.add('hidden');
-          this.updateHeaderAuthStatus(null);
           return;
+        }
+        if (window.MasarLayout && MasarLayout.updateHeaderUserDisplay) {
+          MasarLayout.updateHeaderUserDisplay();
         }
       }
       if (adminSection) adminSection.classList.add('hidden');
-      this.updateHeaderAuthStatus(isServerAdmin ? 'admin-hub' : 'tenant');
-      this.loadTenantPUsAndGovernance();
-    }
-  },
-
-  updateHeaderAuthStatus: function(mode) {
-    const user = AuthState.getUser();
-    const userDisplay = document.getElementById('header-user-display');
-    const authStatusBadge = document.getElementById('header-auth-badge');
-    const signOutBtn = document.getElementById('header-signout-btn');
-    const puSwitcher = document.getElementById('header-pu-switcher');
-
-    if (!mode) {
-      if (userDisplay) userDisplay.innerHTML = `<span class="text-gray-400">Not Signed In</span>`;
-      if (authStatusBadge) authStatusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span><span>Authentication Required</span>`;
-      if (signOutBtn) signOutBtn.classList.add('hidden');
-      if (puSwitcher) puSwitcher.classList.add('hidden');
-      return;
-    }
-
-    if (signOutBtn) signOutBtn.classList.remove('hidden');
-
-    if (mode === 'admin') {
-      if (puSwitcher) puSwitcher.classList.add('hidden');
-      if (userDisplay) {
-        userDisplay.innerHTML = `Admin: <strong class="text-indigo-300">${user ? user.full_name || user.email : 'Server Admin'}</strong> <a href="index.html?view=hub" class="ml-2 text-[10px] px-2 py-0.5 rounded bg-indigo-900/60 text-indigo-300 border border-indigo-700 hover:bg-indigo-800 transition-colors">🏭 View Hub</a>`;
-      }
-      if (authStatusBadge) {
-        authStatusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-indigo-400 animate-pulse"></span><span>Control Plane: <strong class="text-indigo-200">Masar Admin</strong></span>`;
-      }
-      const customizationCard = document.getElementById('hub-customization-card');
-      const customizeBtn = document.getElementById('hub-customize-view-btn');
-      if (customizationCard) customizationCard.style.display = '';
-      if (customizeBtn) customizeBtn.style.display = '';
-      document.querySelectorAll('a[href="settings.html"]').forEach(a => a.style.display = '');
-    } else if (mode === 'admin-hub') {
-      if (puSwitcher) puSwitcher.classList.remove('hidden');
-      if (userDisplay) {
-        userDisplay.innerHTML = `Admin: <strong class="text-indigo-300">${user ? user.full_name || user.email : 'Server Admin'}</strong> <a href="index.html?view=admin" class="ml-2 text-[10px] px-2 py-0.5 rounded bg-gray-800 text-gray-300 border border-gray-600 hover:bg-gray-700 transition-colors">🛡️ Admin Console</a>`;
-      }
-      if (authStatusBadge) {
-        authStatusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span><span>Workspace: <strong class="text-emerald-300">Manufacturing Hub</strong></span>`;
-      }
-      const customizationCard = document.getElementById('hub-customization-card');
-      const customizeBtn = document.getElementById('hub-customize-view-btn');
-      if (customizationCard) customizationCard.style.display = '';
-      if (customizeBtn) customizeBtn.style.display = '';
-      document.querySelectorAll('a[href="settings.html"]').forEach(a => a.style.display = '');
-    } else {
-      if (userDisplay) {
-        let roleDisplay = '';
-        if (user && user.roles && user.roles.length > 0) {
-          const rawRole = typeof user.roles[0] === 'string' ? user.roles[0] : (user.roles[0].role || '');
-          const unit = rawRole.includes(':') ? rawRole.split(':').slice(1).join(':').toLowerCase() : rawRole.toLowerCase();
-          const count = user.roles.length;
-          roleDisplay = count > 1 ? `(${unit} +${count - 1})` : `(${unit})`;
-        }
-        userDisplay.innerHTML = `User: <strong class="text-white">${user ? user.full_name || user.email : 'Operator'}</strong> ${roleDisplay ? `<span class="text-gray-400 font-mono text-[11px]">${roleDisplay}</span>` : ''}`;
-      }
-      if (authStatusBadge) {
-        authStatusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span><span>Operator Mode: <strong class="text-emerald-300">Active</strong></span>`;
-      }
-      // Hide Masar Customization Card & Customize View Button for non-admin
-      const customizationCard = document.getElementById('hub-customization-card');
-      const customizeBtn = document.getElementById('hub-customize-view-btn');
-      if (customizationCard) customizationCard.style.display = 'none';
-      if (customizeBtn) customizeBtn.style.display = 'none';
-      document.querySelectorAll('a[href="settings.html"]').forEach(a => a.style.display = 'none');
+      this.loadOperatorWorkspace();
     }
   },
 
@@ -365,6 +293,9 @@ const AdminPortal = {
   },
 
   signOut: function() {
+    if (typeof AuthAPI !== 'undefined' && AuthAPI.logout && AuthState.getToken()) {
+      AuthAPI.logout().catch(() => {});
+    }
     AuthState.clearSession();
     this.selectedPU = null;
     this.myProductionUnits = [];
@@ -375,8 +306,6 @@ const AdminPortal = {
     if (headerEl) headerEl.style.display = 'none';
     const footerEl = document.querySelector('footer');
     if (footerEl) footerEl.style.display = 'none';
-    const sidebar = document.getElementById('masar-sidebar');
-    if (sidebar) sidebar.style.display = 'none';
     showToast('Signed out of session', 'info');
     this.render();
   },
@@ -386,12 +315,11 @@ const AdminPortal = {
    * ------------------------------------------------------------- */
   myProductionUnits: [],
 
-  loadTenantPUsAndGovernance: async function() {
+  loadOperatorWorkspace: async function() {
     try {
       const resp = await AuthAPI.getMyProductionUnits();
       this.myProductionUnits = Array.isArray(resp) ? resp : (resp.production_units || resp.business_units || resp.data || []);
 
-      // Fallback: If empty, extract PUs from user roles
       if (this.myProductionUnits.length === 0) {
         const user = AuthState.getUser();
         if (user && user.roles && user.roles.length > 0) {
@@ -407,15 +335,10 @@ const AdminPortal = {
         }
       }
 
-      const puSwitcher = document.getElementById('header-pu-switcher');
-      const puSelect = document.getElementById('header-pu-select');
       const puSelectionSection = document.getElementById('section-pu-selection');
-      const tenantSection = document.getElementById('section-tenant-hub');
+      const operatorSection = document.getElementById('section-operator-workspace');
 
       if (this.myProductionUnits.length > 1) {
-        if (puSwitcher) puSwitcher.classList.remove('hidden');
-
-        // Check if user has already selected a specific PU in this active view session
         let activePUId = sessionStorage.getItem('masar_active_tenant_pu_id');
         if (!activePUId) {
           const user = AuthState.getUser();
@@ -430,85 +353,72 @@ const AdminPortal = {
         const exists = this.myProductionUnits.find(p => p.id === activePUId);
 
         if (!exists) {
-          // Show PU selection cards view (One card for each PU)
-          if (tenantSection) tenantSection.classList.add('hidden');
+          if (operatorSection) operatorSection.classList.add('hidden');
           if (puSelectionSection) puSelectionSection.classList.remove('hidden');
           this.renderPUSelectionCards();
           return;
         }
 
-        // Active PU is selected
-        if (puSelect) {
-          puSelect.innerHTML = this.myProductionUnits.map(p => `
-            <option value="${p.id}" ${p.id === activePUId ? 'selected' : ''}>${p.code} - ${p.name}</option>
-          `).join('');
-        }
-
         if (puSelectionSection) puSelectionSection.classList.add('hidden');
-        if (tenantSection) tenantSection.classList.remove('hidden');
+        if (operatorSection) operatorSection.classList.remove('hidden');
 
         const breadcrumbSep = document.getElementById('tenant-breadcrumb-pu-sep');
         const breadcrumbLink = document.getElementById('tenant-breadcrumb-pu-link');
+        const breadcrumbActive = document.getElementById('tenant-breadcrumb-active-pu');
         if (breadcrumbSep) breadcrumbSep.classList.remove('hidden');
         if (breadcrumbLink) breadcrumbLink.classList.remove('hidden');
+        if (breadcrumbActive && exists) breadcrumbActive.textContent = `${exists.code} - ${exists.name}`;
 
-        await this.renderTenantPUGovernance();
-        if (typeof window.loadAllCards === 'function') {
-          window.loadAllCards();
-        }
+        await this.renderAssignedWorkstations();
       } else if (this.myProductionUnits.length === 1) {
-        // Directly jump to the PU page
         const singlePU = this.myProductionUnits[0];
         sessionStorage.setItem('masar_active_tenant_pu_id', singlePU.id);
 
-        if (puSelect) {
-          puSelect.innerHTML = `<option value="${singlePU.id}" selected>${singlePU.code} - ${singlePU.name}</option>`;
-        }
-        if (puSwitcher) puSwitcher.classList.remove('hidden');
-
         if (puSelectionSection) puSelectionSection.classList.add('hidden');
-        if (tenantSection) tenantSection.classList.remove('hidden');
+        if (operatorSection) operatorSection.classList.remove('hidden');
 
         const breadcrumbSep = document.getElementById('tenant-breadcrumb-pu-sep');
         const breadcrumbLink = document.getElementById('tenant-breadcrumb-pu-link');
+        const breadcrumbActive = document.getElementById('tenant-breadcrumb-active-pu');
         if (breadcrumbSep) breadcrumbSep.classList.add('hidden');
         if (breadcrumbLink) breadcrumbLink.classList.add('hidden');
+        if (breadcrumbActive) breadcrumbActive.textContent = `${singlePU.code} - ${singlePU.name}`;
 
-        await this.renderTenantPUGovernance();
-        if (typeof window.loadAllCards === 'function') {
-          window.loadAllCards();
-        }
+        await this.renderAssignedWorkstations();
       } else {
-        if (puSwitcher) puSwitcher.classList.add('hidden');
         if (puSelectionSection) puSelectionSection.classList.add('hidden');
-        if (tenantSection) tenantSection.classList.remove('hidden');
-        await this.renderTenantPUGovernance();
-        if (typeof window.loadAllCards === 'function') {
-          window.loadAllCards();
-        }
+        if (operatorSection) operatorSection.classList.remove('hidden');
+        await this.renderAssignedWorkstations();
       }
     } catch (err) {
-      console.warn('Failed to load user production units:', err);
-      await this.renderTenantPUGovernance();
-      if (typeof window.loadAllCards === 'function') {
-        window.loadAllCards();
-      }
+      console.warn('Failed to load operator workspace:', err);
+      await this.renderAssignedWorkstations();
     }
   },
 
   showPUSelection: function() {
     sessionStorage.removeItem('masar_active_tenant_pu_id');
     const puSelectionSection = document.getElementById('section-pu-selection');
-    const tenantSection = document.getElementById('section-tenant-hub');
+    const operatorSection = document.getElementById('section-operator-workspace');
     const adminSection = document.getElementById('section-admin-portal');
     if (adminSection) adminSection.classList.add('hidden');
-    if (tenantSection) tenantSection.classList.add('hidden');
+    if (operatorSection) operatorSection.classList.add('hidden');
     if (puSelectionSection) puSelectionSection.classList.remove('hidden');
     this.renderPUSelectionCards();
   },
 
   openProductionUnitWorkspace: function(puId) {
     this.switchProductionUnit(puId);
+  },
+
+  setActivePUContext: function(puId) {
+    if (!puId) return;
+    sessionStorage.setItem('masar_active_tenant_pu_id', puId);
+    const list = (this.productionUnits || []).concat(this.myProductionUnits || []);
+    const found = list.find(p => String(p.id) === String(puId));
+    if (found && found.name) {
+      sessionStorage.setItem('masar_active_pu_name', found.name);
+    }
   },
 
   renderPUSelectionCards: function() {
@@ -560,7 +470,7 @@ const AdminPortal = {
             <div class="mt-5 pt-4 border-t border-gray-100 flex items-center justify-between text-xs text-gray-600">
               <div class="flex items-center space-x-1.5">
                 <span>🏭</span>
-                <span class="font-medium">${pu.user_count || 1} Enrolled ${pu.user_count === 1 ? 'User' : 'Users'}</span>
+                <span class="font-medium">${pu.user_count ?? 0} Enrolled ${(pu.user_count ?? 0) === 1 ? 'User' : 'Users'}</span>
               </div>
               <div class="flex items-center space-x-1.5 text-emerald-600 font-bold">
                 <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
@@ -569,14 +479,15 @@ const AdminPortal = {
             </div>
           </div>
 
-          <div class="mt-6 pt-4 border-t border-gray-100 flex items-center gap-2">
+          <div class="mt-6 pt-4 border-t border-gray-100 flex flex-wrap items-center gap-2">
             <button onclick="AdminPortal.openProductionUnitWorkspace('${pu.id}')"
                     class="flex-1 py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all flex items-center justify-center space-x-1.5 group-hover:shadow">
               <span>Open Workspace</span>
               <span class="transform group-hover:translate-x-1 transition-transform">→</span>
             </button>
             <a href="settings.html?pu=${encodeURIComponent(pu.id)}"
-               class="py-2.5 px-3.5 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition-all flex items-center justify-center space-x-1 shadow-sm"
+               onclick="AdminPortal.setActivePUContext('${pu.id}')"
+               class="py-2.5 px-3 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition-all flex items-center justify-center space-x-1 shadow-sm"
                title="Customize BoM components and units for ${pu.name}">
               <span>⚙️</span><span>Customize</span>
             </a>
@@ -588,19 +499,15 @@ const AdminPortal = {
 
   switchProductionUnit: function(puId) {
     sessionStorage.setItem('masar_active_tenant_pu_id', puId);
-    const puSelect = document.getElementById('header-pu-select');
-    if (puSelect && puSelect.value !== puId) {
-      puSelect.value = puId;
-    }
     const found = this.myProductionUnits.find(p => p.id === puId);
     if (found) {
       showToast(`Switched active line to ${found.name}`, 'info');
     }
 
     const puSelectionSection = document.getElementById('section-pu-selection');
-    const tenantSection = document.getElementById('section-tenant-hub');
+    const operatorSection = document.getElementById('section-operator-workspace');
     if (puSelectionSection) puSelectionSection.classList.add('hidden');
-    if (tenantSection) tenantSection.classList.remove('hidden');
+    if (operatorSection) operatorSection.classList.remove('hidden');
 
     const breadcrumbSep = document.getElementById('tenant-breadcrumb-pu-sep');
     const breadcrumbLink = document.getElementById('tenant-breadcrumb-pu-link');
@@ -618,10 +525,7 @@ const AdminPortal = {
       breadcrumbActive.textContent = `${found.code} - ${found.name}`;
     }
 
-    this.renderTenantPUGovernance();
-    if (typeof window.loadAllCards === 'function') {
-      window.loadAllCards();
-    }
+    this.renderAssignedWorkstations();
   },
 
   getActiveTenantPU: function() {
@@ -631,66 +535,152 @@ const AdminPortal = {
     return found || this.myProductionUnits[0];
   },
 
-  renderTenantPUGovernance: async function() {
+  renderAssignedWorkstations: async function() {
+    const container = document.getElementById('section-my-assigned-workstations');
+    if (!container) return;
+
+    const user = typeof AuthState !== 'undefined' ? AuthState.getUser() : null;
     const activePU = this.getActiveTenantPU();
-    const adminCard = document.getElementById('hub-admin-card');
-    const container = document.getElementById('tenant-pu-governance-container');
-
-    // Clean up container if present in DOM so no admin options are displayed on this page
-    if (container) {
-      container.innerHTML = '';
-      container.classList.add('hidden');
-    }
-
-    if (!activePU) {
-      if (adminCard) adminCard.classList.add('hidden');
-      return;
-    }
-
-    const isServerAdmin = AuthState.isServerAdmin();
-
-    // Update breadcrumb active PU title
-    const breadcrumbActive = document.getElementById('tenant-breadcrumb-active-pu');
-    if (breadcrumbActive && activePU) {
-      breadcrumbActive.textContent = `${activePU.code} - ${activePU.name}`;
-    }
-
-    if (!isServerAdmin) {
-      if (adminCard) adminCard.classList.add('hidden');
-      return;
-    }
-
-    // Configure Admin Authority card for Server Admin
-    if (adminCard) {
-      adminCard.classList.remove('hidden');
-      const targetUrl = `pipeline.html?pu=${encodeURIComponent(activePU.id)}`;
-      adminCard.href = targetUrl;
-      adminCard.onclick = (e) => {
-        e.preventDefault();
-        window.location.href = targetUrl;
-      };
-    }
-
-    const custBtn = document.getElementById('hub-customize-pu-btn');
-    if (custBtn && activePU) {
-      custBtn.href = `settings.html?pu=${encodeURIComponent(activePU.id)}`;
-    }
+    const activePUId = (activePU && activePU.id) || sessionStorage.getItem('masar_active_tenant_pu_id') || '';
 
     try {
-      const [usersResp, stagesResp] = await Promise.all([
-        AuthAPI.listPUUsers(activePU.id).catch(() => ({ users: [] })),
-        AuthAPI.listPipelineStages(activePU.id).catch(() => ({ stages: [] }))
-      ]);
+      const prodRes = await ProductionAPI.getStatus(activePUId).catch(() => null);
+      let stages = ((prodRes && prodRes.data && prodRes.data.unit_availability) || []).map(s => ({
+        stage_key: s.stage_key,
+        name: s.name,
+        sequence_num: s.sequence_num,
+        parent_stage_key: s.parent_stage_key || '',
+        wip_units_count: s.reserved_count || 0,
+        completed_units_count: s.available_count || 0,
+        faulty_count: s.faulty_count || 0,
+        health_status: (s.faulty_count || 0) > 0 ? 'QUARANTINE_ALERT' : 'NOMINAL'
+      }));
 
-      const users = usersResp.users || [];
-      const stages = stagesResp.stages || [];
+      if (stages.length === 0 && activePUId && typeof AuthAPI !== 'undefined' && AuthAPI.listPipelineStages) {
+        const stageResp = await AuthAPI.listPipelineStages(activePUId).catch(() => ({ stages: [] }));
+        stages = (stageResp && stageResp.stages || []).map(s => ({
+          stage_key: s.stage_key,
+          name: s.name,
+          sequence_num: s.sequence_num,
+          parent_stage_key: s.parent_stage_key || '',
+          wip_units_count: 0,
+          completed_units_count: 0,
+          faulty_count: 0,
+          health_status: 'NOMINAL'
+        }));
+      }
 
-      const stagesCountEl = document.getElementById('hub-admin-stages-count');
-      const usersCountEl = document.getElementById('hub-admin-users-count');
-      if (stagesCountEl) stagesCountEl.textContent = `${stages.length} Stages`;
-      if (usersCountEl) usersCountEl.textContent = `${users.length} Members`;
+      const rawRoles = (user && user.roles) || [];
+      const activePUIdNorm = String(activePUId || '').toLowerCase().trim();
+      let relevantRoles = rawRoles.filter(r => {
+        if (!r) return false;
+        const rPuId = typeof r === 'object' ? String(r.production_unit_id || '').toLowerCase().trim() : '';
+        return !rPuId || !activePUIdNorm || rPuId === activePUIdNorm;
+      });
+      if (relevantRoles.length === 0 && rawRoles.length > 0) relevantRoles = rawRoles;
+      const roleStrings = relevantRoles.map(r => (typeof r === 'string' ? r : (r.role || '')));
+
+      const parentStageKeys = new Set(stages.map(s => (s.parent_stage_key || '').trim()).filter(Boolean));
+      const executableStages = stages.filter(st => !parentStageKeys.has(st.stage_key));
+
+      const isAssignedToStage = (stage) => {
+        const stageKeyUpper = (stage.stage_key || '').toUpperCase();
+        const parentKeyUpper = (stage.parent_stage_key || '').toUpperCase();
+        const normStageKey = stageKeyUpper.replace(/_/g, '-');
+        const normParentKey = parentKeyUpper.replace(/_/g, '-');
+
+        for (const r of roleStrings) {
+          if (!r) continue;
+          const rUpper = r.toUpperCase();
+          const unitPart = r.includes(':') ? r.split(':').slice(1).join(':').toUpperCase() : rUpper;
+          const normUnitPart = unitPart.replace(/_/g, '-');
+
+          if (unitPart === stageKeyUpper || normUnitPart === normStageKey ||
+              unitPart.endsWith('.' + stageKeyUpper) || normUnitPart.endsWith('.' + normStageKey) ||
+              (parentKeyUpper && (unitPart === `${parentKeyUpper}.${stageKeyUpper}` || normUnitPart === `${normParentKey}.${normStageKey}`))) {
+            return true;
+          }
+          if (parentKeyUpper && (unitPart === parentKeyUpper || normUnitPart === normParentKey ||
+              unitPart.endsWith('.' + parentKeyUpper) || normUnitPart.endsWith('.' + normParentKey))) {
+            return true;
+          }
+          if (rUpper.includes(`:${stageKeyUpper}`) || rUpper.replace(/_/g, '-').includes(`:${normStageKey}`) ||
+              (parentKeyUpper && (rUpper.includes(`:${parentKeyUpper}`) || rUpper.replace(/_/g, '-').includes(`:${normParentKey}`)))) {
+            return true;
+          }
+          if (r.includes(':')) continue;
+          const rLower = r.toLowerCase();
+          if (rLower === 'operator' || rLower === 'cleanroom operator' || rLower === 'line operator') {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      const assignedStages = executableStages.filter(isAssignedToStage);
+
+      if (assignedStages.length === 0) {
+        container.innerHTML = `
+          <div class="masar-page-banner-dark bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border border-indigo-900/60 rounded-xl p-6 text-white shadow-lg">
+            <div class="py-6 text-center">
+              <div class="text-3xl mb-2">📋</div>
+              <h3 class="text-sm font-bold text-white">No Pipeline Workstations Assigned</h3>
+              <p class="text-xs text-indigo-200/80 mt-1 max-w-md mx-auto">
+                You are not currently assigned to any operational workstations. Please contact your administrator.
+              </p>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = `
+        <div class="space-y-6">
+          <div class="masar-page-banner-dark bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border border-indigo-900/60 rounded-xl p-5 text-white shadow-lg flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 class="text-lg font-bold text-white tracking-tight">My Assigned Workstations</h2>
+              <p class="text-xs text-sky-100/80 mt-0.5">${assignedStages.length} Assigned ${assignedStages.length === 1 ? 'Workstation' : 'Workstations'}</p>
+            </div>
+          </div>
+
+          <div class="masar-card-grid grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+            ${assignedStages.map(st => {
+              const unitCode = st.parent_stage_key ? `${st.parent_stage_key.toLowerCase()}.${st.stage_key.toLowerCase()}` : st.stage_key.toLowerCase();
+              const consoleUrl = `stage.html?stage=${encodeURIComponent(st.stage_key)}&pu=${encodeURIComponent(activePUId)}`;
+              return `
+                <div class="group bg-white border border-gray-200 rounded-xl p-5 shadow-sm transition-all flex flex-col justify-between">
+                  <div>
+                    <span class="px-2 py-0.5 bg-indigo-50 text-indigo-800 border border-indigo-200 rounded text-[10px] font-mono font-bold">
+                      📍 ${this._escapeAttr(unitCode)}
+                    </span>
+                    <h3 class="text-sm font-bold text-gray-900 mt-2.5 truncate" title="${this._escapeAttr(st.name)}">${this._escapeAttr(st.name)}</h3>
+                    <div class="grid grid-cols-3 gap-2 p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-center my-4">
+                      <div>
+                        <span class="text-[10px] text-gray-500 block uppercase font-bold">WIP</span>
+                        <span class="text-sm font-bold text-amber-600">${st.wip_units_count || 0}</span>
+                      </div>
+                      <div>
+                        <span class="text-[10px] text-gray-500 block uppercase font-bold">Done</span>
+                        <span class="text-sm font-bold text-emerald-600">${st.completed_units_count || 0}</span>
+                      </div>
+                      <div>
+                        <span class="text-[10px] text-gray-500 block uppercase font-bold">Faulty</span>
+                        <span class="text-sm font-bold text-rose-600">${st.faulty_count || 0}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <a href="${consoleUrl}"
+                     class="w-full py-2 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold text-center transition-all flex items-center justify-center space-x-1.5 shadow-xs">
+                    <span>⚡</span><span>Enter Workstation</span><span>→</span>
+                  </a>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
     } catch (err) {
-      console.warn('Failed to load PU Admin card metrics:', err);
+      console.error('Error rendering assigned workstations:', err);
     }
   },
 
@@ -743,7 +733,7 @@ const AdminPortal = {
                   <!-- User Count Badge, Edit and Delete Buttons -->
                   <div class="flex items-center space-x-1.5">
                     <span class="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      👥 ${pu.user_count || 0} ${pu.user_count === 1 ? 'User' : 'Users'}
+                      👥 ${pu.user_count ?? 0} ${(pu.user_count ?? 0) === 1 ? 'User' : 'Users'}
                     </span>
                     <button type="button"
                             onclick="event.stopPropagation(); AdminPortal.openEditPUModal('${pu.id}')"
@@ -769,19 +759,21 @@ const AdminPortal = {
               </div>
 
               <!-- Actions on Card -->
-              <div class="mt-6 pt-4 border-t border-gray-100 flex items-center justify-between gap-1.5 text-xs">
-                <a href="pipeline.html?pu=${encodeURIComponent(pu.id)}" 
-                   class="flex-1 py-2 px-2 bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white rounded-lg font-bold transition-all text-center flex items-center justify-center space-x-1"
+              <div class="mt-6 pt-4 border-t border-gray-100 grid grid-cols-3 gap-1.5 text-xs">
+                <a href="pipeline.html?pu=${encodeURIComponent(pu.id)}"
+                   onclick="AdminPortal.setActivePUContext('${pu.id}')"
+                   class="py-2 px-2 bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white rounded-lg font-bold transition-all text-center flex items-center justify-center space-x-1"
                    title="View Traceability Chain">
                   <span>⚡</span><span>Trace</span>
                 </a>
                 <a href="settings.html?pu=${encodeURIComponent(pu.id)}"
-                   class="flex-1 py-2 px-2 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 text-slate-700 border border-slate-200 rounded-lg font-bold transition-all text-center flex items-center justify-center space-x-1"
+                   onclick="AdminPortal.setActivePUContext('${pu.id}')"
+                   class="py-2 px-2 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 text-slate-700 border border-slate-200 rounded-lg font-bold transition-all text-center flex items-center justify-center space-x-1"
                    title="Customize BoM components and units">
                   <span>⚙️</span><span>Customize</span>
                 </a>
                 <button onclick="AdminPortal.selectPU('${pu.id}')"
-                        class="flex-1 py-2 px-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold transition-all flex items-center justify-center space-x-1"
+                        class="py-2 px-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold transition-all flex items-center justify-center space-x-1"
                         title="Manage Team">
                   <span>👥</span><span>Team</span>
                 </button>
@@ -794,7 +786,7 @@ const AdminPortal = {
       container.innerHTML = `
         <div class="space-y-6">
           <!-- Top Bar: Action Buttons & PU Header -->
-          <div class="bg-white border border-gray-200 rounded-xl p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
+          <div class="masar-page-banner bg-white border border-gray-200 rounded-xl p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
             <div class="flex items-center space-x-4">
               <!-- Plus Sign at Top Left Corner to Add PU -->
               <button onclick="AdminPortal.openAddPUModal()" 
@@ -823,7 +815,7 @@ const AdminPortal = {
           </div>
 
           <!-- Production Units Cards Grid -->
-          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
             ${cardsHtml}
           </div>
         </div>
@@ -838,6 +830,15 @@ const AdminPortal = {
         </div>
       `;
     }
+  },
+
+  _escapeAttr: function(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   },
 
   selectPU: function(id) {
@@ -907,11 +908,6 @@ const AdminPortal = {
             <td colspan="5" class="py-12 text-center text-xs text-gray-400">
               <div class="text-2xl mb-2">👥</div>
               <p class="font-bold text-gray-700">No team members currently enrolled in this production unit.</p>
-              <p class="mt-1 text-gray-500">Invite new cleanroom personnel and assign their operational unit roles.</p>
-              <button onclick="AdminPortal.openInvitePUUserModal()"
-                      class="mt-4 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold inline-flex items-center space-x-1.5 shadow-sm transition-all">
-                <span>+</span><span>Invite Team Member</span>
-              </button>
             </td>
           </tr>
         `;
@@ -1005,88 +1001,39 @@ const AdminPortal = {
         }).join('');
       }
 
+      const headerTooltip = this._escapeAttr(
+        pu.description
+          ? `${pu.description} — Facility Team & Member Units (${users.length} ${users.length === 1 ? 'Member' : 'Members'})`
+          : `Facility Team & Member Units (${users.length} ${users.length === 1 ? 'Member' : 'Members'})`
+      );
+
       container.innerHTML = `
         <div class="space-y-6">
-          <!-- Top Bar: PU Header & Quick Links -->
-          <div class="bg-white border border-gray-200 rounded-xl p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <div class="flex items-center space-x-2">
-                <span class="font-mono text-xs font-bold bg-slate-900 text-emerald-300 px-2 py-0.5 rounded">${pu.code}</span>
-                <h1 class="text-base font-bold text-gray-900">${pu.name} — Team Management</h1>
-              </div>
-              <p class="text-[11px] text-gray-500 mt-0.5">Facility Team & Member Units · ${users.length} ${users.length === 1 ? 'Member' : 'Members'}</p>
+          <!-- Top Bar: PU Header & Back Navigation -->
+          <div title="${headerTooltip}" class="masar-page-banner bg-white border border-gray-200 rounded-xl p-5 shadow-sm flex flex-wrap items-center justify-between gap-4 cursor-help">
+            <div class="flex items-center space-x-2">
+              <span class="font-mono text-xs font-bold bg-slate-900 text-emerald-300 px-2 py-0.5 rounded">${this._escapeAttr(pu.code)}</span>
+              <h1 class="text-base font-bold text-gray-900">${this._escapeAttr(pu.name)} — Team Management</h1>
             </div>
 
             <div class="flex items-center space-x-2">
-              <button type="button" onclick="AdminPortal.openEditPUModal('${pu.id}')" class="px-3 py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded text-xs font-bold flex items-center space-x-1 shadow-sm transition-all" title="Edit Production Unit Name or ID">
-                <span>✏️</span><span>Edit Unit</span>
-              </button>
-              <a href="settings.html?pu=${encodeURIComponent(pu.id)}" class="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded text-xs font-bold flex items-center space-x-1.5 shadow-sm transition-all" title="Customize BoM components and units">
-                <span>⚙️</span><span>Customize BoM & Units</span>
-              </a>
-              <button onclick="AdminPortal.openInvitePUUserModal()" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold flex items-center space-x-1.5 shadow-sm transition-all">
-                <span>+</span><span>Invite Team Member</span>
-              </button>
-              <a href="pipeline.html?pu=${encodeURIComponent(pu.id)}" class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-xs font-bold flex items-center space-x-1.5 shadow-sm transition-all">
-                <span>⚡</span><span>Traceability Chain</span>
-              </a>
               <button onclick="AdminPortal.loadProductionUnits()" class="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded text-gray-700 text-xs font-semibold flex items-center space-x-1">
                 <span>←</span><span>Back to Production Units</span>
               </button>
             </div>
           </div>
 
-          <!-- Server Admin Policy Banner -->
-          <div class="bg-indigo-50/70 border border-indigo-200 rounded-xl p-4 text-xs text-indigo-950 flex items-start space-x-3">
-            <span class="text-base leading-none mt-0.5">ℹ️</span>
-            <div>
-              <strong class="font-bold">Server Administrator Global Governance:</strong>
-              <span class="text-indigo-800">
-                As global server administrator, you configure products and their properties, define stage Bill of Materials (BoM), and assign cleanroom personnel to authorized operational units.
-              </span>
-            </div>
-          </div>
-
-          <!-- Production Unit BoM Components, Properties & Units Configuration Hub -->
-          <div class="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border border-slate-800 rounded-2xl p-5 text-white shadow-md">
-            <div class="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <div class="flex items-center space-x-2.5">
-                  <span class="text-xl">⚙️</span>
-                  <h3 class="text-sm font-extrabold text-white">Production Unit Customization &amp; Bill of Materials</h3>
-                  <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-500/30 text-indigo-200 border border-indigo-400/30 font-mono">${pu.name}</span>
-                </div>
-                <p class="text-xs text-slate-300 mt-1.5 max-w-2xl leading-relaxed">
-                  Define BoM components and trackable properties for this facility. Customize the 7 default operational units (<span class="text-emerald-300 font-semibold">Receive, Verify, Scan, Build, Test, Package, Release</span>) with custom inputs, outputs, and parameters.
-                </p>
-              </div>
-
-              <div class="flex flex-wrap items-center gap-2">
-                <a href="settings.html?pu=${encodeURIComponent(pu.id)}&tab=bom" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-sm transition-all" title="Define BoM Components for ${pu.name}">
-                  <span>🧩</span><span>Define BoM Components</span>
-                </a>
-                <a href="settings.html?pu=${encodeURIComponent(pu.id)}&tab=bom" class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-indigo-200 border border-indigo-400/30 rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-sm transition-all" title="Define Component Properties for ${pu.name}">
-                  <span>🏷️</span><span>Define Properties</span>
-                </a>
-                <a href="settings.html?pu=${encodeURIComponent(pu.id)}&tab=stages" class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-sm transition-all" title="Customize Operational Units">
-                  <span>🏭</span><span>Customize Units</span>
-                </a>
-              </div>
-            </div>
-          </div>
-
           <div class="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
-            <div class="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
+            <div title="Add new team members and manage assigned operational pipeline units" class="px-6 py-4 border-b border-gray-200 flex items-center justify-between cursor-help">
               <div>
                 <h3 class="text-xs font-extrabold uppercase tracking-wider text-gray-700">Team Members & Assigned Units</h3>
-                <p class="text-[11px] text-gray-400">Invite new team members and manage assigned operational pipeline units</p>
               </div>
               <div class="flex items-center space-x-2">
                 <span class="text-xs font-semibold text-gray-600 bg-gray-100 px-2.5 py-1 rounded-full">
                   ${users.length} ${users.length === 1 ? 'Member' : 'Members'}
                 </span>
-                <button onclick="AdminPortal.openInvitePUUserModal()" class="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold flex items-center space-x-1 shadow-sm transition-all">
-                  <span>+</span><span>Invite Team Member</span>
+                <button onclick="AdminPortal.openInvitePUUserModal()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold flex items-center space-x-1 shadow-sm transition-all">
+                  <span>+</span><span>Add User</span>
                 </button>
               </div>
             </div>
@@ -1348,14 +1295,14 @@ const AdminPortal = {
 
   refreshCurrentViews: async function() {
     if (this.selectedPU) {
-      const adminSection = document.getElementById('section-admin');
+      const adminSection = document.getElementById('section-admin-portal');
       if (adminSection && !adminSection.classList.contains('hidden')) {
         await this.loadPUUsers(this.selectedPU);
       }
     }
-    const tenantSection = document.getElementById('section-tenant-hub');
-    if (tenantSection && !tenantSection.classList.contains('hidden')) {
-      await this.renderTenantPUGovernance();
+    const operatorSection = document.getElementById('section-operator-workspace');
+    if (operatorSection && !operatorSection.classList.contains('hidden')) {
+      await this.renderAssignedWorkstations();
     }
   },
 
@@ -1434,14 +1381,8 @@ const AdminPortal = {
     };
 
     const getTypeBadge = (st) => {
-      if (st.asm_type === 'SOURCE' || st.assembly_type === 'SOURCE' || st.stage_key.startsWith('SRC_')) {
-        return `<span class="px-1.5 py-0.2 rounded text-[9px] font-mono bg-purple-100 text-purple-800 border border-purple-200">Sender (Alice)</span>`;
-      }
-      if (st.asm_type === 'RECEIVER' || st.assembly_type === 'RECEIVER' || st.stage_key.startsWith('RCV_')) {
-        return `<span class="px-1.5 py-0.2 rounded text-[9px] font-mono bg-blue-100 text-blue-800 border border-blue-200">Receiver (Bob)</span>`;
-      }
-      if (st.is_subunit || st.is_subassembly || st.stage_key.startsWith('BUILD_')) {
-        return `<span class="px-1.5 py-0.2 rounded text-[9px] font-mono bg-amber-100 text-amber-800 border border-amber-200">Unit</span>`;
+      if (st.is_subunit || st.is_subassembly || st.parent_stage_key) {
+        return `<span class="px-1.5 py-0.2 rounded text-[9px] font-mono bg-amber-100 text-amber-800 border border-amber-200">Subunit</span>`;
       }
       return `<span class="px-1.5 py-0.2 rounded text-[9px] font-mono bg-slate-100 text-slate-700 border border-slate-200">Seq ${st.sequence_num || 0}</span>`;
     };

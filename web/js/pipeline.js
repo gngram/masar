@@ -84,6 +84,23 @@ const PipelinePage = {
     }
 
     sessionStorage.setItem('masar_active_tenant_pu_id', this.currentPU.id);
+    if (this.currentPU.name) {
+      sessionStorage.setItem('masar_active_pu_name', this.currentPU.name);
+    }
+    this.renderHeaderCard();
+  },
+
+  renderHeaderCard: function() {
+    if (!this.currentPU) return;
+    const puNameEl = document.getElementById('pipeline-pu-name');
+    const puCodeEl = document.getElementById('pipeline-pu-code');
+    const heroCard = document.getElementById('pipeline-hero-card');
+    if (puNameEl) puNameEl.textContent = this.currentPU.name || this.currentPU.code || 'Production Unit';
+    if (puCodeEl) puCodeEl.textContent = this.currentPU.code || '--';
+    if (heroCard) {
+      heroCard.title = this.currentPU.description || `${this.currentPU.name} (${this.currentPU.code})`;
+    }
+    document.title = `${this.currentPU.name || 'Traceability Chain'} - Masar Manufacturing`;
   },
 
   isAdmin: function() {
@@ -110,6 +127,11 @@ const PipelinePage = {
       this.stages = chainStages.sort((a, b) => (a.sequence_num || 0) - (b.sequence_num || 0));
       this.users = usersResp.users || [];
 
+      const countEl = document.getElementById('pipeline-stage-count');
+      if (countEl) {
+        countEl.textContent = `${this.stages.length} ${this.stages.length === 1 ? 'Unit' : 'Units'}`;
+      }
+
       this.renderStagesGrid();
     } catch (err) {
       grid.innerHTML = `
@@ -121,6 +143,15 @@ const PipelinePage = {
         </div>
       `;
     }
+  },
+
+  _escapeAttr: function(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   },
 
   renderStagesGrid: function() {
@@ -143,6 +174,7 @@ const PipelinePage = {
     grid.innerHTML = this.stages.map((st, idx) => {
       const isBuild = st.stage_key === 'BUILD' || st.assembly_type === 'BUILD_UNIT' || (this.stages.some(s => s.parent_stage_key === st.stage_key)) || st.stage_key.includes('BUILD') || (st.name && st.name.toLowerCase().includes('build'));
       const isAssembly = st.stage_key === 'ASSEMBLY';
+      const descTooltip = this._escapeAttr(st.description || `${st.name} (${st.stage_key})`);
 
       const stageUsers = this.users.filter(u =>
         (u.roles || []).some(r => {
@@ -153,46 +185,45 @@ const PipelinePage = {
 
       const bomCount = (st.input_items && Array.isArray(st.input_items)) ? st.input_items.length : 0;
       const bomBadge = isAssembly || isBuild
-        ? `<span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200">📦 Subunits</span>`
+        ? ''
         : `<span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">📦 ${bomCount} BoM Item(s)</span>`;
 
-      // Check if this parent stage has child sub-units (e.g. INCOMING_INSPECTION, SUBASSEMBLY, INVENTORY)
+      // Check if this parent stage has child sub-units (e.g. INCOMING_INSPECTION, SUBASSEMBLY, INVENTORY, or any future composite unit)
       const subStages = (this.allStages || []).filter(s => s.parent_stage_key === st.stage_key);
       if (subStages.length > 0) {
         return `
-          <div class="aspect-square bg-gradient-to-b from-blue-50/50 via-white to-white border-2 border-blue-400 hover:border-blue-500 rounded-2xl p-5 shadow-md hover:shadow-xl transition-all group flex flex-col justify-between overflow-hidden">
+          <div onclick="PipelinePage.openStageDetail('${st.stage_key}')"
+               title="${descTooltip}"
+               class="min-h-[172px] h-full bg-white border-2 border-blue-300 hover:border-blue-500 rounded-xl p-4 shadow-sm hover:shadow-md transition-all cursor-pointer group flex flex-col justify-between gap-3">
             <div>
-              <div class="flex items-center justify-between mb-2">
-                <span class="w-8 h-8 rounded-xl bg-blue-600 text-white font-mono text-xs font-black flex items-center justify-center shadow-sm">
+              <div class="flex items-center justify-between mb-2.5">
+                <span class="w-7 h-7 rounded-lg bg-blue-600 text-white font-mono text-[11px] font-black flex items-center justify-center shadow-xs">
                   ${st.sequence_num || (idx + 1)}
                 </span>
                 <span class="px-2 py-0.5 rounded font-mono text-[10px] font-black bg-blue-100 text-blue-900 border border-blue-300 uppercase">
-                  ${st.stage_key}
+                  ${this._escapeAttr(st.stage_key)}
                 </span>
               </div>
 
-              <h3 class="text-sm font-black text-gray-900 group-hover:text-blue-700 transition-colors mb-1 leading-snug">
-                ${st.name}
+              <h3 class="text-sm font-extrabold text-gray-900 group-hover:text-blue-700 transition-colors leading-snug">
+                ${this._escapeAttr(st.name)}
               </h3>
-              <p class="text-xs text-gray-600 line-clamp-2 leading-relaxed">
-                ${st.description || 'Material intake, quality inspection checkpoints, and cleanroom stations.'}
-              </p>
             </div>
 
-            <div class="pt-2 border-t border-blue-200/60 space-y-1.5">
+            <div class="pt-2.5 border-t border-blue-200/70 space-y-1.5">
               <div class="text-[10px] font-bold uppercase tracking-wider text-blue-800">
-                Subunits (${subStages.length}):
+                Sub-units (${subStages.length}):
               </div>
-              <div class="grid grid-cols-${subStages.length > 2 ? '3' : '2'} gap-1 max-h-24 overflow-y-auto">
+              <div class="grid grid-cols-2 gap-1.5 max-h-28 overflow-y-auto pr-0.5">
                 ${subStages.map(sub => {
-                  const isAssigned = (typeof AuthState !== 'undefined' && AuthState.isServerAdmin && AuthState.isServerAdmin()) || 
-                    ((localStorage.getItem('masar_user_roles') || '').includes(sub.stage_key));
+                  const isAssigned = !this.isAdmin() && ((localStorage.getItem('masar_user_roles') || '').includes(sub.stage_key));
+                  const subTooltip = this._escapeAttr(sub.description ? `${sub.name} (${sub.stage_key}) — ${sub.description}` : `${sub.name} (${sub.stage_key})`);
                   return `
                     <button type="button"
-                            onclick="PipelinePage.openStageDetail('${sub.stage_key}')"
-                            class="px-1.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-lg text-[9px] font-bold shadow-sm transition-all text-center truncate relative"
-                            title="${sub.name} (${sub.stage_key})">
-                      ${isAssigned ? '<span class="text-emerald-500 mr-0.5">●</span>' : ''}${sub.stage_key}
+                            onclick="event.stopPropagation(); PipelinePage.openStageDetail('${sub.stage_key}')"
+                            class="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-md text-[10px] font-bold transition-all text-center truncate relative"
+                            title="${subTooltip}">
+                      ${isAssigned ? '<span class="text-emerald-500 mr-0.5">●</span>' : ''}${this._escapeAttr(sub.stage_key)}
                     </button>
                   `;
                 }).join('')}
@@ -203,34 +234,29 @@ const PipelinePage = {
       }
 
       if (isBuild) {
-        // Special square BUILD Card (Customizable Sub-Assemblies)
+        // Special BUILD Card
         return `
           <div onclick="PipelinePage.openBuildPage()"
-               class="aspect-square bg-gradient-to-b from-amber-50/50 via-white to-white border-2 border-amber-400 hover:border-amber-500 rounded-2xl p-5 shadow-md hover:shadow-xl transition-all cursor-pointer group flex flex-col justify-between overflow-hidden">
+               title="${descTooltip}"
+               class="min-h-[172px] h-full bg-white border-2 border-amber-300 hover:border-amber-500 rounded-xl p-4 shadow-sm hover:shadow-md transition-all cursor-pointer group flex flex-col justify-between gap-3">
             <div>
-              <div class="flex items-center justify-between mb-2">
-                <span class="w-8 h-8 rounded-xl bg-amber-500 text-slate-950 font-mono text-xs font-black flex items-center justify-center shadow-sm">
+              <div class="flex items-center justify-between mb-2.5">
+                <span class="w-7 h-7 rounded-lg bg-amber-500 text-slate-950 font-mono text-[11px] font-black flex items-center justify-center shadow-xs">
                   ${st.sequence_num || 4}
                 </span>
                 <span class="px-2 py-0.5 rounded font-mono text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300 uppercase">
-                  ${st.stage_key}
+                  ${this._escapeAttr(st.stage_key)}
                 </span>
               </div>
 
-              <h3 class="text-sm font-black text-gray-900 group-hover:text-amber-700 transition-colors mb-1 leading-snug">
-                ${st.name}
+              <h3 class="text-sm font-extrabold text-gray-900 group-hover:text-amber-700 transition-colors leading-snug">
+                ${this._escapeAttr(st.name)}
               </h3>
-              <p class="text-xs text-gray-600 line-clamp-2 leading-relaxed">
-                ${st.description || 'Customizable multi-stage units and system integration.'}
-              </p>
             </div>
 
-            <div class="pt-2 border-t border-amber-200/60 space-y-2">
-              <div class="text-[10px] font-bold uppercase tracking-wider text-amber-800">
-                Customizable Flow:
-              </div>
+            <div class="pt-2.5 border-t border-amber-200/70">
               <div class="flex items-center justify-between text-xs font-bold text-amber-700 group-hover:text-amber-900">
-                <span>Explore Subunits</span>
+                <span>Explore Sub-units</span>
                 <span class="transform group-hover:translate-x-1 transition-transform">→</span>
               </div>
             </div>
@@ -239,13 +265,14 @@ const PipelinePage = {
       }
 
       if (isAssembly) {
-        // Special square ASSEMBLY Card
+        // Special ASSEMBLY Card
         return `
           <div onclick="PipelinePage.openAssemblyPage()"
-               class="aspect-square bg-gradient-to-b from-amber-50/50 via-white to-white border-2 border-amber-400 hover:border-amber-500 rounded-2xl p-5 shadow-md hover:shadow-xl transition-all cursor-pointer group flex flex-col justify-between overflow-hidden">
+               title="${descTooltip}"
+               class="min-h-[172px] h-full bg-white border-2 border-amber-300 hover:border-amber-500 rounded-xl p-4 shadow-sm hover:shadow-md transition-all cursor-pointer group flex flex-col justify-between gap-3">
             <div>
-              <div class="flex items-center justify-between mb-2">
-                <span class="w-8 h-8 rounded-xl bg-amber-500 text-slate-950 font-mono text-xs font-black flex items-center justify-center shadow-sm">
+              <div class="flex items-center justify-between mb-2.5">
+                <span class="w-7 h-7 rounded-lg bg-amber-500 text-slate-950 font-mono text-[11px] font-black flex items-center justify-center shadow-xs">
                   ${st.sequence_num || 4}
                 </span>
                 <span class="px-2 py-0.5 rounded font-mono text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300 uppercase">
@@ -253,27 +280,24 @@ const PipelinePage = {
                 </span>
               </div>
 
-              <h3 class="text-sm font-black text-gray-900 group-hover:text-amber-700 transition-colors mb-1 leading-snug">
-                ${st.name}
+              <h3 class="text-sm font-extrabold text-gray-900 group-hover:text-amber-700 transition-colors leading-snug">
+                ${this._escapeAttr(st.name)}
               </h3>
-              <p class="text-xs text-gray-600 line-clamp-2 leading-relaxed">
-                Unit & integration for Receiver (Bob) and Source (Alice).
-              </p>
             </div>
 
-            <div class="pt-2 border-t border-amber-200/60 space-y-2">
+            <div class="pt-2.5 border-t border-amber-200/70 space-y-2">
               <div class="text-[10px] font-bold uppercase tracking-wider text-amber-800">
                 Select Assembly System:
               </div>
-              <div class="grid grid-cols-2 gap-2">
+              <div class="grid grid-cols-2 gap-1.5">
                 <button type="button"
                         onclick="event.stopPropagation(); PipelinePage.openAssemblyPage('RECEIVER')"
-                        class="px-2 py-1.5 bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-600 hover:to-emerald-700 text-white rounded-lg text-xs font-bold shadow-sm transition-all flex items-center justify-center space-x-1">
+                        class="px-2 py-1.5 bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-600 hover:to-emerald-700 text-white rounded-lg text-[11px] font-bold shadow-xs transition-all flex items-center justify-center space-x-1">
                   <span>📡</span><span>Receiver</span>
                 </button>
                 <button type="button"
                         onclick="event.stopPropagation(); PipelinePage.openAssemblyPage('SOURCE')"
-                        class="px-2 py-1.5 bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 text-white rounded-lg text-xs font-bold shadow-sm transition-all flex items-center justify-center space-x-1">
+                        class="px-2 py-1.5 bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 text-white rounded-lg text-[11px] font-bold shadow-xs transition-all flex items-center justify-center space-x-1">
                   <span>💡</span><span>Source</span>
                 </button>
               </div>
@@ -282,37 +306,35 @@ const PipelinePage = {
         `;
       }
 
-      // Standard square Traceability Unit Card
+      // Standard Traceability Unit Card
       return `
         <div onclick="PipelinePage.openStageDetail('${st.stage_key}')"
-             class="aspect-square bg-white border-2 border-gray-200 hover:border-indigo-500 rounded-2xl p-5 shadow-sm hover:shadow-xl transition-all cursor-pointer group flex flex-col justify-between overflow-hidden">
+             title="${descTooltip}"
+             class="min-h-[172px] h-full bg-white border-2 border-gray-200 hover:border-indigo-500 rounded-xl p-4 shadow-sm hover:shadow-md transition-all cursor-pointer group flex flex-col justify-between gap-3">
           <div>
-            <div class="flex items-center justify-between mb-2">
-              <span class="w-8 h-8 rounded-xl bg-slate-900 text-emerald-300 font-mono text-xs font-black flex items-center justify-center shadow-sm">
+            <div class="flex items-center justify-between mb-2.5">
+              <span class="w-7 h-7 rounded-lg bg-slate-900 text-emerald-300 font-mono text-[11px] font-black flex items-center justify-center shadow-xs">
                 ${st.sequence_num || (idx + 1)}
               </span>
               <span class="px-2 py-0.5 rounded font-mono text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200 uppercase">
-                ${st.stage_key}
+                ${this._escapeAttr(st.stage_key)}
               </span>
             </div>
 
-            <h3 class="text-sm font-black text-gray-900 group-hover:text-indigo-600 transition-colors mb-1 leading-snug">
-              ${st.name}
+            <h3 class="text-sm font-extrabold text-gray-900 group-hover:text-indigo-600 transition-colors leading-snug">
+              ${this._escapeAttr(st.name)}
             </h3>
-            <p class="text-xs text-gray-500 line-clamp-3 leading-relaxed">
-              ${st.description || 'Quality gate checklist and component inspections.'}
-            </p>
           </div>
 
-          <div class="pt-3 border-t border-gray-100 space-y-2">
-            <div class="flex flex-wrap items-center gap-1">
+          <div class="pt-2.5 border-t border-gray-100 space-y-2">
+            <div class="flex flex-wrap items-center gap-1.5">
               ${bomBadge}
               <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
                 👥 ${stageUsers.length}
               </span>
             </div>
             <div class="flex items-center justify-between text-xs font-bold text-indigo-600 group-hover:text-indigo-800">
-              <span>Open Stage</span>
+              <span>${this.isAdmin() ? 'View Stage Status' : 'Open Stage'}</span>
               <span class="transform group-hover:translate-x-1 transition-transform">→</span>
             </div>
           </div>
@@ -336,9 +358,10 @@ const PipelinePage = {
 
   openStageDetail: function(stageKey) {
     if (!this.currentPU || !stageKey) return;
-    const foundStage = (this.stages || []).find(s => s.stage_key === stageKey);
-    const isBuild = foundStage && (foundStage.stage_key === 'BUILD' || foundStage.assembly_type === 'BUILD_UNIT' || (this.stages.some(s => s.parent_stage_key === foundStage.stage_key)) || foundStage.stage_key.includes('BUILD') || (foundStage.name && foundStage.name.toLowerCase().includes('build')));
-    if (stageKey === 'BUILD' || isBuild) {
+    const foundStage = (this.allStages || this.stages || []).find(s => s.stage_key === stageKey);
+    const hasSubStages = (this.allStages || []).some(s => s.parent_stage_key === stageKey);
+    const isBuild = !hasSubStages && foundStage && (foundStage.stage_key === 'BUILD' || foundStage.assembly_type === 'BUILD_UNIT');
+    if (isBuild) {
       this.openBuildPage();
       return;
     }

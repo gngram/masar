@@ -6,7 +6,7 @@
   <title>Production Status - Masar Manufacturing Portal</title>
   <link rel="icon" type="image/svg+xml" href="assets/masar-logo.svg">
   <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=20261210s">
 </head>
 <body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col">
 
@@ -28,37 +28,7 @@
         </div>
       </div>
 
-      <div class="flex items-center space-x-4">
-        <div class="flex items-center space-x-1.5 px-3 py-1 rounded bg-gray-800 text-gray-300 border border-gray-700">
-          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-          <span>Auth: <strong class="text-emerald-300 font-medium">OIDC / Dev Bypass Active</strong></span>
-        </div>
-        <div class="text-gray-300">
-          User: <strong class="text-white">Dr. Alice Vance</strong> <span class="text-gray-400">(Lead Optical QA)</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- Navigation Bar -->
-    <div class="max-w-7xl mx-auto px-6 flex space-x-1 overflow-x-auto text-xs font-semibold uppercase tracking-wider">
-      <a href="index.html" class="px-4 py-3 border-b-2 border-transparent text-gray-400 hover:text-gray-200 hover:bg-gray-800/30 transition-all flex items-center space-x-1">
-        <span>🏠</span><span>Main Page</span>
-      </a>
-      <a href="dashboard.html" class="px-4 py-3 border-b-2 border-transparent text-gray-400 hover:text-gray-200 hover:bg-gray-800/30 transition-all flex items-center space-x-1">
-        <span>📊</span><span>Dashboard</span>
-      </a>
-      <a href="production.html" class="px-4 py-3 border-b-2 border-indigo-500 text-white bg-gray-800/60 font-bold transition-all flex items-center space-x-1">
-        <span>🏭</span><span>Production Status</span>
-      </a>
-      <a href="stock.html" class="px-4 py-3 border-b-2 border-transparent text-gray-400 hover:text-gray-200 hover:bg-gray-800/30 transition-all flex items-center space-x-1">
-        <span>📦</span><span>Stock</span>
-      </a>
-      <a href="procurement.html" class="px-4 py-3 border-b-2 border-transparent text-gray-400 hover:text-gray-200 hover:bg-gray-800/30 transition-all flex items-center space-x-1">
-        <span>📑</span><span>Procurement</span>
-      </a>
-      <a href="settings.html" class="px-4 py-3 border-b-2 border-transparent text-gray-400 hover:text-gray-200 hover:bg-gray-800/30 transition-all flex items-center space-x-1">
-        <span>⚙️</span><span>Settings</span>
-      </a>
+      <div id="header-user-controls" class="flex items-center"></div>
     </div>
   </header>
 
@@ -66,140 +36,122 @@
   <main class="max-w-7xl mx-auto p-6 w-full flex-1">
     <!-- Breadcrumb -->
     <div class="text-xs text-gray-500 mb-4 flex items-center space-x-2">
-      <a href="index.html" class="hover:text-indigo-600 font-medium">Masar Hub</a>
+      <a href="index.html" class="hover:text-indigo-600 font-medium">Main Page</a>
       <span>/</span>
       <span class="font-semibold text-gray-800 uppercase tracking-wider text-[11px]">
-        Production Status & Traceability Register
+        Production Status
       </span>
     </div>
 
     <div class="space-y-6">
-      <div class="bg-white border border-gray-200 rounded-lg p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div class="flex items-center space-x-2">
-            <span class="text-xl">🏭</span>
-            <h1 class="text-lg font-bold text-gray-900">Production Status & Traceability Register</h1>
-          </div>
-          <p class="text-xs text-gray-500 mt-1">
-            Automated single source of truth replacing the pilot Excel register for Sender (Alice) and Receiver (Bob) units.
-          </p>
+      <div class="masar-page-banner bg-white border border-gray-200 rounded-lg p-5 shadow-sm flex flex-wrap items-center justify-between gap-4"
+           title="Production unit traceability register status.">
+        <div class="flex items-center gap-2 cursor-help"
+             title="Production unit traceability register status.">
+          <span class="text-xl">🏭</span>
+          <h1 class="text-lg font-bold text-gray-900">Production Status</h1>
         </div>
-        <div class="flex items-center space-x-3 text-xs">
-          <button onclick="openPairModal()" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded shadow-sm transition-colors flex items-center space-x-1.5">
-            <span>🔗</span>
-            <span>Pair Sender & Receiver</span>
-          </button>
-          <button onclick="loadProduction()" class="px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium rounded transition-colors flex items-center space-x-1">
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <div class="flex items-center space-x-1.5 bg-white/80 border border-indigo-200 rounded-lg px-2.5 py-1.5">
+            <label for="pu-gate-select" class="font-bold text-gray-600 text-[10px] uppercase">Production Unit:</label>
+            <select id="pu-gate-select" class="bg-transparent font-bold text-indigo-700 text-xs focus:outline-none cursor-pointer">
+              <option value="">-- Choose Production Unit --</option>
+            </select>
+          </div>
+          <button onclick="loadProduction()" class="px-3 py-2 bg-white hover:bg-gray-100 border border-gray-200 text-gray-700 font-medium rounded transition-colors flex items-center space-x-1">
             <span>↻</span><span>Refresh</span>
           </button>
         </div>
       </div>
 
-      <!-- KPI Summary Row -->
-      <div class="grid grid-cols-2 md:grid-cols-6 gap-3">
-        <div class="bg-white p-3 rounded-lg border border-gray-200 shadow-sm">
-          <span class="text-[10px] uppercase font-bold text-gray-400">Total Senders</span>
-          <div id="prod-senders" class="text-lg font-bold text-gray-900 mt-0.5">--</div>
-          <span class="text-[10px] text-gray-500">Alice Units</span>
+      <!-- PU-Scoped Production Status Content -->
+      <div id="pu-gate-content" class="space-y-6">
+        <!-- KPI Summary Row -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
+          <div id="prod-released-card" class="bg-white p-4 rounded-xl border border-emerald-200 shadow-sm cursor-help" title="Number of conforming output units in the final stage">
+            <span class="text-[10px] uppercase font-bold text-emerald-600 tracking-wider">Released / Passed</span>
+            <div id="prod-released" class="text-2xl font-extrabold text-emerald-700 mt-1">--</div>
+            <div id="prod-final-stage-hint" class="text-[11px] text-gray-500 mt-1 truncate">Final Stage Output</div>
+          </div>
+          <div class="bg-white p-4 rounded-xl border border-indigo-200 shadow-sm cursor-help" title="Total available components currently sitting across all operational units">
+            <span class="text-[10px] uppercase font-bold text-indigo-600 tracking-wider">Available Components</span>
+            <div id="prod-total-available" class="text-2xl font-extrabold text-indigo-700 mt-1">--</div>
+            <div class="text-[11px] text-gray-500 mt-1">Across all units</div>
+          </div>
+          <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm cursor-help" title="Operational units and subunits configured in this Production Unit">
+            <span class="text-[10px] uppercase font-bold text-slate-500 tracking-wider">Operational Units</span>
+            <div id="prod-total-stages" class="text-2xl font-extrabold text-gray-900 mt-1">--</div>
+            <div class="text-[11px] text-gray-500 mt-1">Configured stages</div>
+          </div>
+          <div class="bg-white p-4 rounded-xl border border-rose-200 shadow-sm cursor-help" title="Active faulty or quarantined components across all units">
+            <span class="text-[10px] uppercase font-bold text-rose-500 tracking-wider">Faulty / Quarantined</span>
+            <div id="prod-faulty" class="text-2xl font-extrabold text-rose-600 mt-1">--</div>
+            <div class="text-[11px] text-gray-500 mt-1">Active defects</div>
+          </div>
         </div>
-        <div class="bg-white p-3 rounded-lg border border-gray-200 shadow-sm">
-          <span class="text-[10px] uppercase font-bold text-gray-400">Total Receivers</span>
-          <div id="prod-receivers" class="text-lg font-bold text-gray-900 mt-0.5">--</div>
-          <span class="text-[10px] text-gray-500">Bob Units</span>
-        </div>
-        <div class="bg-white p-3 rounded-lg border border-gray-200 shadow-sm">
-          <span class="text-[10px] uppercase font-bold text-indigo-500">Paired Sets</span>
-          <div id="prod-pairs" class="text-lg font-bold text-indigo-600 mt-0.5">--</div>
-          <span class="text-[10px] text-indigo-600">Active Alice-Bob</span>
-        </div>
-        <div class="bg-white p-3 rounded-lg border border-gray-200 shadow-sm">
-          <span class="text-[10px] uppercase font-bold text-amber-500">Under Rework</span>
-          <div id="prod-rework" class="text-lg font-bold text-amber-600 mt-0.5">--</div>
-          <span class="text-[10px] text-amber-600">Active Tickets</span>
-        </div>
-        <div class="bg-white p-3 rounded-lg border border-gray-200 shadow-sm">
-          <span class="text-[10px] uppercase font-bold text-rose-500">Deviations</span>
-          <div id="prod-deviations" class="text-lg font-bold text-rose-600 mt-0.5">--</div>
-          <span class="text-[10px] text-rose-600">Authorized Sub.</span>
-        </div>
-        <div class="bg-white p-3 rounded-lg border border-gray-200 shadow-sm">
-          <span class="text-[10px] uppercase font-bold text-emerald-500">Released / Passed</span>
-          <div id="prod-released" class="text-lg font-bold text-emerald-600 mt-0.5">--</div>
-          <span class="text-[10px] text-emerald-600">FAT Complete</span>
-        </div>
-      </div>
 
-      <!-- Register Table -->
-      <div class="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
-        <div class="p-3 bg-gray-50 border-b border-gray-200 flex justify-between items-center text-xs">
-          <span class="font-bold text-gray-700">Digital Traceability Register Units</span>
-          <span id="prod-unit-count" class="text-gray-500 font-mono">-- units</span>
+        <!-- 1. Final Products (Released & Passed Final Stage Outputs) -->
+        <div class="bg-white border border-emerald-200 rounded-xl shadow-sm overflow-hidden">
+          <div class="p-3.5 bg-emerald-50/70 border-b border-emerald-200 flex justify-between items-center text-xs">
+            <span id="prod-final-outputs-title" class="font-bold text-emerald-950 cursor-help" title="Conforming output units produced at the final stage of this Production Unit">
+              Final Products (Released &amp; Passed)
+            </span>
+            <span id="prod-final-output-count" class="text-emerald-800 font-mono font-bold">0 released</span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs border-collapse table-compact">
+              <thead>
+                <tr class="bg-gray-100/70 border-b border-gray-200 text-gray-600 font-semibold uppercase text-[10px] tracking-wider">
+                  <th class="py-2.5 px-3">Serial Number</th>
+                  <th class="py-2.5 px-3">Product Code</th>
+                  <th class="py-2.5 px-3">Product Name</th>
+                  <th class="py-2.5 px-3">Status</th>
+                  <th class="py-2.5 px-3">Recorded By</th>
+                  <th class="py-2.5 px-3">Recorded At</th>
+                </tr>
+              </thead>
+              <tbody id="prod-final-outputs-body" class="divide-y divide-gray-100">
+                <tr><td colspan="6" class="py-6 text-center text-gray-400">Loading final products...</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
-        <div class="overflow-x-auto">
-          <table class="w-full text-left text-xs border-collapse table-compact">
-            <thead>
-              <tr class="bg-gray-100/70 border-b border-gray-200 text-gray-600 font-semibold uppercase text-[10px] tracking-wider">
-                <th class="py-2.5 px-3">Unit Serial</th>
-                <th class="py-2.5 px-3">Type</th>
-                <th class="py-2.5 px-3">System/Set ID</th>
-                <th class="py-2.5 px-3">Paired Peer</th>
-                <th class="py-2.5 px-3">Baseline ID</th>
-                <th class="py-2.5 px-3">HW / Mech Rev</th>
-                <th class="py-2.5 px-3">SW / FW Ver</th>
-                <th class="py-2.5 px-3">Rework</th>
-                <th class="py-2.5 px-3">Deviations</th>
-                <th class="py-2.5 px-3">Test Report Link</th>
-                <th class="py-2.5 px-3">Release Status</th>
-              </tr>
-            </thead>
-            <tbody id="prod-table-body" class="divide-y divide-gray-100">
-              <tr><td colspan="11" class="py-6 text-center text-gray-400">Loading traceability register...</td></tr>
-            </tbody>
-          </table>
+
+        <!-- 2. Operational Units Status (Expandable Card with Flat Unit/Subunit Table) -->
+        <div class="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
+          <button type="button"
+                  onclick="toggleOperationalStatusCard()"
+                  class="w-full p-3.5 bg-gradient-to-r from-slate-50 to-indigo-50/60 hover:from-indigo-50/60 hover:to-indigo-100/50 border-b border-gray-200 flex flex-wrap justify-between items-center gap-2 text-xs text-left transition-colors cursor-pointer select-none">
+            <div class="flex items-center space-x-2.5">
+              <span id="caret-op-status-card" class="text-xs font-bold text-indigo-700 inline-block w-4 text-center">▶</span>
+              <span class="font-bold text-gray-900 cursor-help" title="Click to expand or collapse Operational Units Status">
+                Operational Units Status
+              </span>
+              <span id="prod-unit-count" class="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">-- units</span>
+            </div>
+            <span id="hint-op-status-card" class="text-[11px] font-medium text-indigo-700/80">Click to expand</span>
+          </button>
+          <div id="prod-op-status-panel" class="hidden overflow-x-auto">
+            <table class="w-full text-left text-xs border-collapse table-compact">
+              <thead>
+                <tr class="bg-gray-100/70 border-b border-gray-200 text-gray-600 font-semibold uppercase text-[10px] tracking-wider">
+                  <th class="py-2.5 px-3 w-10">#</th>
+                  <th class="py-2.5 px-3">Unit / Subunit</th>
+                  <th class="py-2.5 px-3">Group</th>
+                  <th class="py-2.5 px-3 text-center">Available Components</th>
+                  <th class="py-2.5 px-3 text-center">In Progress / Reserved</th>
+                  <th class="py-2.5 px-3 text-center">Faulty</th>
+                </tr>
+              </thead>
+              <tbody id="prod-availability-body" class="divide-y divide-gray-100">
+                <tr><td colspan="6" class="py-6 text-center text-gray-400">Loading operational units status...</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </div>
   </main>
-
-  <!-- Pair Modal -->
-  <div id="pair-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-    <div class="bg-white rounded-lg max-w-md w-full p-6 shadow-xl border border-gray-200 text-xs">
-      <div class="flex justify-between items-start mb-2">
-        <h3 class="text-base font-bold text-gray-900">Link Sender & Receiver Under System/Set ID</h3>
-        <button onclick="closePairModal()" class="text-gray-400 hover:text-gray-600 text-lg leading-none">&times;</button>
-      </div>
-      <p class="text-gray-500 mb-4">
-        Assigns an Alice transmitter and Bob receiver into an official deployment pair.
-      </p>
-
-      <form id="pair-form" onsubmit="submitPairing(event)" class="space-y-4">
-        <div>
-          <label class="block font-medium text-gray-700 mb-1">System / Set ID</label>
-          <input type="text" id="pair-set-id" required value="SET-2026-ALPHA-02" class="w-full px-3 py-1.5 border border-gray-300 rounded font-mono">
-        </div>
-        <div>
-          <label class="block font-medium text-gray-700 mb-1">Select Sender (Alice)</label>
-          <select id="pair-sender-select" required class="w-full px-3 py-1.5 border border-gray-300 rounded bg-white font-mono">
-            <option value="">-- Choose Sender --</option>
-          </select>
-        </div>
-        <div>
-          <label class="block font-medium text-gray-700 mb-1">Select Receiver (Bob)</label>
-          <select id="pair-receiver-select" required class="w-full px-3 py-1.5 border border-gray-300 rounded bg-white font-mono">
-            <option value="">-- Choose Receiver --</option>
-          </select>
-        </div>
-        <div class="flex justify-end space-x-2 pt-3 border-t border-gray-100">
-          <button type="button" onclick="closePairModal()" class="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded text-gray-700 font-medium transition-colors">
-            Cancel
-          </button>
-          <button type="submit" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded transition-colors shadow-sm">
-            Confirm Pairing
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
 
   <footer class="mt-auto border-t border-gray-200 bg-white py-4 text-center text-xs text-gray-500">
     <div class="max-w-7xl mx-auto px-6 flex justify-between items-center">
@@ -208,9 +160,9 @@
     </div>
   </footer>
 
-  <script src="js/api.js?v=20261206d"></script>
-  <script src="js/layout.js?v=20261206d"></script>
+  <script src="js/api.js?v=20261210v"></script>
+  <script src="js/layout.js?v=20261210u"></script>
   <script src="js/app.js"></script>
-  <script src="js/production.js"></script>
+  <script src="js/production.js?v=20261210v"></script>
 </body>
 </html>

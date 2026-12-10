@@ -6,7 +6,7 @@
   <title>Stage Team Governance - Masar Manufacturing Portal</title>
   <link rel="icon" type="image/svg+xml" href="assets/masar-logo.svg">
   <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=20261210s">
 </head>
 <body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col">
 
@@ -28,52 +28,21 @@
         </div>
       </div>
 
-      <div class="flex items-center space-x-4">
-        <div class="flex items-center space-x-1.5 px-3 py-1 rounded bg-gray-800 text-gray-300 border border-gray-700">
-          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-          <span>Auth: <strong id="header-auth-badge" class="text-emerald-300 font-medium">Active</strong></span>
-        </div>
-        <div class="text-gray-300">
-          User: <strong id="header-user-name" class="text-white">Admin</strong> <span id="header-user-role" class="text-gray-400 font-mono">(Server Admin)</span>
-        </div>
-        <button onclick="StagePage.signOut()" class="text-gray-400 hover:text-rose-400 text-xs transition-colors" title="Sign Out">
-          Sign Out
-        </button>
-      </div>
-    </div>
-
-    <!-- Navigation Bar -->
-    <div class="max-w-7xl mx-auto px-6 flex space-x-1 overflow-x-auto text-xs font-semibold uppercase tracking-wider">
-      <a href="index.html" class="px-4 py-3 border-b-2 border-transparent text-gray-400 hover:text-gray-200 hover:bg-gray-800/30 transition-all flex items-center space-x-1">
-        <span>🏠</span><span>Main Page</span>
-      </a>
-      <a href="dashboard.html" class="px-4 py-3 border-b-2 border-transparent text-gray-400 hover:text-gray-200 hover:bg-gray-800/30 transition-all flex items-center space-x-1">
-        <span>📊</span><span>Dashboard</span>
-      </a>
-      <a href="production.html" class="px-4 py-3 border-b-2 border-transparent text-gray-400 hover:text-gray-200 hover:bg-gray-800/30 transition-all flex items-center space-x-1">
-        <span>🏭</span><span>Production Status</span>
-      </a>
-      <a href="stock.html" class="px-4 py-3 border-b-2 border-transparent text-gray-400 hover:text-gray-200 hover:bg-gray-800/30 transition-all flex items-center space-x-1">
-        <span>📦</span><span>Stock</span>
-      </a>
-      <a href="procurement.html" class="px-4 py-3 border-b-2 border-transparent text-gray-400 hover:text-gray-200 hover:bg-gray-800/30 transition-all flex items-center space-x-1">
-        <span>📑</span><span>Procurement</span>
-      </a>
-      <a href="settings.html" class="px-4 py-3 border-b-2 border-transparent text-gray-400 hover:text-gray-200 hover:bg-gray-800/30 transition-all flex items-center space-x-1">
-        <span>⚙️</span><span>Settings</span>
-      </a>
+      <div id="header-user-controls" class="flex items-center"></div>
     </div>
   </header>
 
   <!-- Main Body -->
   <main class="max-w-7xl mx-auto p-6 w-full flex-1">
     <!-- Breadcrumb -->
-    <div class="text-xs text-gray-500 mb-4 flex items-center space-x-2">
-      <a href="index.html" class="hover:text-indigo-600 font-medium">Masar Hub</a>
+    <div class="text-xs text-gray-500 mb-4 flex flex-wrap items-center space-x-2">
+      <a href="index.html" class="hover:text-indigo-600 font-medium">Main Page</a>
       <span>/</span>
       <span id="breadcrumb-pu-name" class="font-semibold text-gray-700">Production Unit</span>
       <span>/</span>
-      <a id="breadcrumb-pipeline-link" href="pipeline.html" class="hover:text-indigo-600 font-medium">Pipeline Stages</a>
+      <a id="breadcrumb-pipeline-link" href="pipeline.html" class="hover:text-indigo-600 font-medium">Traceability Chain</a>
+      <span id="breadcrumb-parent-sep" class="hidden">/</span>
+      <a id="breadcrumb-parent-link" href="#" class="hidden hover:text-indigo-600 font-medium">High-Level Unit</a>
       <span>/</span>
       <span id="breadcrumb-stage-name" class="font-semibold text-gray-800 uppercase tracking-wider text-[11px]">
         Stage Details
@@ -81,46 +50,32 @@
     </div>
 
     <!-- Stage Hero Overview Card -->
-    <div class="bg-gradient-to-r from-slate-900 to-indigo-950 text-white rounded-2xl p-6 shadow-md mb-6 border border-gray-800">
+    <div id="stage-hero-card" class="masar-page-banner-dark bg-gradient-to-r from-slate-900 to-indigo-950 text-white rounded-2xl p-6 shadow-md mb-6 border border-gray-800" title="">
       <div class="flex flex-wrap items-center justify-between gap-4">
         <div class="flex items-center space-x-4">
           <div class="w-16 h-16 rounded-2xl bg-emerald-500 text-slate-950 flex items-center justify-center font-mono font-black text-2xl shadow-lg shrink-0">
             <span id="stage-hero-seq">--</span>
           </div>
-          <div>
-            <div class="flex items-center space-x-3 mb-1">
-              <h1 id="stage-hero-name" class="text-xl font-bold tracking-tight">Stage Name</h1>
-              <span id="stage-hero-key" class="px-2.5 py-0.5 rounded font-mono text-xs font-bold bg-slate-800 text-amber-300 border border-slate-700">
-                STAGE_KEY
-              </span>
-            </div>
-            <p id="stage-hero-desc" class="text-xs text-gray-300 max-w-2xl leading-relaxed">
-              Operational quality gates, component inspections, and equipment checklist for this pipeline stage.
-            </p>
+          <div class="flex items-center space-x-3">
+            <h1 id="stage-hero-name" class="text-xl font-bold tracking-tight cursor-help" title="">Stage Name</h1>
+            <span id="stage-hero-key" class="px-2.5 py-0.5 rounded font-mono text-xs font-bold bg-slate-800 text-amber-300 border border-slate-700">
+              STAGE_KEY
+            </span>
           </div>
         </div>
 
-        <div class="flex items-center space-x-2 text-xs">
-          <button id="btn-edit-stage" onclick="StagePage.openEditStageModal()"
-                  class="hidden px-3.5 py-2 bg-gray-800 hover:bg-gray-700 text-white border border-gray-700 rounded-lg font-bold shadow-sm transition-all flex items-center space-x-1.5">
-            <span>✏️</span>
-            <span>Edit Stage</span>
-          </button>
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <a id="back-to-parent-unit-btn" href="#"
+             class="hidden px-3.5 py-2 bg-teal-100 hover:bg-teal-200 text-teal-950 border border-teal-200 rounded-lg font-bold shadow-sm transition-all flex items-center space-x-1.5"
+             title="Go to parent high-level unit">
+            <span>↑</span>
+            <span id="back-to-parent-unit-label">Go to High-Level Unit</span>
+          </a>
           <a id="back-to-pipeline-btn" href="pipeline.html"
              class="px-3.5 py-2 bg-white text-gray-900 hover:bg-gray-100 rounded-lg font-bold shadow-sm transition-all flex items-center space-x-1.5">
             <span>←</span>
-            <span>Back to Line</span>
+            <span>Go to Traceability Chain</span>
           </a>
-        </div>
-      </div>
-
-      <!-- Quick Previous / Next Stage Bar -->
-      <div class="mt-6 pt-4 border-t border-gray-800 flex items-center justify-between text-xs text-gray-400">
-        <div id="nav-prev-stage" class="flex items-center space-x-1.5">
-          <!-- Populated dynamically -->
-        </div>
-        <div id="nav-next-stage" class="flex items-center space-x-1.5">
-          <!-- Populated dynamically -->
         </div>
       </div>
     </div>
@@ -133,7 +88,7 @@
     <!-- =================================================================== -->
     <div id="section-receive-workspace" class="hidden space-y-6 mb-8">
       <!-- 1. Top Horizontal Action Card -->
-      <div class="bg-white border-2 border-indigo-100 rounded-2xl p-6 shadow-sm">
+      <div class="masar-page-banner bg-white border-2 border-indigo-100 rounded-2xl p-6 shadow-sm">
         <div class="flex flex-wrap items-center justify-between gap-4">
           <div class="flex items-center space-x-4">
             <div class="w-14 h-14 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-bold text-2xl shadow-md shrink-0">
@@ -277,7 +232,7 @@
                        class="w-full pl-9 pr-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white">
               </div>
               <div class="text-xs text-gray-500">
-                Incoming lots flow into <a href="stage.html?stage=ITP-02" class="text-indigo-600 font-bold hover:underline">Verify Stage</a> for serialization & QA testing.
+                Incoming lots flow into the next inspection unit for serialization &amp; QA verification.
               </div>
             </div>
 
@@ -387,37 +342,26 @@
     </div>
 
     <!-- =================================================================== -->
-    <!-- HIGH-LEVEL GROUP UNIT VIEW (Group of Units)                         -->
+    <!-- PARENT UNIT SUBUNITS VIEW                                           -->
     <!-- =================================================================== -->
     <div id="section-parent-stage-view" class="hidden space-y-6 mb-8">
-      <div class="bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-white border-2 border-amber-300 rounded-2xl p-6 shadow-sm">
-        <div class="flex flex-wrap items-center justify-between gap-4 border-b border-amber-200 pb-4 mb-5">
-          <div class="flex items-center space-x-3.5">
-            <div class="w-12 h-12 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center font-bold text-2xl shadow-sm">
+      <div class="bg-gradient-to-r from-sky-50/80 via-indigo-50/40 to-teal-50/60 border-2 border-sky-200 rounded-2xl p-6 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-4 border-b border-sky-200/80 pb-4 mb-5">
+          <div id="parent-view-header" class="flex items-center space-x-3.5 cursor-help" title="">
+            <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-indigo-600 to-teal-600 text-white flex items-center justify-center font-bold text-2xl shadow-sm">
               🏛️
             </div>
             <div>
-              <div class="flex items-center space-x-2">
-                <h2 id="parent-view-title" class="text-base font-extrabold text-gray-900 tracking-tight">High-Level Group Unit</h2>
-                <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                  Group of Units
-                </span>
-              </div>
-              <p class="text-xs text-amber-800 mt-0.5 max-w-xl">
-                This stage is a Composite Unit coordinating constituent Subunits. It does not track inputs, outputs, or properties directly. Select a constituent unit below to perform work, track property specs, or print/scan tags.
-              </p>
+              <h2 id="parent-view-title" class="text-base font-extrabold text-gray-900 tracking-tight">Unit Subunits</h2>
             </div>
           </div>
-          <a href="settings.html?tab=stages" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold shadow-xs transition-colors flex items-center space-x-1">
-            <span>⚙️</span><span>Customize Group &amp; Units</span>
-          </a>
         </div>
 
         <div class="space-y-3">
           <h3 class="text-xs font-bold text-gray-700 uppercase tracking-wider flex items-center space-x-1.5">
-            <span>🧩</span><span>Constituent Units in this Group:</span>
+            <span>🧩</span><span>Sub-units:</span>
           </h3>
-          <div id="parent-child-units-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-1">
+          <div id="parent-child-units-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 pt-1">
             <!-- Populated dynamically -->
           </div>
         </div>
@@ -426,8 +370,9 @@
 
     <!-- =================================================================== -->
     <!-- OPERATIONAL WIDGETS DECK (Print Tag, Auto Tag Gen, Tag Scanner)     -->
+    <!-- Loaded strictly for assigned workstation users only                 -->
     <!-- =================================================================== -->
-    <div id="section-operational-widgets-deck" class="space-y-4 mb-8">
+    <div id="section-operational-widgets-deck" class="hidden space-y-4 mb-8">
       <div class="flex items-center justify-between">
         <h3 class="text-xs font-extrabold text-gray-700 uppercase tracking-wider flex items-center space-x-1.5">
           <span>🎛️</span><span>Operational Execution Widgets Deck</span>
@@ -437,7 +382,7 @@
         </span>
       </div>
 
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
         <!-- Widget 1: Automatic Unique Tag Generator -->
         <div id="widget-card-autotag" class="bg-white border-2 border-purple-200 rounded-2xl p-5 shadow-sm space-y-3 flex flex-col justify-between">
           <div>
@@ -542,33 +487,15 @@
       </div>
     </div>
 
-    <!-- Strict Read-Only Notice Banner (shown when user is NOT assigned to work in this unit) -->
-    <div id="stage-readonly-banner" class="hidden mb-6 p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start space-x-3 shadow-xs">
-      <span class="text-lg">🔒</span>
-      <div class="text-xs leading-relaxed">
-        <div class="font-extrabold text-amber-950">Read-Only View — Unit Not Assigned to Your Account</div>
-        <div class="text-amber-800 mt-0.5">You can inspect the finished products list, recorded parameters, and component BoM in this unit, but only users assigned to this unit can reserve components, add products, or edit records.</div>
-      </div>
-    </div>
-
     <!-- =================================================================== -->
     <!-- STAGE PRODUCTS & PROPERTIES REGISTRY (Purchase, Inspection & Beyond) -->
     <!-- =================================================================== -->
     <div id="section-stage-products-registry" class="bg-white border-2 border-indigo-100 rounded-2xl shadow-sm p-6 mb-8">
       <div class="flex flex-wrap items-center justify-between gap-4 mb-4 pb-3 border-b border-gray-100">
-        <div>
-          <div class="flex items-center space-x-2">
-            <span class="text-xl">📦</span>
-            <h2 id="stage-registry-title" class="text-sm font-extrabold uppercase tracking-wider text-gray-900">
-              Products & Properties Registry
-            </h2>
-            <span id="stage-registry-count-badge" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-900 border border-indigo-200">
-              0 Products
-            </span>
-          </div>
-          <p id="stage-registry-subtitle" class="text-xs text-gray-500 mt-1 max-w-2xl leading-relaxed">
-            Registered product lots with traceable properties: serial numbers, quantities, storage locations, manufacturers, and custom dynamic fields.
-          </p>
+        <div class="flex items-center space-x-2">
+          <span id="stage-registry-count-badge" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-900 border border-indigo-200">
+            0 Products
+          </span>
         </div>
 
         <div class="flex items-center space-x-2">
@@ -579,10 +506,6 @@
           <button id="btn-registry-add-product" onclick="StagePage.openAddProductModal()"
                   class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-sm transition-all flex items-center space-x-1.5">
             <span>+</span><span>Add Product</span>
-          </button>
-          <button id="btn-registry-add-field" onclick="StagePage.openAddFieldModal()"
-                  class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-lg text-xs font-bold shadow-sm transition-all flex items-center space-x-1.5">
-            <span>🏷️</span><span>+ Add Field</span>
           </button>
           <button onclick="StagePage.loadFinishedProducts()"
                   class="text-xs px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg font-medium transition-colors flex items-center space-x-1">
@@ -610,59 +533,6 @@
             <span>❌ Faulty (Rejected)</span>
             <span id="filter-count-faulty" class="ml-1 px-1.5 py-0.2 rounded bg-rose-100 text-[10px]">0</span>
           </button>
-        </div>
-
-        <div class="flex items-center space-x-2 text-xs">
-          <button id="btn-toggle-procured-panel" onclick="StagePage.toggleProcuredPanel()"
-                  class="px-3 py-1.5 rounded-lg font-bold bg-white hover:bg-slate-100 text-teal-800 border border-teal-300 shadow-sm transition-all flex items-center space-x-1.5">
-            <span>📋</span><span>Procured Components Catalog</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Shared Procured Components Catalog Panel (Receive -> Inspect -> Store & Kit) -->
-      <div id="section-procured-catalog-panel" class="hidden mb-6 p-4 bg-teal-50/60 border-2 border-teal-200 rounded-2xl">
-        <div class="flex items-center justify-between mb-3 pb-2 border-b border-teal-200">
-          <div>
-            <h3 class="text-sm font-extrabold uppercase tracking-wider text-teal-950 flex items-center space-x-2">
-              <span>📥</span><span>Externally Procured Components Catalog (Receive • Inspect • Store & Kit)</span>
-            </h3>
-            <p class="text-xs text-teal-700 mt-0.5">Admin-selected external parts catalog sourced from outside suppliers. Shared across Receive, Inspect, and Store & Kit.</p>
-          </div>
-          <div class="flex items-center space-x-2">
-            <button id="btn-add-procured-component" onclick="StagePage.openAddProcuredModal()"
-                    class="hidden px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-bold shadow-sm transition-all flex items-center space-x-1">
-              <span>+</span><span>Add Procured Part</span>
-            </button>
-            <button onclick="StagePage.toggleProcuredPanel()" class="text-teal-700 hover:text-teal-900 font-bold text-sm px-2">✕</button>
-          </div>
-        </div>
-
-        <div class="overflow-x-auto border border-teal-200 rounded-xl bg-white text-xs">
-          <table class="w-full text-left">
-            <thead class="bg-teal-100/70 text-teal-900 uppercase text-[10px] font-bold">
-              <tr>
-                <th class="py-2.5 px-3">Item Code</th>
-                <th class="py-2.5 px-3">Part Name</th>
-                <th class="py-2.5 px-3">Category</th>
-                <th class="py-2.5 px-3">Supplier</th>
-                <th class="py-2.5 px-3">Specifications</th>
-                <th class="py-2.5 px-3 text-center">Unit</th>
-                <th class="py-2.5 px-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody id="procured-components-table-body" class="divide-y divide-teal-100">
-              <!-- Populated dynamically -->
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- Active Stage Custom Fields Chips -->
-      <div class="mb-4 flex flex-wrap items-center gap-1.5">
-        <span class="text-[10px] font-bold uppercase tracking-wider text-gray-400 mr-1">Active Stage Fields:</span>
-        <div id="stage-registry-fields-chips" class="flex flex-wrap items-center gap-1.5">
-          <!-- Populated dynamically -->
         </div>
       </div>
 
@@ -710,6 +580,7 @@
               <th class="py-2.5 px-3 text-center">Status</th>
               <th class="py-2.5 px-3">Manufacturer</th>
               <th class="py-2.5 px-3">Inspected By &amp; Date</th>
+              <th class="py-2.5 px-3 text-right">Action</th>
             </tr>
           </thead>
           <tbody id="faulty-items-tbody" class="divide-y divide-rose-100">
@@ -920,7 +791,7 @@
             </div>
             <div>
               <label class="block text-xs font-bold text-gray-700 mb-1" for="newprod-code">Output Product Code *</label>
-              <input type="text" id="newprod-code" placeholder="e.g. QKD-OPT-SPD"
+              <input type="text" id="newprod-code" placeholder="e.g. PART-MOD-01"
                      class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg font-mono uppercase focus:outline-none focus:ring-2 focus:ring-indigo-500">
             </div>
           </div>
@@ -1085,7 +956,7 @@
 
           <div>
             <label class="block text-xs font-bold text-gray-700 mb-1" for="editprod-manufacturer">Manufacturer</label>
-            <input type="text" id="editprod-manufacturer" placeholder="e.g. Cryomech, Semrock, Thorlabs"
+            <input type="text" id="editprod-manufacturer" placeholder="e.g. Manufacturer Name"
                    class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium">
           </div>
 
@@ -1149,7 +1020,7 @@
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="block font-bold text-gray-700 mb-1">Supplier / Vendor</label>
-            <input type="text" id="receive-vendor-input" placeholder="e.g. Advanced Photonics Foundry" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 text-xs">
+            <input type="text" id="receive-vendor-input" placeholder="e.g. Hardware Supplier Corp" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 text-xs">
           </div>
           <div>
             <label class="block font-bold text-gray-700 mb-1">PO / Lot Number (Optional)</label>
@@ -1215,7 +1086,7 @@
               Supplier / Vendor <span class="text-rose-500">*</span>
             </label>
             <input type="text" id="create-po-supplier" required list="suppliers-datalist"
-                   placeholder="e.g. Thorlabs, Hamamatsu, TII Vendor"
+                   placeholder="e.g. Component Supplier"
                    class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 text-xs">
             <datalist id="suppliers-datalist"></datalist>
           </div>
@@ -1603,69 +1474,6 @@
   </div>
 
   <!-- ============================================================= -->
-  <!-- MODAL: ADD PROCURED COMPONENT (ADMIN ONLY)                    -->
-  <!-- ============================================================= -->
-  <div id="modal-add-procured-part" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-xl w-full shadow-2xl p-6 border border-gray-100 max-h-[92vh] overflow-y-auto">
-      <div class="flex items-center justify-between mb-3 pb-3 border-b border-gray-100">
-        <h3 class="text-base font-bold text-gray-900 flex items-center space-x-2">
-          <span>📥</span><span>Add Externally Procured Part</span>
-        </h3>
-        <button onclick="StagePage.closeModals()" class="text-gray-400 hover:text-gray-700 text-sm font-bold">✕</button>
-      </div>
-
-      <form onsubmit="StagePage.submitAddProcuredPart(event)" class="space-y-3 text-xs">
-        <div>
-          <label class="block font-bold text-gray-700 mb-1">Item Code / Part Number <span class="text-rose-500">*</span></label>
-          <input type="text" id="proc-code" required placeholder="e.g. OPT-LD-1550-DFB"
-                 class="w-full px-3 py-2 border border-gray-300 rounded-lg font-mono uppercase focus:ring-2 focus:ring-teal-500">
-        </div>
-
-        <div>
-          <label class="block font-bold text-gray-700 mb-1">Part Name <span class="text-rose-500">*</span></label>
-          <input type="text" id="proc-name" required placeholder="e.g. DFB Pulsed Laser Diode 1550nm"
-                 class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal-500">
-        </div>
-
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block font-bold text-gray-700 mb-1">Category</label>
-            <input type="text" id="proc-category" placeholder="Optical Systems / Lasers"
-                   class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal-500">
-          </div>
-          <div>
-            <label class="block font-bold text-gray-700 mb-1">Supplier / Vendor</label>
-            <input type="text" id="proc-supplier" placeholder="Advanced Optical Foundry"
-                   class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal-500">
-          </div>
-        </div>
-
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block font-bold text-gray-700 mb-1">Unit of Measure</label>
-            <input type="text" id="proc-unit" value="PCS"
-                   class="w-full px-3 py-2 border border-gray-300 rounded-lg uppercase focus:ring-2 focus:ring-teal-500">
-          </div>
-          <div>
-            <label class="block font-bold text-gray-700 mb-1">Key Specification</label>
-            <input type="text" id="proc-spec" placeholder="1550nm, 50ps pulse width"
-                   class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal-500">
-          </div>
-        </div>
-
-        <div class="flex items-center justify-end space-x-2 pt-3 border-t border-gray-100">
-          <button type="button" onclick="StagePage.closeModals()" class="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50 font-semibold">
-            Cancel
-          </button>
-          <button type="submit" class="px-5 py-2 bg-teal-600 hover:bg-teal-700 text-white font-bold rounded-lg shadow-sm">
-            Save Procured Part
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- ============================================================= -->
   <!-- MODAL: CARRIED-FORWARD PARAMETERS LEDGER                      -->
   <!-- ============================================================= -->
   <div id="modal-params-ledger" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
@@ -1733,6 +1541,64 @@
     </div>
   </div>
 
+  <!-- ============================================================= -->
+  <!-- MODAL: DROP FAULTY COMPONENT (INCOMING INSPECTION)            -->
+  <!-- ============================================================= -->
+  <div id="modal-drop-faulty" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl p-6 border border-rose-200">
+      <div class="flex items-center justify-between mb-3 pb-3 border-b border-rose-100">
+        <div class="flex items-center space-x-2">
+          <span class="text-xl">🗑️</span>
+          <div>
+            <h3 class="text-base font-bold text-rose-950">Drop Faulty Component</h3>
+            <p class="text-[11px] text-rose-600">Remove non-conforming component from incoming inspection</p>
+          </div>
+        </div>
+        <button type="button" onclick="StagePage.closeModals()" class="text-gray-400 hover:text-gray-600 text-lg font-bold">✕</button>
+      </div>
+
+      <form id="form-drop-faulty" onsubmit="StagePage.submitDropFaulty(event)" class="space-y-4 text-xs">
+        <input type="hidden" id="drop-faulty-product-id" value="">
+        <input type="hidden" id="drop-faulty-source" value="stage">
+
+        <div class="p-3 bg-rose-50/70 border border-rose-200 rounded-xl space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] font-bold uppercase text-rose-700">Component</span>
+            <span id="drop-faulty-serial" class="font-mono font-bold text-[11px] px-2 py-0.5 rounded bg-white border border-rose-200 text-rose-900">--</span>
+          </div>
+          <div id="drop-faulty-name" class="font-bold text-gray-900 text-sm">--</div>
+          <div id="drop-faulty-code" class="font-mono text-[10px] text-gray-500">--</div>
+          <div class="pt-1.5 border-t border-rose-200/70">
+            <span class="text-[10px] font-bold uppercase text-rose-700 block">Defect Reason:</span>
+            <span id="drop-faulty-defect" class="text-rose-900 font-semibold">--</span>
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-bold text-gray-700 mb-1" for="drop-faulty-reason">
+            Drop / Disposition Notes <span class="text-gray-400 font-normal">(Optional)</span>
+          </label>
+          <textarea id="drop-faulty-reason" rows="2"
+                    placeholder="e.g. Scrapped after failed optical check, Returned to vendor (RMA)..."
+                    class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500 text-xs"></textarea>
+        </div>
+
+        <div class="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-900">
+          <strong>Traceability Notice:</strong> Dropping removes this faulty component from active incoming inspection and prevents it from advancing downstream, while preserving an immutable audit record.
+        </div>
+
+        <div class="flex items-center justify-end space-x-2 pt-3 border-t border-gray-100">
+          <button type="button" onclick="StagePage.closeModals()" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-600 hover:bg-gray-50">
+            Cancel
+          </button>
+          <button type="submit" id="btn-confirm-drop-faulty" class="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold shadow-sm flex items-center space-x-1.5">
+            <span>🗑️</span><span>Drop Component</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Toast Container -->
   <div id="toast-container" class="fixed bottom-4 right-4 z-50 space-y-2"></div>
 
@@ -1744,9 +1610,9 @@
     </div>
   </footer>
 
-  <script src="js/api.js?v=20261206d"></script>
-  <script src="js/layout.js?v=20261206d"></script>
+  <script src="js/api.js?v=20261210s"></script>
+  <script src="js/layout.js?v=20261210s"></script>
   <script src="js/app.js?v=20261206b"></script>
-  <script src="js/stage.js?v=20261206b"></script>
+  <script src="js/stage.js?v=20261210t"></script>
 </body>
 </html>

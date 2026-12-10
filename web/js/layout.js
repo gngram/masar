@@ -1,24 +1,16 @@
 /**
  * Masar Universal Layout Engine
- * Manages the Collapsible Left Sidebar, Vertical Navigation Workspace,
- * Expandable Production Units Tree, and Workspace Customization.
+ * Manages the Inexto-style Top Navigation Menu (including Production Units Mega-Menu),
+ * User Profile / Password / Logout Header Bar, Page Header Dividers, Card Grid Separators,
+ * Checkerboard Card Shading, and Production-Unit-Scoped Status Contexts.
  */
-
-const DEFAULT_STAGES = [
-  { stage_key: 'RECEIVE', name: 'Receive', icon: '📥' },
-  { stage_key: 'VERIFY', name: 'Verify', icon: '🔍' },
-  { stage_key: 'SCAN', name: 'Scan', icon: '🏷️' },
-  { stage_key: 'BUILD', name: 'Build', icon: '⚙️' },
-  { stage_key: 'TEST', name: 'Test', icon: '🔬' },
-  { stage_key: 'PACKAGE', name: 'Package', icon: '🎁' },
-  { stage_key: 'RELEASE', name: 'Release', icon: '🛡️' }
-];
 
 const MasarLayout = {
   productionUnits: [],
+  _globalListenersBound: false,
 
   async init() {
-    const token = typeof AuthState !== 'undefined' ? AuthState.getToken() : (localStorage.getItem('masar_token'));
+    const token = typeof AuthState !== 'undefined' ? AuthState.getToken() : localStorage.getItem('masar_token');
     const currentPath = window.location.pathname.split('/').pop() || 'index.html';
     const isLanding = currentPath === 'index.html' || currentPath === '';
 
@@ -26,133 +18,762 @@ const MasarLayout = {
       return;
     }
 
-    this.injectSidebar();
-    this.injectCustomizerModal();
+    this.enhanceSiteHeader();
+    this.injectUserProfileModal();
     this.injectChangePasswordModal();
-    this.loadCustomization();
+    this.renderTopNav();
+    this.updateHeaderUserDisplay();
+    this.initEvenColumnObserver();
     await this.loadProductionUnits();
+    this.renderTopNav();
+    this.updateHeaderUserDisplay();
   },
 
-  injectSidebar() {
-    const token = typeof AuthState !== 'undefined' ? AuthState.getToken() : (localStorage.getItem('masar_token'));
+  _bindGlobalNavListeners() {
+    if (this._globalListenersBound) return;
+    this._globalListenersBound = true;
+
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.masar-nav-dropdown') && !e.target.closest('.masar-mobile-nav-btn') && !e.target.closest('#masar-mobile-nav-drawer')) {
+        this.closeAllDropdowns();
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        this.closeAllDropdowns();
+        this.closeUserProfileModal();
+        this.closeChangePasswordModal();
+      }
+    });
+  },
+
+  enhanceSiteHeader() {
+    const header = document.querySelector('body > header');
+    if (!header) return;
+
+    this._bindGlobalNavListeners();
+
+    if (header.dataset.masarHeaderEnhanced !== 'true') {
+      header.dataset.masarHeaderEnhanced = 'true';
+
+      // Upgrade logo link & brand typography consistently across all pages
+      const logoLink = header.querySelector('a[href="index.html"] img')?.closest('a');
+      if (logoLink) {
+        logoLink.classList.add('masar-header-logo-link');
+      }
+
+      const brandLink = Array.from(header.querySelectorAll('a[href="index.html"]'))
+        .find(a => !a.querySelector('img') && (a.textContent || '').trim().toUpperCase().startsWith('MASAR'));
+      if (brandLink) {
+        brandLink.classList.add('masar-header-brand-title');
+        const titleRow = brandLink.parentElement;
+        if (titleRow && !titleRow.querySelector('.masar-header-arabic-pill')) {
+          const pill = document.createElement('span');
+          pill.className = 'masar-header-arabic-pill px-2 py-0.5 rounded-md text-[11px] font-bold bg-teal-400/20 text-teal-200 border border-teal-400/35';
+          pill.textContent = 'مسار';
+          brandLink.insertAdjacentElement('afterend', pill);
+        }
+        // Hide noisy industrial flow badge inside brand row so top nav stays clean & spacious
+        if (titleRow) {
+          Array.from(titleRow.querySelectorAll('span')).forEach(sp => {
+            if (!sp.classList.contains('masar-header-arabic-pill')) {
+              sp.classList.add('hidden');
+            }
+          });
+        }
+        const brandContainer = titleRow ? titleRow.parentElement : null;
+        if (brandContainer) {
+          const sub = Array.from(brandContainer.children).find(el => el.tagName === 'SPAN');
+          if (sub) sub.classList.add('masar-header-subtitle');
+        }
+      }
+
+      // Clicking MASAR logo/brand resets Team Management drill-down and jumps to Production Units home
+      header.querySelectorAll('a[href="index.html"]').forEach(link => {
+        link.addEventListener('click', (e) => this.goHome(e));
+      });
+    }
+
+    const topBar = header.firstElementChild;
+    if (!topBar) return;
+
+    // Ensure topBar has: [Brand] [Top Navigation Menu] [Right Controls (Mobile Toggle + User Menu & Logout)]
+    const brandBlock = topBar.firstElementChild;
+    if (brandBlock) {
+      brandBlock.classList.add('shrink-0');
+    }
+
+    let userSlot = document.getElementById('masar-header-user-slot');
+    if (!userSlot) {
+      const existingRight = topBar.children.length >= 2 ? topBar.children[topBar.children.length - 1] : null;
+      if (existingRight && existingRight !== brandBlock && existingRight.id !== 'masar-top-nav') {
+        userSlot = existingRight;
+        userSlot.id = 'masar-header-user-slot';
+        userSlot.className = 'flex items-center gap-2 shrink-0';
+      } else {
+        userSlot = document.createElement('div');
+        userSlot.id = 'masar-header-user-slot';
+        userSlot.className = 'flex items-center gap-2 shrink-0';
+        topBar.appendChild(userSlot);
+      }
+    }
+
+    let topNav = document.getElementById('masar-top-nav');
+    if (!topNav) {
+      topNav = document.createElement('nav');
+      topNav.id = 'masar-top-nav';
+      topNav.setAttribute('aria-label', 'Primary Navigation');
+      topBar.insertBefore(topNav, userSlot);
+    }
+
+    let mobileDrawer = document.getElementById('masar-mobile-nav-drawer');
+    if (!mobileDrawer) {
+      mobileDrawer = document.createElement('div');
+      mobileDrawer.id = 'masar-mobile-nav-drawer';
+      header.appendChild(mobileDrawer);
+    }
+
+    this.renderTopNav();
+    this.updateHeaderUserDisplay();
+  },
+
+  toggleTopDropdown(menuKey, event) {
+    if (event) event.stopPropagation();
+    const target = document.querySelector(`.masar-nav-dropdown[data-nav-menu="${menuKey}"]`);
+    if (!target) return;
+    const wasOpen = target.classList.contains('open');
+    this.closeAllDropdowns();
+    if (!wasOpen) {
+      target.classList.add('open');
+      const btn = target.querySelector('.masar-topnav-trigger');
+      if (btn) btn.setAttribute('aria-expanded', 'true');
+    }
+  },
+
+  toggleMobileNav(event) {
+    if (event) event.stopPropagation();
+    const drawer = document.getElementById('masar-mobile-nav-drawer');
+    if (drawer) drawer.classList.toggle('open');
+  },
+
+  closeAllDropdowns() {
+    document.querySelectorAll('.masar-nav-dropdown.open').forEach(el => {
+      el.classList.remove('open');
+      const btn = el.querySelector('.masar-topnav-trigger');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    });
+    document.querySelectorAll('.masar-pu-menu-item.sub-open').forEach(el => {
+      el.classList.remove('sub-open');
+    });
+    const drawer = document.getElementById('masar-mobile-nav-drawer');
+    if (drawer) drawer.classList.remove('open');
+  },
+
+  togglePuSubmenu(puId, event) {
+    if (event) event.stopPropagation();
+    const target = document.querySelector(`.masar-pu-menu-item[data-pu-id="${puId}"]`);
+    if (!target) return;
+    const wasOpen = target.classList.contains('sub-open');
+    document.querySelectorAll('.masar-pu-menu-item.sub-open').forEach(el => {
+      el.classList.remove('sub-open');
+    });
+    if (!wasOpen) {
+      target.classList.add('sub-open');
+    }
+  },
+
+  renderTopNav() {
+    const topNav = document.getElementById('masar-top-nav');
+    const mobileDrawer = document.getElementById('masar-mobile-nav-drawer');
+    if (!topNav) return;
+
+    const token = typeof AuthState !== 'undefined' ? AuthState.getToken() : localStorage.getItem('masar_token');
+    if (!token) {
+      topNav.innerHTML = '';
+      if (mobileDrawer) mobileDrawer.innerHTML = '';
+      return;
+    }
+
     const currentPath = window.location.pathname.split('/').pop() || 'index.html';
     const isLanding = currentPath === 'index.html' || currentPath === '';
-    if (!token && isLanding) return;
+    const urlParams = new URLSearchParams(window.location.search);
+    const activePuId = urlParams.get('pu') || urlParams.get('pu_id') || sessionStorage.getItem('masar_active_tenant_pu_id') || '';
+    const pus = this.productionUnits || [];
 
-    const mainEl = document.querySelector('main');
-    if (!mainEl || document.getElementById('masar-sidebar')) return;
+    const puPageFiles = ['procurement.html', 'production.html', 'stock.html', 'pipeline.html', 'stage.html', 'build.html', 'assembly.html'];
+    const isPuSectionActive = puPageFiles.includes(currentPath);
 
-    // Wrap main content
-    const wrapper = document.createElement('div');
-    wrapper.id = 'masar-layout-wrapper';
+    const puOptions = [
+      { label: 'Procurement', icon: '📑', page: 'procurement.html' },
+      { label: 'Production Status', icon: '🏭', page: 'production.html' },
+      { label: 'Stock', icon: '📦', page: 'stock.html' },
+      { label: 'Units', icon: '🔗', page: 'pipeline.html' }
+    ];
 
-    const sidebar = document.createElement('aside');
-    sidebar.id = 'masar-sidebar';
-    sidebar.className = localStorage.getItem('masar_sidebar_collapsed') === 'true' ? 'collapsed' : '';
+    const puMenuItemsHtml = pus.length === 0
+      ? `<div class="px-3.5 py-3 text-xs text-slate-400 italic">Loading production units...</div>`
+      : pus.map(pu => {
+          const isThisPuActive = isPuSectionActive && String(activePuId) === String(pu.id);
+          const puName = this._escapeHtml(pu.name || pu.code);
+          const puCode = this._escapeHtml(pu.code || '');
+          const puTip = this._escapeHtml(pu.description ? `${pu.name} — ${pu.description}` : (pu.name || pu.code));
+          const onSelectPu = `sessionStorage.setItem('masar_active_tenant_pu_id', '${this._escapeHtml(pu.id)}'); sessionStorage.setItem('masar_active_pu_name', '${this._escapeHtml(pu.name || pu.code || '')}')`;
 
-    sidebar.innerHTML = `
-      <!-- Sidebar Header / Brand & Toggle -->
-      <div class="p-3 border-b border-gray-800 flex items-center justify-between text-xs text-gray-400">
-        <div class="sidebar-label font-bold text-gray-200 tracking-wider flex items-center space-x-2 uppercase text-[11px]">
-          <span class="text-sm">⚡</span>
-          <span>MASAR (مسار)</span>
-        </div>
-        <button onclick="MasarLayout.toggleSidebar()" class="p-1 hover:text-white rounded hover:bg-gray-800 transition-colors" title="Toggle Sidebar">
-          ☰
-        </button>
-      </div>
+          const submenuLinks = puOptions.map(opt => {
+            const isOptActive = isThisPuActive && (
+              currentPath === opt.page ||
+              (opt.page === 'pipeline.html' && ['pipeline.html', 'stage.html', 'build.html', 'assembly.html'].includes(currentPath))
+            );
+            return `
+              <a href="${opt.page}?pu=${encodeURIComponent(pu.id)}"
+                 onclick="${onSelectPu}"
+                 class="masar-dropdown-item ${isOptActive ? 'active' : ''}">
+                <span class="flex items-center gap-2 min-w-0">
+                  <span class="masar-dropdown-icon">${opt.icon}</span>
+                  <span class="truncate">${opt.label}</span>
+                </span>
+              </a>
+            `;
+          }).join('');
 
-      <!-- Quick Actions / Workspace Customizer -->
-      <div class="p-2 border-b border-gray-800/80">
-        <button onclick="MasarLayout.openCustomizer()" class="w-full sidebar-item bg-indigo-600/20 text-indigo-300 hover:bg-indigo-600/40 border border-indigo-500/30 font-bold py-1.5 justify-center">
-          <span class="sidebar-icon">🎨</span>
-          <span class="sidebar-label">Customize View</span>
-        </button>
-      </div>
+          return `
+            <div class="masar-pu-menu-item" data-pu-id="${this._escapeHtml(pu.id)}">
+              <button type="button"
+                      onclick="MasarLayout.togglePuSubmenu('${this._escapeHtml(pu.id)}', event)"
+                      class="masar-pu-menu-trigger ${isThisPuActive ? 'active' : ''}"
+                      title="${puTip}">
+                <span class="flex items-center gap-2 min-w-0">
+                  <span class="text-sm shrink-0">🏭</span>
+                  <span class="truncate">${puName}</span>
+                  ${puCode && puCode !== puName ? `<span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 shrink-0">${puCode}</span>` : ''}
+                </span>
+                <span class="masar-pu-chevron">▸</span>
+              </button>
 
-      <!-- Main Navigation Links -->
-      <div class="py-2 flex-1 overflow-y-auto space-y-0.5 text-xs">
-        <div class="sidebar-label px-3 py-1 text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-          Navigation
-        </div>
-        <a href="index.html" class="sidebar-item ${isLanding ? 'active' : ''}">
-          <span class="sidebar-icon">🏠</span><span class="sidebar-label">Home</span>
-        </a>
-        <a href="dashboard.html" class="sidebar-item ${currentPath === 'dashboard.html' ? 'active' : ''}">
-          <span class="sidebar-icon">📊</span><span class="sidebar-label">Dashboard</span>
-        </a>
-        <a id="sidebar-traceability-chain-link" href="pipeline.html" class="sidebar-item ${currentPath === 'pipeline.html' ? 'active' : ''}" title="Traceability Chain">
-          <span class="sidebar-icon">🔗</span><span class="sidebar-label">Traceability Chain</span>
-        </a>
+              <div class="masar-submenu-panel">
+                <div class="masar-dropdown-header flex items-center justify-between gap-2">
+                  <span class="truncate">${puName}</span>
+                  ${puCode ? `<span class="font-mono text-[10px] text-teal-700">${puCode}</span>` : ''}
+                </div>
+                <div class="py-1.5">
+                  ${submenuLinks}
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('');
 
-        <!-- Production Units Section -->
-        <div class="sidebar-label px-3 pt-3 pb-1 text-[10px] font-bold text-gray-400 uppercase tracking-wider border-t border-gray-800 flex items-center justify-between">
+    topNav.innerHTML = `
+      <a href="index.html"
+         onclick="MasarLayout.goHome(event)"
+         class="masar-topnav-trigger ${isLanding ? 'active' : ''}">
+        <span>Main Page</span>
+      </a>
+      <div class="masar-nav-dropdown" data-nav-menu="production-units">
+        <button type="button"
+                class="masar-topnav-trigger ${isPuSectionActive ? 'active' : ''}"
+                aria-haspopup="true"
+                aria-expanded="false"
+                onclick="MasarLayout.toggleTopDropdown('production-units', event)">
           <span>Production Units</span>
-          <span id="sidebar-pu-count" class="text-[9px] px-1.5 py-0.2 bg-gray-800 text-gray-400 rounded-full font-mono">0</span>
-        </div>
-        <div id="sidebar-production-units-container" class="space-y-1 py-1 px-1">
-          <span class="px-3 text-[10px] text-gray-400 block italic">Loading units...</span>
-        </div>
-      </div>
-
-      <!-- Account & Workspace Settings Footer -->
-      <div class="p-2 border-t border-gray-800 space-y-1.5">
-        <button onclick="MasarLayout.openChangePasswordModal()" class="w-full sidebar-item bg-slate-800/80 text-gray-200 hover:bg-indigo-600/30 hover:text-white border border-gray-700/80 font-semibold py-1.5 text-xs justify-start" title="Change Your Password">
-          <span class="sidebar-icon">🔑</span>
-          <span class="sidebar-label">Change Password</span>
+          <span class="masar-nav-caret">▾</span>
         </button>
-        <div class="px-1 pt-1 text-[11px] text-gray-400 flex items-center justify-between">
-          <div class="sidebar-label truncate">
-            <span class="text-gray-400 block text-[9px] uppercase font-bold">Workspace:</span>
-            <span class="font-bold text-gray-200">Masar Industrial</span>
+        <div class="masar-dropdown-panel masar-pu-dropdown-panel" data-dropdown-panel="production-units">
+          <div class="masar-dropdown-header">Production Units (${pus.length})</div>
+          <div class="py-1.5">
+            ${puMenuItemsHtml}
           </div>
-          <button onclick="MasarLayout.openCustomizer()" class="text-indigo-400 hover:text-indigo-300 text-xs" title="Customize View">⚙️</button>
         </div>
       </div>
     `;
 
-    mainEl.parentNode.insertBefore(wrapper, mainEl);
-    wrapper.appendChild(sidebar);
+    // Populate responsive mobile drawer mirroring Main Page + Production Units (with 4 options each)
+    if (mobileDrawer) {
+      const mobilePusHtml = pus.length === 0
+        ? `<div class="text-xs text-slate-500 italic py-1">Loading production units...</div>`
+        : pus.map(pu => {
+            const onSelectPu = `sessionStorage.setItem('masar_active_tenant_pu_id', '${this._escapeHtml(pu.id)}'); sessionStorage.setItem('masar_active_pu_name', '${this._escapeHtml(pu.name || pu.code || '')}')`;
+            return `
+              <div class="py-2 border-b border-slate-800 last:border-b-0">
+                <div class="text-xs font-bold text-white mb-1.5 flex items-center gap-1.5">
+                  <span>🏭</span>
+                  <span>${this._escapeHtml(pu.name || pu.code)}</span>
+                  ${pu.code ? `<span class="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-800 text-cyan-300">${this._escapeHtml(pu.code)}</span>` : ''}
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                  ${puOptions.map(opt => `
+                    <a href="${opt.page}?pu=${encodeURIComponent(pu.id)}"
+                       onclick="${onSelectPu}"
+                       class="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-slate-800 text-slate-200 hover:bg-indigo-600 hover:text-white">
+                      ${opt.icon} ${opt.label}
+                    </a>
+                  `).join('')}
+                </div>
+              </div>
+            `;
+          }).join('');
 
-    const mainContainer = document.createElement('div');
-    mainContainer.id = 'masar-main-content';
-    wrapper.appendChild(mainContainer);
-    mainContainer.appendChild(mainEl);
-
-    // Add Sidebar toggle button into global header if present
-    const headerLeft = document.querySelector('header .flex.items-center.space-x-3');
-    if (headerLeft && !document.getElementById('header-sidebar-toggle-btn')) {
-      const toggleBtn = document.createElement('button');
-      toggleBtn.id = 'header-sidebar-toggle-btn';
-      toggleBtn.className = 'mr-2 p-1 text-gray-400 hover:text-white rounded hover:bg-gray-800 transition-colors text-base';
-      toggleBtn.title = 'Toggle Left Sidebar (Masar Navigation)';
-      toggleBtn.innerHTML = '☰';
-      toggleBtn.onclick = () => MasarLayout.toggleSidebar();
-      headerLeft.insertBefore(toggleBtn, headerLeft.firstChild);
+      mobileDrawer.innerHTML = `
+        <div class="max-w-7xl mx-auto space-y-1 text-xs">
+          <a href="index.html" onclick="MasarLayout.goHome(event)" class="block py-2 font-bold text-white hover:text-cyan-300 border-b border-slate-800">
+            🏠 Main Page
+          </a>
+          <div class="pt-1">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-cyan-300/80 mb-1">Production Units</div>
+            ${mobilePusHtml}
+          </div>
+        </div>
+      `;
     }
   },
 
-  toggleSidebar() {
-    const sidebar = document.getElementById('masar-sidebar');
-    if (!sidebar) return;
-    sidebar.classList.toggle('collapsed');
-    const isCollapsed = sidebar.classList.contains('collapsed');
-    localStorage.setItem('masar_sidebar_collapsed', isCollapsed ? 'true' : 'false');
+  updateHeaderUserDisplay() {
+    const slot = document.getElementById('masar-header-user-slot');
+    if (!slot) return;
+
+    const token = typeof AuthState !== 'undefined' ? AuthState.getToken() : localStorage.getItem('masar_token');
+    if (!token) {
+      slot.innerHTML = '';
+      return;
+    }
+
+    const user = typeof AuthState !== 'undefined' ? AuthState.getUser() : null;
+    const displayName = (user && (user.full_name || user.email))
+      || localStorage.getItem('masar_user_full_name')
+      || localStorage.getItem('masar_user_email')
+      || 'User';
+    const email = (user && user.email) || localStorage.getItem('masar_user_email') || '';
+    const initial = String(displayName).trim().charAt(0).toUpperCase() || 'U';
+
+    slot.innerHTML = `
+      <button type="button"
+              class="masar-mobile-nav-btn"
+              onclick="MasarLayout.toggleMobileNav(event)"
+              aria-label="Toggle Navigation Menu"
+              title="Menu">
+        ☰
+      </button>
+
+      <div class="masar-user-menu-group">
+        <div class="masar-nav-dropdown masar-user-dropdown" data-nav-menu="user">
+          <button type="button"
+                  id="masar-header-user-btn"
+                  onclick="MasarLayout.toggleTopDropdown('user', event)"
+                  class="masar-topnav-trigger masar-user-trigger"
+                  aria-haspopup="true"
+                  aria-expanded="false"
+                  title="User Menu">
+            <span class="masar-user-avatar">${this._escapeHtml(initial)}</span>
+            <span class="font-bold text-xs tracking-wide max-w-[140px] truncate">${this._escapeHtml(displayName)}</span>
+            <span class="masar-nav-caret">▾</span>
+          </button>
+
+          <div class="masar-dropdown-panel masar-dropdown-panel-right" data-dropdown-panel="user">
+            <div class="px-3.5 py-2.5 border-b border-slate-100 bg-slate-50/80 rounded-t-lg">
+              <div class="text-xs font-extrabold text-slate-900 truncate">${this._escapeHtml(displayName)}</div>
+              ${email ? `<div class="text-[11px] font-mono text-slate-500 truncate mt-0.5">${this._escapeHtml(email)}</div>` : ''}
+            </div>
+            <div class="py-1.5">
+              <button type="button"
+                      onclick="MasarLayout.closeAllDropdowns(); MasarLayout.openUserProfileModal();"
+                      class="masar-dropdown-item w-full text-left">
+                <span class="flex items-center gap-2">
+                  <span class="masar-dropdown-icon">👤</span>
+                  <span>Profile</span>
+                </span>
+              </button>
+              <button type="button"
+                      onclick="MasarLayout.closeAllDropdowns(); MasarLayout.openChangePasswordModal();"
+                      class="masar-dropdown-item w-full text-left">
+                <span class="flex items-center gap-2">
+                  <span class="masar-dropdown-icon">🔑</span>
+                  <span>Change Password</span>
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <span class="masar-user-sep" aria-hidden="true"></span>
+
+        <button type="button"
+                id="masar-header-logout-btn"
+                onclick="MasarLayout.signOut()"
+                class="masar-logout-btn"
+                title="Logout">
+          <span>⏻</span>
+          <span>Logout</span>
+        </button>
+      </div>
+    `;
   },
 
-  stagesByPU: {},
+  goHome(event) {
+    sessionStorage.removeItem('masar_selected_pu');
+    sessionStorage.removeItem('masar_selected_bu');
+    this.closeAllDropdowns();
+    const currentPath = window.location.pathname.split('/').pop() || 'index.html';
+    const isLanding = currentPath === 'index.html' || currentPath === '';
+    if (isLanding && typeof AdminPortal !== 'undefined' && typeof AdminPortal.loadProductionUnits === 'function') {
+      const isServerAdmin = typeof AuthState !== 'undefined' && AuthState.isServerAdmin && AuthState.isServerAdmin();
+      if (isServerAdmin) {
+        if (event) event.preventDefault();
+        AdminPortal.loadProductionUnits();
+      }
+    }
+  },
+
+  signOut() {
+    if (typeof AuthAPI !== 'undefined' && AuthAPI.logout) {
+      AuthAPI.logout().catch(() => {});
+    }
+    if (typeof AuthState !== 'undefined' && AuthState.clearSession) {
+      AuthState.clearSession();
+    } else {
+      localStorage.removeItem('masar_token');
+      localStorage.removeItem('masar_user');
+    }
+    localStorage.removeItem('masar_user_email');
+    localStorage.removeItem('masar_user_full_name');
+    localStorage.removeItem('masar_user_roles');
+    localStorage.removeItem('masar_user_is_server_admin');
+    localStorage.removeItem('masar_is_server_admin');
+    sessionStorage.removeItem('masar_selected_pu');
+    sessionStorage.removeItem('masar_selected_bu');
+    sessionStorage.removeItem('masar_active_tenant_pu_id');
+    sessionStorage.removeItem('masar_active_pu_name');
+    window.location.href = 'index.html';
+  },
+
+  _evenColObserverInitialized: false,
+  _evenColObserver: null,
+  _layoutResizeObserver: null,
+  _evenColTimer: null,
+
+  isCardGrid(grid) {
+    if (!grid || !grid.classList || !grid.classList.contains('grid')) return false;
+    if (grid.closest('form') || grid.closest('[id^="modal-"]') || grid.closest('#section-login')) {
+      return false;
+    }
+    if (grid.classList.contains('masar-card-grid')) return true;
+
+    const parentGrid = grid.parentElement ? grid.parentElement.closest('.grid') : null;
+    if (parentGrid && this.isCardGrid(parentGrid)) return false;
+
+    const children = Array.from(grid.children).filter(el => {
+      if (el.nodeType !== 1) return false;
+      if (el.classList.contains('masar-grid-dividers')) return false;
+      if (el.classList.contains('hidden') || el.style.display === 'none' || el.classList.contains('col-span-full')) return false;
+      return true;
+    });
+    if (children.length < 2) return false;
+
+    const cardLikeCount = children.filter(el => {
+      const tag = el.tagName;
+      if (tag === 'BUTTON' || tag === 'LABEL' || tag === 'INPUT' || tag === 'SELECT') return false;
+      const cls = el.className || '';
+      const hasRounded = /rounded-(lg|xl|2xl)/.test(cls);
+      const hasSurface = /\b(bg-white|bg-gradient-|bg-slate-800|border)\b/.test(cls);
+      return hasRounded && hasSurface;
+    }).length;
+
+    return cardLikeCount >= 2;
+  },
+
+  applyHeaderCardDividers(mainEl) {
+    if (!mainEl) return;
+    const banners = mainEl.querySelectorAll('.masar-page-banner, .masar-page-banner-dark');
+    banners.forEach(banner => {
+      if (banner.closest('[id^="modal-"]') || banner.closest('#section-login')) return;
+      const cs = window.getComputedStyle(banner);
+      const isVisible = cs.display !== 'none' && cs.visibility !== 'hidden' && banner.offsetParent !== null;
+      const next = banner.nextElementSibling;
+      const hasDivider = Boolean(next && next.classList.contains('masar-header-divider'));
+
+      if (isVisible) {
+        banner.classList.add('masar-has-divider');
+        if (!hasDivider) {
+          const hr = document.createElement('hr');
+          hr.className = 'masar-header-divider';
+          hr.setAttribute('aria-hidden', 'true');
+          banner.insertAdjacentElement('afterend', hr);
+        }
+      } else {
+        banner.classList.remove('masar-has-divider');
+        if (hasDivider) next.remove();
+      }
+    });
+
+    mainEl.querySelectorAll('hr.masar-header-divider').forEach(hr => {
+      const prev = hr.previousElementSibling;
+      if (!prev || (!prev.classList.contains('masar-page-banner') && !prev.classList.contains('masar-page-banner-dark'))) {
+        hr.remove();
+      }
+    });
+  },
+
+  renderCardGridDividers(grid, visibleCards, colCount) {
+    if (!grid) return;
+    let overlay = Array.from(grid.children).find(el => el.classList && el.classList.contains('masar-grid-dividers'));
+
+    if (!visibleCards || visibleCards.length < 2) {
+      if (overlay) overlay.remove();
+      grid.classList.remove('masar-separated-grid', 'masar-kpi-strip');
+      return;
+    }
+
+    grid.classList.add('masar-separated-grid');
+    grid.classList.toggle('masar-kpi-strip', colCount >= 5);
+
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.className = 'masar-grid-dividers';
+      overlay.setAttribute('aria-hidden', 'true');
+      grid.appendChild(overlay);
+    }
+
+    // Group visible cards into visual rows by offsetTop (within 12px tolerance)
+    const sorted = [...visibleCards].sort((a, b) => (a.offsetTop - b.offsetTop) || (a.offsetLeft - b.offsetLeft));
+    const rows = [];
+    sorted.forEach(card => {
+      const top = card.offsetTop;
+      let targetRow = rows.find(r => Math.abs(r.top - top) <= 12);
+      if (!targetRow) {
+        targetRow = { top, cards: [] };
+        rows.push(targetRow);
+      }
+      targetRow.cards.push(card);
+    });
+
+    rows.forEach(r => {
+      r.cards.sort((a, b) => a.offsetLeft - b.offsetLeft);
+      r.rowTop = Math.min(...r.cards.map(c => c.offsetTop));
+      r.rowBottom = Math.max(...r.cards.map(c => c.offsetTop + c.offsetHeight));
+    });
+
+    const lines = [];
+
+    // Vertical lines centered in each column gutter per row
+    rows.forEach(r => {
+      const inset = Math.min(10, Math.max(4, Math.floor((r.rowBottom - r.rowTop) * 0.08)));
+      const lineTop = r.rowTop + inset;
+      const lineHeight = Math.max(0, (r.rowBottom - r.rowTop) - inset * 2);
+      if (lineHeight <= 4) return;
+
+      for (let i = 0; i < r.cards.length - 1; i++) {
+        const leftCard = r.cards[i];
+        const rightCard = r.cards[i + 1];
+        const leftEdge = leftCard.offsetLeft + leftCard.offsetWidth;
+        const rightEdge = rightCard.offsetLeft;
+        if (rightEdge > leftEdge + 2) {
+          const midX = (leftEdge + rightEdge) / 2;
+          lines.push(
+            `<span class="masar-card-sep-v" style="left:${midX.toFixed(1)}px;top:${lineTop.toFixed(1)}px;height:${lineHeight.toFixed(1)}px;"></span>`
+          );
+        }
+      }
+    });
+
+    // Horizontal lines centered in each row gutter between consecutive rows
+    for (let rIdx = 0; rIdx < rows.length - 1; rIdx++) {
+      const curRow = rows[rIdx];
+      const nextRow = rows[rIdx + 1];
+      if (nextRow.rowTop > curRow.rowBottom + 2) {
+        const midY = (curRow.rowBottom + nextRow.rowTop) / 2;
+        lines.push(
+          `<span class="masar-card-sep-h" style="top:${midY.toFixed(1)}px;"></span>`
+        );
+      }
+    }
+
+    const nextHtml = lines.join('');
+    if (overlay.innerHTML !== nextHtml) {
+      overlay.innerHTML = nextHtml;
+    }
+  },
+
+  applyCardStackDividers(mainEl) {
+    if (!mainEl) return;
+    const isCardBlock = (el) => {
+      if (!el || el.nodeType !== 1) return false;
+      if (el.tagName === 'HR' || el.classList.contains('masar-header-divider') || el.classList.contains('masar-section-divider')) return false;
+      if (el.classList.contains('masar-page-banner') || el.classList.contains('masar-page-banner-dark')) return false;
+      if (el.classList.contains('hidden') || el.style.display === 'none') return false;
+      const cs = window.getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || el.offsetParent === null) return false;
+      if (el.classList.contains('masar-separated-grid')) return true;
+      const cls = el.className || '';
+      return /rounded-(lg|xl|2xl)/.test(cls) && /\b(bg-white|bg-gradient-|border)\b/.test(cls);
+    };
+
+    const stackSelectors = [
+      ':scope > .space-y-6',
+      '#pu-gate-content',
+      '#section-parent-stage-view',
+      '#section-workstation-view',
+      '#section-receive-workspace'
+    ];
+    const containers = new Set();
+    stackSelectors.forEach(sel => {
+      mainEl.querySelectorAll(sel).forEach(el => containers.add(el));
+    });
+
+    containers.forEach(container => {
+      Array.from(container.children).forEach(ch => {
+        if (ch.classList && ch.classList.contains('masar-section-divider')) {
+          ch.remove();
+        }
+      });
+
+      const visibleBlocks = Array.from(container.children).filter(isCardBlock);
+      for (let i = 0; i < visibleBlocks.length - 1; i++) {
+        const block = visibleBlocks[i];
+        const nextBlock = visibleBlocks[i + 1];
+        if (!block || !nextBlock) continue;
+        if (block.nextElementSibling && block.nextElementSibling.classList.contains('masar-header-divider')) continue;
+        const hr = document.createElement('hr');
+        hr.className = 'masar-section-divider';
+        hr.setAttribute('aria-hidden', 'true');
+        block.insertAdjacentElement('afterend', hr);
+      }
+    });
+  },
+
+  applyEvenColumnCardShading() {
+    const mainEl = document.querySelector('main');
+    if (!mainEl) return;
+
+    if (this._evenColObserver) {
+      this._evenColObserver.disconnect();
+    }
+
+    const ALL_CARD_TONES = ['masar-card-c1', 'masar-card-c2', 'masar-card-c1-dark', 'masar-card-c2-dark'];
+
+    try {
+      this.applyHeaderCardDividers(mainEl);
+
+      const grids = mainEl.querySelectorAll('.grid');
+      grids.forEach(grid => {
+        const allChildren = Array.from(grid.children).filter(
+          el => el.nodeType === 1 && !el.classList.contains('masar-grid-dividers')
+        );
+        const setCardTone = (el, targetClass) => {
+          ALL_CARD_TONES.forEach(cls => {
+            const want = cls === targetClass;
+            if (el.classList.contains(cls) !== want) {
+              el.classList.toggle(cls, want);
+            }
+          });
+        };
+
+        if (!this.isCardGrid(grid)) {
+          allChildren.forEach(el => setCardTone(el, null));
+          this.renderCardGridDividers(grid, [], 1);
+          return;
+        }
+
+        const style = window.getComputedStyle(grid);
+        const colsStr = (style.gridTemplateColumns || '').trim();
+        const colCount = (!colsStr || colsStr === 'none') ? 1 : Math.max(1, colsStr.split(/\s+/).filter(Boolean).length);
+
+        const visibleSet = new Set();
+        const visibleCards = [];
+        allChildren.forEach(el => {
+          if (el.classList.contains('hidden') || el.style.display === 'none' || el.classList.contains('col-span-full')) {
+            return;
+          }
+          const cs = window.getComputedStyle(el);
+          if (cs.display !== 'none' && cs.visibility !== 'hidden') {
+            visibleSet.add(el);
+            visibleCards.push(el);
+          }
+        });
+
+        allChildren.forEach(el => {
+          if (!visibleSet.has(el)) setCardTone(el, null);
+        });
+
+        // Checkerboard alternating pattern across rows & columns:
+        // c1  c2  c1
+        // c2  c1  c2
+        visibleCards.forEach((card, idx) => {
+          const row = Math.floor(idx / colCount);
+          const col = idx % colCount;
+          const isC2 = (row + col) % 2 === 1;
+          const cls = card.className || '';
+          const isDark = /\bbg-slate-(800|900)/.test(cls) || /\bbg-gray-(800|900)/.test(cls);
+          const toneClass = isDark
+            ? (isC2 ? 'masar-card-c2-dark' : 'masar-card-c1-dark')
+            : (isC2 ? 'masar-card-c2' : 'masar-card-c1');
+          setCardTone(card, toneClass);
+        });
+
+        this.renderCardGridDividers(grid, visibleCards, colCount);
+      });
+
+      this.applyCardStackDividers(mainEl);
+    } finally {
+      if (this._evenColObserver && mainEl) {
+        this._evenColObserver.observe(mainEl, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['class', 'style']
+        });
+      }
+    }
+  },
+
+  scheduleEvenColumnShading() {
+    if (this._evenColTimer) clearTimeout(this._evenColTimer);
+    this._evenColTimer = setTimeout(() => {
+      this.applyEvenColumnCardShading();
+    }, 30);
+  },
+
+  initEvenColumnObserver() {
+    if (this._evenColObserverInitialized) {
+      this.scheduleEvenColumnShading();
+      return;
+    }
+    this._evenColObserverInitialized = true;
+
+    const mainEl = document.querySelector('main');
+    if (mainEl && typeof MutationObserver !== 'undefined') {
+      this._evenColObserver = new MutationObserver(() => {
+        this.scheduleEvenColumnShading();
+      });
+      this._evenColObserver.observe(mainEl, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['class', 'style']
+      });
+    }
+
+    if (mainEl && typeof ResizeObserver !== 'undefined') {
+      this._layoutResizeObserver = new ResizeObserver(() => {
+        this.scheduleEvenColumnShading();
+      });
+      this._layoutResizeObserver.observe(mainEl);
+    }
+
+    window.addEventListener('resize', () => this.scheduleEvenColumnShading());
+    this.scheduleEvenColumnShading();
+  },
 
   getStageIcon(key) {
     const k = (key || '').toUpperCase();
-    if (k.includes('RECEIVE') || k === 'ITP-01') return '📥';
-    if (k.includes('VERIFY') || k.includes('INSPECT') || k === 'ITP-02') return '🔍';
-    if (k.includes('STORE') || k === 'ITP-03') return '📦';
-    if (k.includes('KIT') || k === 'ITP-04') return '📋';
-    if (k.includes('BUILD') || k.includes('SUB') || k === 'ITP-05' || k === 'ITP-06') return '⚙️';
-    if (k.includes('CALIBRATE') || k.includes('ALIGN') || k === 'ITP-07') return '📐';
-    if (k.includes('TEST') || k === 'ITP-08' || k === 'ITP-09' || k === 'ITP-10') return '🔬';
-    if (k.includes('PACK') || k === 'ITP-11') return '🎁';
-    if (k.includes('RELEASE') || k === 'ITP-12') return '🛡️';
+    if (k.includes('RECEIVE') || k.includes('INTAKE')) return '📥';
+    if (k.includes('VERIFY') || k.includes('INSPECT')) return '🔍';
+    if (k.includes('STORE') || k.includes('STOCK')) return '📦';
+    if (k.includes('KIT')) return '📋';
+    if (k.includes('BUILD') || k.includes('ASSEM') || k.includes('SUB')) return '⚙️';
+    if (k.includes('CALIBRAT') || k.includes('ALIGN')) return '📐';
+    if (k.includes('TEST') || k.includes('QA')) return '🔬';
+    if (k.includes('PACK')) return '🎁';
+    if (k.includes('RELEASE') || k.includes('SHIP')) return '🛡️';
     return '⚡';
   },
 
@@ -229,421 +850,268 @@ const MasarLayout = {
         }
       }
       this.productionUnits = pus;
-
-      // Fetch live stages per PU concurrently
-      if (typeof AuthAPI !== 'undefined' && AuthAPI.listPipelineStages) {
-        await Promise.all(
-          pus.map(async (pu) => {
-            try {
-              const res = await AuthAPI.listPipelineStages(pu.id);
-              if (res && res.stages) {
-                this.stagesByPU[pu.id] = res.stages;
-              }
-            } catch (e) {}
-          })
-        );
-      }
-
-      this.renderProductionUnitsTree();
+      this.renderTopNav();
     } catch (e) {
-      console.warn('Failed to load production units for sidebar:', e);
+      console.warn('Failed to load production units for navigation:', e);
     }
   },
 
-  getPinnedStages(puId) {
-    try {
-      const raw = localStorage.getItem('masar_pinned_stages_' + puId);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          return parsed;
-        }
+  _escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  },
+
+  async fetchAvailableProductionUnits() {
+    let pus = [];
+    if (typeof AuthAPI !== 'undefined' && AuthAPI.getMyProductionUnits) {
+      const myRes = await AuthAPI.getMyProductionUnits().catch(() => null);
+      if (myRes && myRes.production_units && myRes.production_units.length > 0) {
+        pus = myRes.production_units;
       }
-    } catch (e) {}
-    return null;
+    }
+    const isServerAdmin = typeof AuthState !== 'undefined' && AuthState.isServerAdmin && AuthState.isServerAdmin();
+    if (pus.length === 0 && isServerAdmin && typeof AuthAPI !== 'undefined' && AuthAPI.listDedicatedProductionUnits) {
+      const allRes = await AuthAPI.listDedicatedProductionUnits().catch(() => null);
+      if (allRes && (allRes.production_units || allRes.data)) {
+        pus = allRes.production_units || allRes.data;
+      }
+    }
+    return pus;
   },
 
-  togglePuExpansion(puId) {
-    let expanded = [];
-    try {
-      const raw = localStorage.getItem('masar_expanded_pus');
-      if (raw) expanded = JSON.parse(raw);
-    } catch (e) {}
+  /**
+   * Resolves the active Production Unit context for PU-specific pages
+   * (Procurement, Production Status, Stock) directly with no intermediate page.
+   */
+  async resolvePuContext(options) {
+    const {
+      headerSwitcherId = 'pu-gate-select',
+      onSelect
+    } = options || {};
 
-    const idx = expanded.indexOf(String(puId));
-    if (idx >= 0) {
-      expanded.splice(idx, 1);
-    } else {
-      expanded.push(String(puId));
-    }
-    localStorage.setItem('masar_expanded_pus', JSON.stringify(expanded));
-    this.renderProductionUnitsTree();
-  },
+    const switcherEl = document.getElementById(headerSwitcherId);
 
-  renderProductionUnitsTree() {
-    const container = document.getElementById('sidebar-production-units-container');
-    if (!container) return;
-
-    const countBadge = document.getElementById('sidebar-pu-count');
-    if (countBadge) {
-      countBadge.textContent = this.productionUnits.length;
+    const pus = await this.fetchAvailableProductionUnits();
+    if (pus.length > 0 && (!this.productionUnits || this.productionUnits.length === 0)) {
+      this.productionUnits = pus;
+      this.renderTopNav();
     }
 
-    if (this.productionUnits.length === 0) {
-      container.innerHTML = `
-        <div class="px-3 py-2 text-[11px] text-gray-400 italic">
-          No Production Units provisioned.
-          <button onclick="if(window.AdminPortal && AdminPortal.openAddPuModal) { AdminPortal.openAddPuModal(); } else { window.location.href='index.html?view=admin'; }"
-                  class="mt-1.5 text-indigo-400 hover:text-indigo-300 font-semibold not-italic block underline cursor-pointer">
-            + Add Production Unit
-          </button>
-        </div>
-      `;
-      return;
+    const applySelection = (pu) => {
+      if (!pu) return;
+      sessionStorage.setItem('masar_active_tenant_pu_id', pu.id);
+      if (pu.name) sessionStorage.setItem('masar_active_pu_name', pu.name);
+      const url = new URL(window.location.href);
+      url.searchParams.set('pu', pu.id);
+      window.history.replaceState({}, '', url.toString());
+
+      if (switcherEl) switcherEl.value = pu.id;
+      this.renderTopNav();
+      if (typeof onSelect === 'function') onSelect(pu);
+    };
+
+    if (switcherEl) {
+      switcherEl.innerHTML = pus.length === 0
+        ? `<option value="">No Production Units</option>`
+        : pus.map(p => `<option value="${this._escapeHtml(p.id)}">${this._escapeHtml(p.code)} — ${this._escapeHtml(p.name)}</option>`).join('');
+      switcherEl.onchange = () => {
+        const chosen = pus.find(p => String(p.id) === String(switcherEl.value)) || null;
+        if (chosen) applySelection(chosen);
+      };
     }
 
     const urlParams = new URLSearchParams(window.location.search);
-    const currentPath = window.location.pathname.split('/').pop() || 'index.html';
-    const activePuId = urlParams.get('pu') || sessionStorage.getItem('masar_active_tenant_pu_id') || (this.productionUnits[0] && this.productionUnits[0].id);
-    const currentStage = urlParams.get('stage') || '';
-    const isServerAdmin = typeof AuthState !== 'undefined' && AuthState.isServerAdmin && AuthState.isServerAdmin();
+    const requestedPuId = urlParams.get('pu') || urlParams.get('pu_id') || sessionStorage.getItem('masar_active_tenant_pu_id');
+    const selected = (requestedPuId && pus.find(p => String(p.id) === String(requestedPuId))) || pus[0] || null;
+    applySelection(selected);
 
-    const traceLink = document.getElementById('sidebar-traceability-chain-link');
-    if (traceLink && activePuId) {
-      traceLink.href = `pipeline.html?pu=${encodeURIComponent(activePuId)}`;
-      traceLink.onclick = () => sessionStorage.setItem('masar_active_tenant_pu_id', activePuId);
-    }
+    return { pus, selected, selectPu: applySelection };
+  },
 
-    let expandedPus = [];
-    try {
-      const raw = localStorage.getItem('masar_expanded_pus');
-      if (raw) expandedPus = JSON.parse(raw);
-      else if (activePuId) expandedPus = [String(activePuId)];
-    } catch (e) {
-      if (activePuId) expandedPus = [String(activePuId)];
-    }
-
-    container.innerHTML = this.productionUnits.map(pu => {
-      const isExpanded = expandedPus.includes(String(pu.id));
-      const rawStages = this.stagesByPU[pu.id] || DEFAULT_STAGES;
-      
-      // Determine parent container keys
-      const parentKeys = new Set(rawStages.map(s => (s.parent_stage_key || '').trim()).filter(Boolean));
-      // Executable workstations are stages without children
-      const executableStages = rawStages.filter(s => !parentKeys.has(s.stage_key));
-
-      // For non-admin: find assigned stages
-      let visibleStages = [];
-      if (isServerAdmin) {
-        const pinnedKeys = this.getPinnedStages(pu.id);
-        visibleStages = pinnedKeys 
-          ? executableStages.filter(s => pinnedKeys.includes(s.stage_key))
-          : executableStages;
-      } else {
-        const assigned = executableStages.filter(s => this.isStageAssigned(s, pu.id));
-        visibleStages = assigned.length > 0 ? assigned : executableStages;
-      }
-
-      return `
-        <div class="pu-tree-node rounded-lg mb-1">
-          <div class="sidebar-item flex items-center justify-between font-bold text-gray-200 cursor-pointer hover:bg-gray-800/80 transition-colors"
-               onclick="MasarLayout.togglePuExpansion('${pu.id}')"
-               title="${pu.name} (${pu.code})">
-            <div class="flex items-center space-x-2 truncate min-w-0">
-              <span class="sidebar-icon text-xs">🏭</span>
-              <span class="sidebar-label truncate text-[11px] font-semibold">${pu.name || pu.code}</span>
+  injectUserProfileModal() {
+    if (document.getElementById('modal-user-profile')) return;
+    const div = document.createElement('div');
+    div.id = 'modal-user-profile';
+    div.className = 'hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4';
+    div.innerHTML = `
+      <div class="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-gray-200 overflow-hidden text-gray-800">
+        <div class="p-5 bg-gradient-to-r from-slate-900 via-indigo-950 to-teal-900 text-white flex items-center justify-between">
+          <div class="flex items-center space-x-3">
+            <div id="profile-avatar-circle" class="w-11 h-11 rounded-full bg-gradient-to-br from-teal-400 to-indigo-400 text-slate-950 font-black text-base flex items-center justify-center shadow">
+              U
             </div>
-            <span class="pu-arrow sidebar-label text-[9px] text-gray-400 transition-transform inline-block ${isExpanded ? 'rotate-90' : ''}">▶</span>
-          </div>
-
-          <div id="pu-stages-${pu.id}" class="pu-stages-container space-y-0.5 pl-3 py-0.5 ${isExpanded ? '' : 'hidden'}">
-            ${visibleStages.length === 0 ? `
-              <div class="px-3 py-1 text-[10px] text-gray-400 italic">No stages provisioned</div>
-            ` : visibleStages.map(st => {
-              const icon = st.icon || MasarLayout.getStageIcon(st.stage_key);
-              const isAssigned = MasarLayout.isStageAssigned(st, pu.id);
-              const isStageActive = currentPath === 'stage.html' && String(activePuId) === String(pu.id) && currentStage.toUpperCase() === st.stage_key.toUpperCase();
-              return `
-                <a href="stage.html?pu=${encodeURIComponent(pu.id)}&stage=${encodeURIComponent(st.stage_key)}"
-                   onclick="sessionStorage.setItem('masar_active_tenant_pu_id', '${pu.id}')"
-                   class="sidebar-item py-1 text-xs pl-3 ${isStageActive ? 'active' : ''} text-gray-300 hover:text-white flex items-center justify-between"
-                   title="${st.name} (${st.stage_key})">
-                  <div class="flex items-center space-x-1.5 truncate min-w-0">
-                    <span class="sidebar-icon text-xs">${icon}</span>
-                    <span class="sidebar-label truncate">${st.name || st.stage_key}</span>
-                  </div>
-                  ${isAssigned && !isServerAdmin ? `<span class="text-[9px] text-emerald-400" title="Assigned Workstation">●</span>` : ''}
-                </a>
-              `;
-            }).join('')}
-          </div>
-        </div>
-      `;
-    }).join('');
-  },
-
-  loadCustomization() {
-    try {
-      const saved = localStorage.getItem('masar_workspace_customization');
-      if (saved) {
-        const config = JSON.parse(saved);
-        this.applyConfig(config);
-      }
-    } catch (e) {
-      console.warn('Customization load error:', e);
-    }
-  },
-
-  applyConfig(config) {
-    if (!config) return;
-    if (config.active_theme) {
-      document.body.setAttribute('data-theme', config.active_theme);
-    }
-    if (window.location.pathname.endsWith('index.html') || window.location.pathname.endsWith('/') || window.location.pathname === '') {
-      this.applyHubCardVisibility(config);
-    }
-  },
-
-  applyHubCardVisibility(config) {
-    const isServerAdmin = typeof AuthState !== 'undefined' && AuthState.isServerAdmin && AuthState.isServerAdmin();
-    const visibleCards = config.visible_cards || ['admin', 'dashboard', 'production', 'stock', 'procurement', 'settings'];
-    
-    const cardMap = {
-      'admin': document.getElementById('hub-admin-card'),
-      'dashboard': document.querySelector('a[href="dashboard.html"]'),
-      'production': document.querySelector('a[href="production.html"]'),
-      'stock': document.querySelector('a[href="stock.html"]'),
-      'procurement': document.querySelector('a[href="procurement.html"]'),
-      'settings': document.getElementById('hub-customization-card') || document.querySelector('a[href="settings.html"]')
-    };
-
-    Object.keys(cardMap).forEach(key => {
-      const el = cardMap[key];
-      if (el) {
-        if (key === 'settings' && !isServerAdmin) {
-          el.style.display = 'none';
-        } else if (key === 'admin' && !isServerAdmin) {
-          el.style.display = 'none';
-        } else if (visibleCards.includes(key)) {
-          el.style.display = '';
-        } else {
-          el.style.display = 'none';
-        }
-      }
-    });
-  },
-
-  injectCustomizerModal() {
-    if (document.getElementById('masar-customizer-modal')) return;
-
-    const modal = document.createElement('div');
-    modal.id = 'masar-customizer-modal';
-    modal.className = 'fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4';
-    modal.innerHTML = `
-      <div class="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-gray-200 overflow-hidden flex flex-col max-h-[90vh]">
-        <!-- Modal Header -->
-        <div class="p-5 border-b border-gray-200 bg-slate-900 text-white flex items-center justify-between">
-          <div class="flex items-center space-x-2">
-            <span class="text-xl">🎨</span>
             <div>
-              <h3 class="font-bold text-sm">Workspace Customizer</h3>
-              <p class="text-[11px] text-gray-400">Pin stages under Production Units & customize workspace</p>
+              <h3 class="text-base font-extrabold tracking-tight">User Profile</h3>
+              <span id="profile-role-badge" class="inline-block mt-0.5 px-2 py-0.2 rounded text-[10px] font-mono font-bold bg-white/15 text-teal-200 border border-white/20">
+                User
+              </span>
             </div>
           </div>
-          <button onclick="MasarLayout.closeCustomizer()" class="text-gray-400 hover:text-white text-lg font-bold">✕</button>
+          <button type="button" onclick="MasarLayout.closeUserProfileModal()" class="text-gray-300 hover:text-white text-lg font-bold px-1">✕</button>
         </div>
 
-        <!-- Modal Body -->
-        <div class="p-5 overflow-y-auto space-y-5 text-xs flex-1">
-          <!-- Pin Stages under Production Units Section -->
-          <div class="space-y-2">
+        <div class="p-5 space-y-4 text-xs">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-gray-400 block">User Name</span>
+              <div id="profile-full-name" class="text-sm font-extrabold text-gray-900 mt-0.5 break-words">—</div>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-gray-400 block">Mail ID</span>
+              <div id="profile-email" class="text-xs font-mono font-bold text-indigo-800 mt-1 break-all">—</div>
+            </div>
+          </div>
+
+          <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
             <div class="flex items-center justify-between">
-              <label class="font-bold text-gray-800 uppercase text-[10px] tracking-wider block">
-                📌 Pin Stages under Production Units
-              </label>
-              <span class="text-[10px] text-gray-500">Visible in left workspace</span>
+              <span class="text-[10px] font-bold uppercase tracking-wider text-gray-500">Allowed Units</span>
+              <span id="profile-units-count" class="text-[10px] font-mono font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">0</span>
             </div>
-            <p class="text-[11px] text-gray-500">
-              Select which stages appear under each Production Unit in the left sidebar. By default, all operational stages are reachable.
-            </p>
-            <div id="customizer-pu-pinning-container" class="space-y-3 pt-1">
-              <!-- Rendered dynamically per Production Unit -->
+            <div id="profile-allowed-units-list" class="max-h-44 overflow-y-auto space-y-2 pt-1">
+              <span class="text-gray-400 italic">Loading allowed units...</span>
             </div>
           </div>
 
-          <!-- Visible Cards Configuration -->
-          <div class="space-y-2 pt-2 border-t border-gray-100">
-            <label class="font-bold text-gray-800 uppercase text-[10px] tracking-wider block">
-              🎛️ Main Hub Cards Visibility
-            </label>
-            <div class="grid grid-cols-2 gap-2" id="customizer-cards-toggles">
-              <label class="customizer-card-pill cursor-pointer">
-                <span class="font-medium text-gray-800">👑 Line Admin</span>
-                <input type="checkbox" id="card-toggle-admin" class="rounded text-indigo-600">
-              </label>
-              <label class="customizer-card-pill cursor-pointer">
-                <span class="font-medium text-gray-800">📊 Dashboard</span>
-                <input type="checkbox" id="card-toggle-dashboard" class="rounded text-indigo-600" checked>
-              </label>
-              <label class="customizer-card-pill cursor-pointer">
-                <span class="font-medium text-gray-800">🏭 Production Status</span>
-                <input type="checkbox" id="card-toggle-production" class="rounded text-indigo-600" checked>
-              </label>
-              <label class="customizer-card-pill cursor-pointer">
-                <span class="font-medium text-gray-800">📦 Cleanroom Stock</span>
-                <input type="checkbox" id="card-toggle-stock" class="rounded text-indigo-600" checked>
-              </label>
-              <label class="customizer-card-pill cursor-pointer">
-                <span class="font-medium text-gray-800">📑 Procurement</span>
-                <input type="checkbox" id="card-toggle-procurement" class="rounded text-indigo-600" checked>
-              </label>
-              <label class="customizer-card-pill cursor-pointer">
-                <span class="font-medium text-gray-800">⚙️ Customization</span>
-                <input type="checkbox" id="card-toggle-settings" class="rounded text-indigo-600" checked>
-              </label>
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-gray-100">
+            <button type="button" onclick="MasarLayout.openChangePasswordFromProfile()"
+                    class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-sm transition-colors flex items-center space-x-1.5">
+              <span>🔑</span><span>Change Password</span>
+            </button>
+            <div class="flex items-center space-x-2">
+              <button type="button" onclick="MasarLayout.signOut()"
+                      class="px-3.5 py-2 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 rounded-lg text-xs font-bold transition-colors">
+                Logout
+              </button>
+              <button type="button" onclick="MasarLayout.closeUserProfileModal()"
+                      class="px-3.5 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-600 hover:bg-gray-50">
+                Close
+              </button>
             </div>
           </div>
-
-          <!-- Theme Accent -->
-          <div class="space-y-2 pt-2 border-t border-gray-100">
-            <label class="font-bold text-gray-800 uppercase text-[10px] tracking-wider block">
-              ✨ Accent Theme
-            </label>
-            <select id="customizer-theme-select" class="w-full border border-gray-300 rounded-lg p-2 font-medium bg-white text-xs">
-              <option value="dark-slate">Dark Slate (Masar Default)</option>
-              <option value="emerald-tech">Emerald Tech (Cleanroom Style)</option>
-              <option value="indigo-enterprise">Indigo Enterprise</option>
-              <option value="cyber-amber">Cyber Amber</option>
-            </select>
-          </div>
-        </div>
-
-        <!-- Modal Footer -->
-        <div class="p-4 bg-gray-50 border-t border-gray-200 flex justify-end space-x-2">
-          <button onclick="MasarLayout.closeCustomizer()" class="px-4 py-2 border border-gray-300 bg-white hover:bg-gray-100 font-semibold rounded-lg text-gray-700 text-xs">
-            Cancel
-          </button>
-          <button onclick="MasarLayout.saveWorkspaceCustomization()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-xs transition-colors shadow-sm">
-            Save Preferences
-          </button>
         </div>
       </div>
     `;
-
-    document.body.appendChild(modal);
-  },
-
-  selectAllStagesForPu(puId) {
-    document.querySelectorAll(`input[name="pin_stage_${puId}"]`).forEach(cb => {
-      cb.checked = true;
+    div.addEventListener('click', (e) => {
+      if (e.target === div) this.closeUserProfileModal();
     });
+    document.body.appendChild(div);
   },
 
-  clearAllStagesForPu(puId) {
-    document.querySelectorAll(`input[name="pin_stage_${puId}"]`).forEach(cb => {
-      cb.checked = false;
-    });
-  },
-
-  openCustomizer() {
-    const modal = document.getElementById('masar-customizer-modal');
+  async openUserProfileModal() {
+    this.injectUserProfileModal();
+    const modal = document.getElementById('modal-user-profile');
     if (!modal) return;
+    modal.classList.remove('hidden');
 
-    let config = {};
-    try {
-      const saved = localStorage.getItem('masar_workspace_customization');
-      if (saved) config = JSON.parse(saved);
-    } catch (e) {}
+    let user = typeof AuthState !== 'undefined' ? AuthState.getUser() : null;
+    if (typeof AuthState !== 'undefined' && AuthState.refreshUser) {
+      const fresh = await AuthState.refreshUser().catch(() => null);
+      if (fresh) user = fresh;
+    }
+    this.updateHeaderUserDisplay();
 
-    const visibleCards = config.visible_cards || ['admin', 'dashboard', 'production', 'stock', 'procurement', 'settings'];
-    ['admin', 'dashboard', 'production', 'stock', 'procurement', 'settings'].forEach(id => {
-      const cb = document.getElementById(`card-toggle-${id}`);
-      if (cb) cb.checked = visibleCards.includes(id);
+    const fullName = (user && user.full_name) || localStorage.getItem('masar_user_full_name') || '—';
+    const email = (user && user.email) || localStorage.getItem('masar_user_email') || '—';
+    const isServerAdmin = (user && user.is_server_admin) || (typeof AuthState !== 'undefined' && AuthState.isServerAdmin && AuthState.isServerAdmin());
+
+    const avatarEl = document.getElementById('profile-avatar-circle');
+    const nameEl = document.getElementById('profile-full-name');
+    const emailEl = document.getElementById('profile-email');
+    const roleEl = document.getElementById('profile-role-badge');
+    const countEl = document.getElementById('profile-units-count');
+    const unitsListEl = document.getElementById('profile-allowed-units-list');
+
+    if (avatarEl) avatarEl.textContent = String(fullName || email || 'U').trim().charAt(0).toUpperCase() || 'U';
+    if (nameEl) nameEl.textContent = fullName;
+    if (emailEl) emailEl.textContent = email;
+    if (roleEl) roleEl.textContent = isServerAdmin ? 'Server Administrator' : (user && user.role ? user.role : 'Workstation User');
+
+    if (!unitsListEl) return;
+
+    let pus = this.productionUnits || [];
+    if (pus.length === 0) {
+      pus = await this.fetchAvailableProductionUnits();
+      this.productionUnits = pus;
+    }
+
+    if (isServerAdmin) {
+      if (countEl) countEl.textContent = `${pus.length} ${pus.length === 1 ? 'Production Unit' : 'Production Units'} (All)`;
+      if (pus.length === 0) {
+        unitsListEl.innerHTML = `<span class="inline-flex items-center px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 font-semibold text-[11px]">All Production Units (Administrator Access)</span>`;
+      } else {
+        unitsListEl.innerHTML = `
+          <div class="text-[11px] text-indigo-800 font-semibold mb-1.5">Full Administrator Configuration &amp; Status Access:</div>
+          <div class="flex flex-wrap gap-1.5">
+            ${pus.map(p => `
+              <span class="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-white border border-indigo-200 text-gray-800 font-semibold text-[11px] shadow-2xs">
+                <span>🏭</span>
+                <span>${this._escapeHtml(p.name || p.code)}</span>
+                <span class="font-mono text-[10px] text-indigo-700 bg-indigo-50 px-1.5 py-0.2 rounded">${this._escapeHtml(p.code)}</span>
+              </span>
+            `).join('')}
+          </div>
+        `;
+      }
+      return;
+    }
+
+    // Non-admin user: group assigned roles/units by Production Unit
+    const roles = (user && Array.isArray(user.roles)) ? user.roles : [];
+    const puLookup = new Map(pus.map(p => [String(p.id), p]));
+    const grouped = new Map();
+
+    roles.forEach(r => {
+      if (!r) return;
+      const roleStr = typeof r === 'string' ? r : (r.role || '');
+      if (!roleStr) return;
+      const puId = typeof r === 'object' ? String(r.production_unit_id || '') : '';
+      const puObj = puLookup.get(puId);
+      const puLabel = (puObj && `${puObj.name} (${puObj.code})`)
+        || (typeof r === 'object' && (r.production_unit_name || r.production_unit_code))
+        || 'Assigned Facility';
+
+      if (!grouped.has(puLabel)) grouped.set(puLabel, new Set());
+      const unitLabel = roleStr.includes(':') ? roleStr.split(':').slice(1).join(':') : roleStr;
+      grouped.get(puLabel).add(unitLabel);
     });
 
-    const themeSelect = document.getElementById('customizer-theme-select');
-    if (themeSelect && config.active_theme) {
-      themeSelect.value = config.active_theme;
+    let totalUnits = 0;
+    grouped.forEach(set => { totalUnits += set.size; });
+    if (countEl) countEl.textContent = `${totalUnits} ${totalUnits === 1 ? 'Unit' : 'Units'}`;
+
+    if (totalUnits === 0) {
+      unitsListEl.innerHTML = `<span class="text-gray-400 italic text-[11px]">No operational units currently assigned to your account.</span>`;
+      return;
     }
 
-    // Populate PU Stage Pinning UI
-    const puContainer = document.getElementById('customizer-pu-pinning-container');
-    if (puContainer) {
-      if (!this.productionUnits || this.productionUnits.length === 0) {
-        puContainer.innerHTML = `<p class="text-gray-400 italic text-[11px] py-2">No Production Units found.</p>`;
-      } else {
-        puContainer.innerHTML = this.productionUnits.map(pu => {
-          const pinned = this.getPinnedStages(pu.id);
-          return `
-            <div class="border border-gray-200 rounded-xl p-3 bg-slate-50/70 space-y-2">
-              <div class="flex items-center justify-between">
-                <span class="font-bold text-gray-800 text-xs flex items-center space-x-1.5">
-                  <span>🏭</span><span>${pu.name || pu.code} (${pu.code})</span>
-                </span>
-                <div class="flex items-center space-x-2 text-[10px]">
-                  <button type="button" onclick="MasarLayout.selectAllStagesForPu('${pu.id}')" class="text-indigo-600 hover:underline font-semibold">Select All</button>
-                  <span class="text-gray-300">|</span>
-                  <button type="button" onclick="MasarLayout.clearAllStagesForPu('${pu.id}')" class="text-gray-500 hover:underline">Clear</button>
-                </div>
-              </div>
-              <div class="grid grid-cols-2 gap-1.5 pt-1">
-                ${DEFAULT_STAGES.map(st => `
-                  <label class="flex items-center space-x-2 px-2.5 py-1.5 bg-white border border-gray-200 rounded-lg cursor-pointer hover:bg-indigo-50/50 transition-colors text-[11px]">
-                    <input type="checkbox" name="pin_stage_${pu.id}" value="${st.stage_key}"
-                           class="rounded text-indigo-600 focus:ring-indigo-500"
-                           ${pinned.includes(st.stage_key) ? 'checked' : ''}>
-                    <span>${st.icon}</span>
-                    <span class="font-medium text-gray-700">${st.name}</span>
-                  </label>
-                `).join('')}
-              </div>
-            </div>
-          `;
-        }).join('');
-      }
-    }
-
-    modal.classList.remove('hidden');
+    unitsListEl.innerHTML = Array.from(grouped.entries()).map(([puLabel, unitSet]) => `
+      <div class="p-2.5 rounded-lg bg-white border border-gray-200 space-y-1.5">
+        <div class="font-bold text-gray-800 text-[11px] flex items-center space-x-1.5">
+          <span>🏭</span><span>${this._escapeHtml(puLabel)}</span>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          ${Array.from(unitSet).map(u => `
+            <span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono text-[10px] font-bold">
+              📍 ${this._escapeHtml(u)}
+            </span>
+          `).join('')}
+        </div>
+      </div>
+    `).join('');
   },
 
-  closeCustomizer() {
-    const modal = document.getElementById('masar-customizer-modal');
+  closeUserProfileModal() {
+    const modal = document.getElementById('modal-user-profile');
     if (modal) modal.classList.add('hidden');
   },
 
-  saveWorkspaceCustomization() {
-    // 1. Save Hub cards visibility
-    const visibleCards = [];
-    ['admin', 'dashboard', 'production', 'stock', 'procurement', 'settings'].forEach(id => {
-      const cb = document.getElementById(`card-toggle-${id}`);
-      if (cb && cb.checked) visibleCards.push(id);
-    });
-
-    // 2. Save active theme
-    const themeSelect = document.getElementById('customizer-theme-select');
-    const activeTheme = themeSelect ? themeSelect.value : 'dark-slate';
-
-    const layoutConfig = {
-      visible_cards: visibleCards,
-      active_theme: activeTheme,
-      sidebar_collapsed: localStorage.getItem('masar_sidebar_collapsed') === 'true'
-    };
-
-    localStorage.setItem('masar_workspace_customization', JSON.stringify(layoutConfig));
-    this.applyConfig(layoutConfig);
-
-    // 3. Save pinned stages per Production Unit
-    if (this.productionUnits && this.productionUnits.length > 0) {
-      this.productionUnits.forEach(pu => {
-        const checkedStages = Array.from(document.querySelectorAll(`input[name="pin_stage_${pu.id}"]:checked`))
-          .map(cb => cb.value);
-        localStorage.setItem(`masar_pinned_stages_${pu.id}`, JSON.stringify(checkedStages));
-      });
-    }
-
-    // Immediately re-render sidebar tree to reflect changes
-    this.renderProductionUnitsTree();
-    this.closeCustomizer();
+  openChangePasswordFromProfile() {
+    this.closeUserProfileModal();
+    this.openChangePasswordModal();
   },
 
   injectChangePasswordModal() {
@@ -694,6 +1162,9 @@ const MasarLayout = {
         </form>
       </div>
     `;
+    div.addEventListener('click', (e) => {
+      if (e.target === div) this.closeChangePasswordModal();
+    });
     document.body.appendChild(div);
   },
 

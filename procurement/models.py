@@ -32,6 +32,13 @@ class PurchaseOrderStatus:
 class PurchaseOrder(models.Model):
     """Vendor procurement orders for cleanroom components and raw hardware."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    production_unit = models.ForeignKey(
+        'identity.ProductionUnit',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='purchase_orders',
+    )
     po_number = models.CharField(max_length=128, unique=True)
     supplier = models.ForeignKey(Company, on_delete=models.SET_NULL, null=True, blank=True, related_name='orders')
     supplier_name = models.CharField(max_length=255)
