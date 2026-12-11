@@ -1379,6 +1379,14 @@ async function openAddStagePage(type = 'pipeline') {
   const sVerify = document.getElementById('widget-scanner-verify-bom');
   if (sVerify) sVerify.checked = true;
 
+  const iEnable = document.getElementById('widget-instructions-enable');
+  if (iEnable) iEnable.checked = false;
+  const iTitle = document.getElementById('widget-instructions-title');
+  if (iTitle) iTitle.value = 'Workstation Instructions';
+  const iFile = document.getElementById('widget-instructions-file');
+  if (iFile) iFile.value = '';
+  renderInstructionsPdfStatus(null);
+
   // Set category & parent
   handleUnitCategoryChange(initialCategory);
   if (initialCategory === 'UNIT') {
@@ -1399,10 +1407,12 @@ function updateWidgetsBadge() {
   const p = document.getElementById('widget-printer-enable')?.checked;
   const a = document.getElementById('widget-autotag-enable')?.checked;
   const s = document.getElementById('widget-scanner-enable')?.checked;
+  const pdf = document.getElementById('widget-instructions-enable')?.checked;
   let count = 0;
   if (p) count++;
   if (a) count++;
   if (s) count++;
+  if (pdf) count++;
   const badge = document.getElementById('stage-widgets-count-badge');
   if (badge) {
     badge.innerText = `${count} Widget${count === 1 ? '' : 's'} Active`;
@@ -1411,6 +1421,114 @@ function updateWidgetsBadge() {
     } else {
       badge.className = 'text-[11px] font-mono text-gray-500 bg-gray-50 px-2 py-0.5 rounded border border-gray-200';
     }
+  }
+}
+
+function _formatPdfSize(bytes) {
+  const n = Number(bytes) || 0;
+  if (n <= 0) return '0 B';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function renderInstructionsPdfStatus(stage) {
+  const container = document.getElementById('widget-instructions-current');
+  if (!container) return;
+  const pdfCfg = stage && stage.enabled_widgets && stage.enabled_widgets.instructions_pdf;
+  if (!stage || !pdfCfg || !pdfCfg.has_pdf) {
+    container.innerHTML = `<span class="text-gray-400 italic">No PDF uploaded yet. Select a .pdf file and click Upload PDF (or Save Customization).</span>`;
+    return;
+  }
+  const viewerUrl = `instructions.html?pu=${encodeURIComponent(currentPuId || '')}&stage=${encodeURIComponent(stage.stage_key)}`;
+  const sizeLabel = _formatPdfSize(pdfCfg.size_bytes);
+  container.innerHTML = `
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="min-w-0 flex-1">
+        <div class="font-bold text-sky-900 truncate" title="${escapeHtml(pdfCfg.filename)}">📄 ${escapeHtml(pdfCfg.filename)}</div>
+        <div class="text-[10px] text-gray-500 font-mono">${sizeLabel}${pdfCfg.uploaded_by ? ` · by ${escapeHtml(pdfCfg.uploaded_by)}` : ''}</div>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <a href="${viewerUrl}" target="_blank" rel="noopener"
+           class="px-2 py-1 rounded bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 font-bold text-[10px] transition-colors">
+          👁 Preview Slides
+        </a>
+        <button type="button" onclick="handleDeleteStageInstructionsPdf()"
+                class="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-[10px] transition-colors">
+          Remove
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+async function handleUploadStageInstructionsPdf() {
+  const stageId = document.getElementById('stage-orig-id')?.value;
+  const fileInput = document.getElementById('widget-instructions-file');
+  const file = fileInput && fileInput.files && fileInput.files[0];
+
+  if (!file) {
+    showToast('Please choose a PDF file first.', 'error');
+    return;
+  }
+  if (!file.name.toLowerCase().endsWith('.pdf')) {
+    showToast('Only .pdf files are supported.', 'error');
+    return;
+  }
+  if (!stageId) {
+    showToast('New unit will upload this PDF automatically when you click Save Customization.', 'info');
+    return;
+  }
+
+  const btn = document.getElementById('btn-upload-instructions-pdf');
+  const titleVal = document.getElementById('widget-instructions-title')?.value.trim() || 'Workstation Instructions';
+  const enableCb = document.getElementById('widget-instructions-enable');
+  if (enableCb && !enableCb.checked) {
+    enableCb.checked = true;
+    updateWidgetsBadge();
+  }
+
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Uploading...';
+  }
+  try {
+    const res = await SettingsAPI.uploadStageInstructionsPdf(stageId, file, titleVal, true);
+    const updatedStage = res && res.data;
+    if (updatedStage) {
+      const idx = stagesList.findIndex(s => String(s.id) === String(updatedStage.id));
+      if (idx !== -1) stagesList[idx] = updatedStage;
+      renderInstructionsPdfStatus(updatedStage);
+    }
+    if (fileInput) fileInput.value = '';
+    showToast(`Uploaded instructions PDF '${file.name}' successfully.`, 'success');
+  } catch (err) {
+    console.error('PDF upload failed:', err);
+    showToast(err.message || 'Failed to upload instructions PDF', 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '⬆ Upload PDF';
+    }
+  }
+}
+
+async function handleDeleteStageInstructionsPdf() {
+  const stageId = document.getElementById('stage-orig-id')?.value;
+  if (!stageId) return;
+  if (!confirm('Remove the uploaded instructions PDF from this unit?')) return;
+  try {
+    const res = await SettingsAPI.deleteStageInstructionsPdf(stageId);
+    const updatedStage = res && res.data;
+    if (updatedStage) {
+      const idx = stagesList.findIndex(s => String(s.id) === String(updatedStage.id));
+      if (idx !== -1) stagesList[idx] = updatedStage;
+      renderInstructionsPdfStatus(updatedStage);
+    }
+    showToast('Instructions PDF removed.', 'info');
+  } catch (err) {
+    console.error('PDF delete failed:', err);
+    showToast(err.message || 'Failed to remove instructions PDF', 'error');
   }
 }
 
@@ -1756,6 +1874,15 @@ function populateUnitForm(stage) {
   if (sEnable) sEnable.checked = scanner.enabled !== false;
   const sVerify = document.getElementById('widget-scanner-verify-bom');
   if (sVerify) sVerify.checked = scanner.verify_against_bom !== false;
+
+  const instrPdf = widgets.instructions_pdf || {};
+  const iEnable = document.getElementById('widget-instructions-enable');
+  if (iEnable) iEnable.checked = instrPdf.enabled === true;
+  const iTitle = document.getElementById('widget-instructions-title');
+  if (iTitle) iTitle.value = instrPdf.title || 'Workstation Instructions';
+  const iFile = document.getElementById('widget-instructions-file');
+  if (iFile) iFile.value = '';
+  renderInstructionsPdfStatus(stage);
 
   updateWidgetsBadge();
 
@@ -2610,6 +2737,10 @@ async function saveStageCustomization(event) {
     tag_scanner: {
       enabled: document.getElementById('widget-scanner-enable')?.checked ?? true,
       verify_against_bom: document.getElementById('widget-scanner-verify-bom')?.checked ?? true
+    },
+    instructions_pdf: {
+      enabled: document.getElementById('widget-instructions-enable')?.checked ?? false,
+      title: document.getElementById('widget-instructions-title')?.value.trim() || 'Workstation Instructions'
     }
   };
 
@@ -2640,12 +2771,25 @@ async function saveStageCustomization(event) {
   };
 
   try {
+    let savedStageId = origId;
     if (origId) {
-      await SettingsAPI.updateCustomizationStage(origId, payload);
+      const updRes = await SettingsAPI.updateCustomizationStage(origId, payload);
+      savedStageId = (updRes && updRes.data && updRes.data.id) || origId;
       showToast(`Unit '${stageName}' updated successfully`, 'success');
     } else {
-      await SettingsAPI.createCustomizationStage(payload, currentPuId);
+      const crtRes = await SettingsAPI.createCustomizationStage(payload, currentPuId);
+      savedStageId = crtRes && crtRes.data && crtRes.data.id;
       showToast(`Unit '${stageName}' created successfully`, 'success');
+    }
+    // If Admin chose a PDF file on a Standalone Unit or Subunit, upload it automatically
+    const pdfInput = document.getElementById('widget-instructions-file');
+    const pendingPdf = !isComposite && pdfInput && pdfInput.files && pdfInput.files[0];
+    if (pendingPdf && savedStageId) {
+      const titleVal = document.getElementById('widget-instructions-title')?.value.trim() || 'Workstation Instructions';
+      const enableFlag = document.getElementById('widget-instructions-enable')?.checked ?? true;
+      await SettingsAPI.uploadStageInstructionsPdf(savedStageId, pendingPdf, titleVal, enableFlag);
+      pdfInput.value = '';
+      showToast(`Uploaded instructions PDF '${pendingPdf.name}'.`, 'success');
     }
     await loadCustomizationStages();
     handleCancelUnitCustomization();

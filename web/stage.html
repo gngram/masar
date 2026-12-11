@@ -484,6 +484,34 @@
             </button>
           </div>
         </div>
+
+        <!-- Widget 4: Workstation Instructions (PDF Slides) -->
+        <div id="widget-card-instructions" class="hidden bg-white border-2 border-sky-200 rounded-2xl p-5 shadow-sm space-y-3 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <div class="flex items-center space-x-2 min-w-0">
+                <span class="text-lg">📄</span>
+                <h4 id="widget-instructions-card-title" class="font-bold text-gray-900 text-xs truncate">Workstation Instructions</h4>
+              </div>
+              <span class="text-[10px] font-mono font-bold bg-sky-100 text-sky-800 px-2 py-0.5 rounded shrink-0">PDF Slides</span>
+            </div>
+            <p class="text-[11px] text-gray-500">Open the step-by-step PDF instructions in a dedicated slide viewer with Next, Back, and First Slide controls.</p>
+
+            <div id="widget-instructions-card-meta" class="mt-3 p-3 bg-sky-50/70 rounded-xl border border-sky-100 text-[11px] text-sky-950">
+              Checking instructions PDF...
+            </div>
+          </div>
+
+          <div class="pt-2 border-t border-sky-100 flex items-center space-x-2">
+            <a id="btn-open-stage-instructions"
+               href="#"
+               target="_blank"
+               rel="noopener"
+               class="flex-1 py-2 px-3 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-xs font-bold shadow-xs transition-colors flex items-center justify-center space-x-1.5 no-underline">
+              <span>📖</span><span>Open Instructions</span><span>↗</span>
+            </a>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -1610,9 +1638,9 @@
     </div>
   </footer>
 
-  <script src="js/api.js?v=20261210s"></script>
+  <script src="js/api.js?v=20261211a"></script>
   <script src="js/layout.js?v=20261210s"></script>
   <script src="js/app.js?v=20261206b"></script>
-  <script src="js/stage.js?v=20261210t"></script>
+  <script src="js/stage.js?v=20261211a"></script>
 </body>
 </html>

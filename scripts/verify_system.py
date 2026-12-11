@@ -34,6 +34,7 @@ def run_verification():
         ('/settings', 200, "Settings & Customization Page"),
         ('/pipeline', 200, "Pipeline Traceability Page"),
         ('/stage', 200, "Stage Team Governance Page"),
+        ('/instructions', 200, "Workstation Instructions PDF Slide Viewer Page"),
         ('/assembly', 200, "Assembly Flow Page"),
         ('/build', 200, "Build & Sub-Assemblies Explorer Page"),
         ('/build.html', 200, "Build Static HTML Page"),

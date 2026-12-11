@@ -2560,6 +2560,57 @@ const StagePage = {
       }
     }
 
+    // Workstation Instructions PDF Card (shown strictly when enabled by admin)
+    const instrCard = document.getElementById('widget-card-instructions');
+    const instrCfg = widgets.instructions_pdf || {};
+    const instrEnabled = instrCfg.enabled === true;
+    if (instrCard) {
+      if (instrEnabled) {
+        instrCard.classList.remove('hidden');
+        const titleEl = document.getElementById('widget-instructions-card-title');
+        const metaEl = document.getElementById('widget-instructions-card-meta');
+        const openBtn = document.getElementById('btn-open-stage-instructions');
+        if (titleEl) titleEl.textContent = instrCfg.title || 'Workstation Instructions';
+
+        const hasPdf = Boolean(instrCfg.has_pdf && instrCfg.filename);
+        if (metaEl) {
+          if (hasPdf) {
+            const bytes = Number(instrCfg.size_bytes) || 0;
+            const sizeTxt = bytes >= 1024 * 1024
+              ? `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+              : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+            metaEl.innerHTML = `
+              <div class="font-bold text-sky-950 truncate" title="${this._escapeHtml(instrCfg.filename)}">📄 ${this._escapeHtml(instrCfg.filename)}</div>
+              <div class="text-[10px] text-sky-700 font-mono mt-0.5">${sizeTxt} · Ready to view as slides</div>
+            `;
+          } else {
+            metaEl.innerHTML = `<span class="text-amber-700 font-medium">No PDF uploaded by administrator yet.</span>`;
+          }
+        }
+        if (openBtn) {
+          if (hasPdf && this.currentPU && st.stage_key) {
+            openBtn.href = `instructions.html?pu=${encodeURIComponent(this.currentPU.id)}&stage=${encodeURIComponent(st.stage_key)}`;
+            openBtn.classList.remove('opacity-50', 'pointer-events-none');
+            openBtn.setAttribute('aria-disabled', 'false');
+          } else {
+            openBtn.href = '#';
+            openBtn.classList.add('opacity-50', 'pointer-events-none');
+            openBtn.setAttribute('aria-disabled', 'true');
+          }
+        }
+      } else {
+        instrCard.classList.add('hidden');
+      }
+    }
+
+    // Hide the widgets deck entirely if all widgets are disabled
+    const visibleWidgets = [autotagCard, scannerCard, printerCard, instrCard]
+      .filter(el => el && !el.classList.contains('hidden')).length;
+    const widgetsSection = document.getElementById('section-operational-widgets-deck');
+    if (widgetsSection) {
+      widgetsSection.classList.toggle('hidden', visibleWidgets === 0);
+    }
+
     // Generate initial unique tag & update sticker preview
     this.generateNextUniqueTag();
   },

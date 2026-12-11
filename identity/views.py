@@ -827,7 +827,11 @@ class PipelineStagesView(APIView):
                 "is_standalone": is_standalone,
                 "is_subassembly": is_subunit,
                 # Workstation widgets are loaded strictly for authorized workstation users
-                "enabled_widgets": (s.enabled_widgets or {}) if can_work else {},
+                "enabled_widgets": (
+                    __import__('customization.instructions_pdf', fromlist=['merge_widgets_with_instructions_meta'])
+                    .merge_widgets_with_instructions_meta(s, s.enabled_widgets or {})
+                    if can_work else {}
+                ),
             })
         return JsonResponse({"stages": res, "data": res})
 
@@ -2650,5 +2654,140 @@ class PublicContactInquiryView(APIView):
             "id": str(inquiry.id),
             "message": "Thank you for reaching out. Our team has received your inquiry and will respond shortly.",
         }, status=status.HTTP_201_CREATED)
+
+
+def _authorize_stage_instructions_access(request, pu_id, stage_key):
+    """Return (stage, error_response) enforcing admin or authorized-workstation + widget-enabled access."""
+    from customization.instructions_pdf import is_instructions_pdf_widget_enabled
+
+    stage = PipelineStage.objects.select_related('production_unit').filter(
+        production_unit_id=pu_id, stage_key=stage_key
+    ).first()
+    if not stage:
+        return None, JsonResponse({"success": False, "error": "Unit not found"}, status=status.HTTP_404_NOT_FOUND)
+    if stage.is_composite_unit:
+        return None, JsonResponse(
+            {"success": False, "error": "Composite units do not hold PDF instructions."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    django_req = getattr(request, '_request', request)
+    is_admin = bool(getattr(django_req, 'is_server_admin', False))
+    if not is_admin:
+        user = getattr(django_req, 'current_user', None)
+        if user:
+            is_admin = UserRole.objects.filter(
+                user=user,
+                production_unit_id=pu_id,
+                role__in=['PU_ADMIN', 'SERVER_ADMIN', 'SERVER_SUPER_ADMIN'],
+            ).exists()
+
+    if not is_admin:
+        if not _user_can_work_in_stage(request, pu_id, stage.stage_key):
+            return None, JsonResponse(
+                {"success": False, "error": "You are not authorized to view instructions for this unit."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if not is_instructions_pdf_widget_enabled(stage):
+            return None, JsonResponse(
+                {"success": False, "error": "Instructions PDF widget is not enabled for this unit."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+    return stage, None
+
+
+class StageInstructionsPdfByKeyView(APIView):
+    """GET /api/v1/auth/production-units/<pu_id>/stages/<stage_key>/instructions-pdf"""
+
+    def get(self, request, pu_id, stage_key):
+        from django.http import FileResponse
+        from customization.instructions_pdf import resolve_stage_pdf_abspath
+
+        stage, err = _authorize_stage_instructions_access(request, pu_id, stage_key)
+        if err:
+            return err
+
+        pdf_path = resolve_stage_pdf_abspath(stage)
+        if not pdf_path or not pdf_path.is_file():
+            return JsonResponse(
+                {"success": False, "error": "No instructions PDF uploaded for this unit."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        resp = FileResponse(open(pdf_path, 'rb'), content_type='application/pdf')
+        filename = stage.instructions_pdf_name or f"{stage.stage_key}_instructions.pdf"
+        resp['Content-Disposition'] = f'inline; filename="{filename}"'
+        resp['X-Content-Type-Options'] = 'nosniff'
+        resp['Cache-Control'] = 'private, no-store'
+        return resp
+
+
+class StageInstructionsSlidesMetaView(APIView):
+    """GET /api/v1/auth/production-units/<pu_id>/stages/<stage_key>/instructions-pdf/slides"""
+
+    def get(self, request, pu_id, stage_key):
+        from customization.instructions_pdf import (
+            build_instructions_pdf_widget_meta,
+            ensure_stage_pdf_slides,
+            has_stage_instructions_pdf,
+        )
+
+        stage, err = _authorize_stage_instructions_access(request, pu_id, stage_key)
+        if err:
+            return err
+        if not has_stage_instructions_pdf(stage):
+            return JsonResponse(
+                {"success": False, "error": "No instructions PDF uploaded for this unit."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        slides = ensure_stage_pdf_slides(stage)
+        meta = build_instructions_pdf_widget_meta(stage)
+        base_url = f"/api/v1/auth/production-units/{stage.production_unit_id}/stages/{stage.stage_key}/instructions-pdf"
+        return JsonResponse({
+            "success": True,
+            "data": {
+                "pu_id": str(stage.production_unit_id),
+                "pu_name": stage.production_unit.name if stage.production_unit else "",
+                "pu_code": stage.production_unit.code if stage.production_unit else "",
+                "stage_id": str(stage.id),
+                "stage_key": stage.stage_key,
+                "stage_name": stage.name,
+                "title": meta["title"],
+                "filename": meta["filename"],
+                "size_bytes": meta["size_bytes"],
+                "uploaded_at": meta["uploaded_at"],
+                "uploaded_by": meta["uploaded_by"],
+                "slide_count": len(slides),
+                "pdf_url": base_url,
+                "slide_urls": [f"{base_url}/slides/{idx}" for idx in range(1, len(slides) + 1)],
+            },
+        })
+
+
+class StageInstructionsSlideImageView(APIView):
+    """GET /api/v1/auth/production-units/<pu_id>/stages/<stage_key>/instructions-pdf/slides/<slide_num>"""
+
+    def get(self, request, pu_id, stage_key, slide_num):
+        from django.http import FileResponse
+        from customization.instructions_pdf import ensure_stage_pdf_slides
+
+        stage, err = _authorize_stage_instructions_access(request, pu_id, stage_key)
+        if err:
+            return err
+
+        slides = ensure_stage_pdf_slides(stage)
+        if not slides or slide_num < 1 or slide_num > len(slides):
+            return JsonResponse(
+                {"success": False, "error": f"Slide {slide_num} not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        resp = FileResponse(open(slides[slide_num - 1], 'rb'), content_type='image/png')
+        resp['X-Content-Type-Options'] = 'nosniff'
+        resp['Cache-Control'] = 'private, no-store'
+        return resp
+
 
 

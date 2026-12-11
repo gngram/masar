@@ -814,3 +814,237 @@ class CustomizationTests(TestCase):
         self.assertEqual(imm['internal_component_id'], id1)
         self.assertEqual(imm['kit_completeness_check'], 'Pass')
         self.assertEqual(imm['storage_location'], 'Bay-B')
+
+    def _build_minimal_two_page_pdf(self) -> bytes:
+        """Build a standards-compliant 2-page PDF 1.4 document with valid xref offsets."""
+        objs = [
+            b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+            b"2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>\nendobj\n",
+            b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 5 0 R >>\nendobj\n",
+            b"4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 6 0 R >>\nendobj\n",
+            b"5 0 obj\n<< /Length 25 >>\nstream\n0.2 0.4 0.8 rg 20 20 80 60 re f\nendstream\nendobj\n",
+            b"6 0 obj\n<< /Length 25 >>\nstream\n0.1 0.7 0.5 rg 40 40 90 60 re f\nendstream\nendobj\n",
+        ]
+        out = bytearray(b"%PDF-1.4\n")
+        offsets = [0]
+        for obj in objs:
+            offsets.append(len(out))
+            out.extend(obj)
+        xref_pos = len(out)
+        out.extend(f"xref\n0 {len(objs) + 1}\n".encode())
+        out.extend(b"0000000000 65535 f \n")
+        for off in offsets[1:]:
+            out.extend(f"{off:010d} 00000 n \n".encode())
+        out.extend(
+            f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode()
+        )
+        return bytes(out)
+
+    def test_instructions_pdf_widget_upload_rbac_and_slide_viewer(self):
+        """Admin enables instructions_pdf widget & uploads PDF on standalone/subunit;
+        authorized workstation users view slides (Next/Back/First) when enabled; RBAC & validation enforced.
+        """
+        import shutil
+        import tempfile
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.test import override_settings
+        from identity.models import PipelineStage, TenantUser, UserRole, AuditEvent
+
+        tmp_data_dir = tempfile.mkdtemp(prefix='masar_pdf_test_')
+        try:
+            with override_settings(DATA_DIR=tmp_data_dir, AUTH_BYPASS_ENABLED=False):
+                # 1. Create Admin, assigned operator (for standalone & subunit), and unassigned operator
+                admin = TenantUser.objects.create(email='pdf.admin@tii.ae', full_name='PDF Admin', is_active=True, is_server_admin=True)
+                admin.set_password('AdminPass123!')
+                admin.save()
+
+                op_ok = TenantUser.objects.create(email='pdf.op@tii.ae', full_name='PDF Operator', is_active=True)
+                op_ok.set_password('OpPass123!')
+                op_ok.save()
+
+                op_other = TenantUser.objects.create(email='other.op@tii.ae', full_name='Other Op', is_active=True)
+                op_other.set_password('OpPass123!')
+                op_other.save()
+
+                st_standalone = PipelineStage.objects.create(
+                    production_unit=self.pu, stage_key='ALIGN_UNIT', name='Alignment Station',
+                    sequence_num=1, unit_category='STANDALONE_UNIT',
+                )
+                st_composite = PipelineStage.objects.create(
+                    production_unit=self.pu, stage_key='ASSY_COMP', name='Assembly Composite',
+                    sequence_num=2, unit_category='COMPOSITE_UNIT',
+                )
+                st_subunit = PipelineStage.objects.create(
+                    production_unit=self.pu, stage_key='SUB_OPT', name='Optics Subunit',
+                    sequence_num=1, unit_category='SUBUNIT', parent_stage_key='ASSY_COMP', is_subassembly=True,
+                )
+
+                UserRole.objects.create(user=op_ok, role='Operator:ALIGN_UNIT', production_unit=self.pu)
+                UserRole.objects.create(user=op_ok, role='Operator:SUB_OPT', production_unit=self.pu)
+                UserRole.objects.create(user=op_other, role='Operator:OTHER_STAGE', production_unit=self.pu)
+
+                def login(email, pwd):
+                    r = self.client.post('/api/v1/identity/login', {'email': email, 'password': pwd}, content_type='application/json')
+                    self.assertEqual(r.status_code, 200)
+                    return {'HTTP_AUTHORIZATION': f"Bearer {r.json()['token']}"}
+
+                admin_hdr = login('pdf.admin@tii.ae', 'AdminPass123!')
+                op_hdr = login('pdf.op@tii.ae', 'OpPass123!')
+                other_hdr = login('other.op@tii.ae', 'OpPass123!')
+
+                pdf_bytes = self._build_minimal_two_page_pdf()
+
+                # 2. Validation & RBAC on upload
+                # Non-admin operator cannot upload (403)
+                r_forbid = self.client.post(
+                    f'/api/v1/settings/stages/{st_standalone.id}/instructions-pdf',
+                    {'file': SimpleUploadedFile('sop.pdf', pdf_bytes, content_type='application/pdf'), 'enable': 'true'},
+                    **op_hdr,
+                )
+                self.assertEqual(r_forbid.status_code, 403)
+
+                # Composite unit rejects PDF upload (400)
+                r_comp = self.client.post(
+                    f'/api/v1/settings/stages/{st_composite.id}/instructions-pdf',
+                    {'file': SimpleUploadedFile('sop.pdf', pdf_bytes, content_type='application/pdf'), 'enable': 'true'},
+                    **admin_hdr,
+                )
+                self.assertEqual(r_comp.status_code, 400)
+
+                # Spoofed non-PDF rejected (400)
+                r_bad = self.client.post(
+                    f'/api/v1/settings/stages/{st_standalone.id}/instructions-pdf',
+                    {'file': SimpleUploadedFile('fake.pdf', b'NOT A PDF FILE', content_type='application/pdf')},
+                    **admin_hdr,
+                )
+                self.assertEqual(r_bad.status_code, 400)
+
+                # 3. Admin uploads valid 2-page PDF to BOTH standalone unit and subunit
+                for st, title in ((st_standalone, 'Alignment SOP'), (st_subunit, 'Optics Subunit Guide')):
+                    r_up = self.client.post(
+                        f'/api/v1/settings/stages/{st.id}/instructions-pdf',
+                        {
+                            'file': SimpleUploadedFile('work_instructions.pdf', pdf_bytes, content_type='application/pdf'),
+                            'title': title,
+                            'enable': 'true',
+                        },
+                        **admin_hdr,
+                    )
+                    self.assertEqual(r_up.status_code, 200)
+                    w = r_up.json()['data']['enabled_widgets']['instructions_pdf']
+                    self.assertTrue(w['enabled'])
+                    self.assertTrue(w['has_pdf'])
+                    self.assertEqual(w['title'], title)
+                    self.assertEqual(w['filename'], 'work_instructions.pdf')
+                    self.assertEqual(w['size_bytes'], len(pdf_bytes))
+
+                self.assertTrue(AuditEvent.objects.filter(action='STAGE_INSTRUCTIONS_PDF_UPLOADED', entity_id=str(st_standalone.id)).exists())
+
+                # Updating stage metadata preserves uploaded PDF metadata
+                r_upd = self.client.put(
+                    f'/api/v1/settings/stages/{st_standalone.id}',
+                    {
+                        'name': 'Alignment Station Updated',
+                        'enabled_widgets': {
+                            'instructions_pdf': {'enabled': True, 'title': 'Alignment SOP Rev 2'}
+                        },
+                    },
+                    content_type='application/json',
+                    **admin_hdr,
+                )
+                self.assertEqual(r_upd.status_code, 200)
+                w_after = r_upd.json()['data']['enabled_widgets']['instructions_pdf']
+                self.assertTrue(w_after['has_pdf'])
+                self.assertEqual(w_after['filename'], 'work_instructions.pdf')
+                self.assertEqual(w_after['title'], 'Alignment SOP Rev 2')
+
+                # 4. Authorized workstation user sees enabled widget & fetches slides (2 pages) + raw PDF
+                stages_res = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/stages', **op_hdr)
+                self.assertEqual(stages_res.status_code, 200)
+                op_st_map = {s['stage_key']: s for s in stages_res.json()['stages']}
+                self.assertTrue(op_st_map['ALIGN_UNIT']['enabled_widgets']['instructions_pdf']['enabled'])
+                self.assertTrue(op_st_map['ALIGN_UNIT']['enabled_widgets']['instructions_pdf']['has_pdf'])
+                self.assertTrue(op_st_map['SUB_OPT']['enabled_widgets']['instructions_pdf']['enabled'])
+
+                slides_res = self.client.get(
+                    f'/api/v1/auth/production-units/{self.pu.id}/stages/ALIGN_UNIT/instructions-pdf/slides',
+                    **op_hdr,
+                )
+                self.assertEqual(slides_res.status_code, 200)
+                sdata = slides_res.json()['data']
+                self.assertEqual(sdata['filename'], 'work_instructions.pdf')
+                self.assertEqual(sdata['title'], 'Alignment SOP Rev 2')
+                if shutil.which('pdftoppm'):
+                    self.assertEqual(sdata['slide_count'], 2)
+                    for idx in (1, 2):
+                        img_res = self.client.get(
+                            f'/api/v1/auth/production-units/{self.pu.id}/stages/ALIGN_UNIT/instructions-pdf/slides/{idx}',
+                            **op_hdr,
+                        )
+                        self.assertEqual(img_res.status_code, 200)
+                        self.assertEqual(img_res['Content-Type'], 'image/png')
+                        self.assertTrue(b''.join(img_res.streaming_content).startswith(b'\x89PNG'))
+
+                raw_res = self.client.get(
+                    f'/api/v1/auth/production-units/{self.pu.id}/stages/ALIGN_UNIT/instructions-pdf',
+                    **op_hdr,
+                )
+                self.assertEqual(raw_res.status_code, 200)
+                self.assertEqual(raw_res['Content-Type'], 'application/pdf')
+                self.assertTrue(b''.join(raw_res.streaming_content).startswith(b'%PDF-'))
+
+                # 5. Unauthorized operator is blocked (403)
+                r_unauth_op = self.client.get(
+                    f'/api/v1/auth/production-units/{self.pu.id}/stages/ALIGN_UNIT/instructions-pdf/slides',
+                    **other_hdr,
+                )
+                self.assertEqual(r_unauth_op.status_code, 403)
+
+                # 6. Disabling the widget blocks workstation user (403) while admin can still preview (200)
+                self.client.put(
+                    f'/api/v1/settings/stages/{st_standalone.id}',
+                    {'enabled_widgets': {'instructions_pdf': {'enabled': False, 'title': 'Alignment SOP Rev 2'}}},
+                    content_type='application/json',
+                    **admin_hdr,
+                )
+                self.assertEqual(
+                    self.client.get(
+                        f'/api/v1/auth/production-units/{self.pu.id}/stages/ALIGN_UNIT/instructions-pdf/slides',
+                        **op_hdr,
+                    ).status_code,
+                    403,
+                )
+                self.assertEqual(
+                    self.client.get(
+                        f'/api/v1/auth/production-units/{self.pu.id}/stages/ALIGN_UNIT/instructions-pdf/slides',
+                        **admin_hdr,
+                    ).status_code,
+                    200,
+                )
+
+                # 7. Admin deletes PDF -> clears file & returns 404 thereafter
+                r_del = self.client.delete(
+                    f'/api/v1/settings/stages/{st_standalone.id}/instructions-pdf',
+                    **admin_hdr,
+                )
+                self.assertEqual(r_del.status_code, 200)
+                self.assertFalse(r_del.json()['data']['enabled_widgets']['instructions_pdf']['has_pdf'])
+                self.assertTrue(AuditEvent.objects.filter(action='STAGE_INSTRUCTIONS_PDF_DELETED', entity_id=str(st_standalone.id)).exists())
+                self.assertEqual(
+                    self.client.get(
+                        f'/api/v1/auth/production-units/{self.pu.id}/stages/ALIGN_UNIT/instructions-pdf/slides',
+                        **admin_hdr,
+                    ).status_code,
+                    404,
+                )
+
+                # 8. Instructions slide viewer page serves cleanly with First / Back / Next controls
+                page_res = self.client.get('/instructions')
+                self.assertEqual(page_res.status_code, 200)
+                html = page_res.content.decode('utf-8')
+                self.assertIn('btn-slide-first', html)
+                self.assertIn('btn-slide-prev', html)
+                self.assertIn('btn-slide-next', html)
+        finally:
+            shutil.rmtree(tmp_data_dir, ignore_errors=True)
+

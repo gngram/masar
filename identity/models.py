@@ -252,6 +252,11 @@ class PipelineStage(models.Model):
     )
     allow_drop_faulty = models.BooleanField(null=True, blank=True, default=None)
     enabled_widgets = models.JSONField(default=dict, blank=True)
+    instructions_pdf_path = models.CharField(max_length=500, blank=True, default='')
+    instructions_pdf_name = models.CharField(max_length=255, blank=True, default='')
+    instructions_pdf_size = models.PositiveIntegerField(default=0)
+    instructions_pdf_updated_at = models.DateTimeField(null=True, blank=True)
+    instructions_pdf_uploaded_by = models.CharField(max_length=255, blank=True, default='')
     created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:

@@ -75,6 +75,11 @@ urlpatterns = [
     # Parameter carry-forward across units
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/record-parameters', views.RecordStageParametersView.as_view(), name='stage_record_parameters'),
 
+    # Workstation Instructions PDF & Slide Viewer APIs
+    path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/instructions-pdf', views.StageInstructionsPdfByKeyView.as_view(), name='stage_instructions_pdf_by_key'),
+    path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/instructions-pdf/slides', views.StageInstructionsSlidesMetaView.as_view(), name='stage_instructions_slides_meta'),
+    path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/instructions-pdf/slides/<int:slide_num>', views.StageInstructionsSlideImageView.as_view(), name='stage_instructions_slide_image'),
+
     # Public product inquiry submission (About page)
     path('public/contact', views.PublicContactInquiryView.as_view(), name='public_contact_inquiry'),
 ]

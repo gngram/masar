@@ -353,6 +353,11 @@ def serialize_customization_stage(s):
     is_subunit = (category == UnitCategory.SUBUNIT)
     is_standalone = (category == UnitCategory.STANDALONE_UNIT)
 
+    from customization.instructions_pdf import (
+        build_instructions_pdf_widget_meta,
+        merge_widgets_with_instructions_meta,
+    )
+
     default_widgets = {
         "tag_printer": {
             "enabled": True,
@@ -370,6 +375,7 @@ def serialize_customization_stage(s):
             "enabled": True,
             "verify_against_bom": True,
         },
+        "instructions_pdf": build_instructions_pdf_widget_meta(s, {"enabled": False}),
     }
     # Strictly enforce: Composite Units coordinate Subunits and hold no widgets, inputs, outputs, or property specs
     from identity.views import _get_first_operational_stage_key
@@ -383,7 +389,8 @@ def serialize_customization_stage(s):
     out_name = '' if is_composite else s.output_product_name
     assigned_params = [] if is_composite else (s.assigned_parameters or [])
     mutable_params = [] if is_composite else (s.mutable_parameters or [])
-    widgets = {} if is_composite else (s.enabled_widgets if (s.enabled_widgets and isinstance(s.enabled_widgets, dict)) else default_widgets)
+    raw_widgets = s.enabled_widgets if (s.enabled_widgets and isinstance(s.enabled_widgets, dict)) else default_widgets
+    widgets = {} if is_composite else merge_widgets_with_instructions_meta(s, raw_widgets)
 
     return {
         "id": str(s.id),
@@ -871,6 +878,7 @@ class StageCustomizationListView(APIView):
                     "tag_printer": {"enabled": True, "label_size": "standard_sticker", "include_qr": True, "include_barcode": True},
                     "auto_tag_generator": {"enabled": True, "prefix": f"{skey[:3]}-", "digits": 5, "include_date": True},
                     "tag_scanner": {"enabled": True, "verify_against_bom": True},
+                    "instructions_pdf": {"enabled": False, "title": "Workstation Instructions"},
                 }
 
         with transaction.atomic():
@@ -966,6 +974,8 @@ class StageCustomizationDetailView(APIView):
                 stage.mutable_parameters = []
                 stage.custom_fields = []
                 stage.enabled_widgets = {}
+                from customization.instructions_pdf import delete_stage_instructions_pdf
+                delete_stage_instructions_pdf(stage, save_model=False)
                 stage.stage_role = ''
                 stage.allow_drop_faulty = False
                 stage.parent_stage_key = ''
@@ -981,7 +991,9 @@ class StageCustomizationDetailView(APIView):
                     stage.unit_category = UnitCategory.STANDALONE_UNIT
                     stage.is_subassembly = False
                 if 'enabled_widgets' in request.data:
-                    stage.enabled_widgets = request.data['enabled_widgets'] if isinstance(request.data['enabled_widgets'], dict) else {}
+                    from customization.instructions_pdf import merge_widgets_with_instructions_meta
+                    raw_w = request.data['enabled_widgets'] if isinstance(request.data['enabled_widgets'], dict) else {}
+                    stage.enabled_widgets = merge_widgets_with_instructions_meta(stage, raw_w)
                 if 'stage_role' in request.data:
                     raw_role = str(request.data.get('stage_role') or '').strip().upper()
                     if raw_role and raw_role not in StageRole.VALID:
@@ -1022,14 +1034,139 @@ class StageCustomizationDetailView(APIView):
 
     def delete(self, request, stage_id):
         from identity.models import PipelineStage
+        from customization.instructions_pdf import delete_stage_instructions_pdf
         stage = PipelineStage.objects.filter(id=stage_id).first()
         if not stage:
             return api_response(success=False, error="Stage not found", status_code=status.HTTP_404_NOT_FOUND)
         with transaction.atomic():
+            # Clean up stored instructions PDFs for child stages and this stage
+            for child in PipelineStage.objects.filter(production_unit=stage.production_unit, parent_stage_key=stage.stage_key):
+                delete_stage_instructions_pdf(child, save_model=False)
+            delete_stage_instructions_pdf(stage, save_model=False)
             # Cascade delete child stages to avoid orphans
             PipelineStage.objects.filter(production_unit=stage.production_unit, parent_stage_key=stage.stage_key).delete()
             stage.delete()
         return api_response(data={"message": f"Stage '{stage_id}' deleted successfully"})
+
+
+def _is_stage_admin(request, stage) -> bool:
+    django_req = getattr(request, '_request', request)
+    if getattr(django_req, 'is_server_admin', False):
+        return True
+    user = getattr(django_req, 'current_user', None)
+    if not user:
+        return False
+    from identity.models import UserRole
+    return UserRole.objects.filter(
+        user=user,
+        production_unit_id=stage.production_unit_id,
+        role__in=['PU_ADMIN', 'SERVER_ADMIN', 'SERVER_SUPER_ADMIN'],
+    ).exists()
+
+
+def _request_actor_label(request) -> str:
+    django_req = getattr(request, '_request', request)
+    user = getattr(django_req, 'current_user', None)
+    if user:
+        return getattr(user, 'email', '') or getattr(user, 'full_name', '') or 'Admin'
+    return 'Admin'
+
+
+class StageInstructionsPdfView(APIView):
+    """GET/POST/DELETE /api/v1/settings/stages/<stage_id>/instructions-pdf
+    Admin uploads or deletes a PDF instructions document for a standalone unit or subunit.
+    Authorized workstation users (when widget enabled) or admins can stream the PDF.
+    """
+
+    def get(self, request, stage_id):
+        from django.http import FileResponse
+        from identity.models import PipelineStage
+        from identity.views import _user_can_work_in_stage
+        from customization.instructions_pdf import (
+            is_instructions_pdf_widget_enabled,
+            resolve_stage_pdf_abspath,
+        )
+
+        stage = PipelineStage.objects.filter(id=stage_id).first()
+        if not stage:
+            return api_response(success=False, error="Stage not found", status_code=status.HTTP_404_NOT_FOUND)
+
+        is_admin = _is_stage_admin(request, stage)
+        if not is_admin:
+            if not _user_can_work_in_stage(request, stage.production_unit_id, stage.stage_key):
+                return api_response(success=False, error="You are not authorized to access instructions for this unit.", status_code=status.HTTP_403_FORBIDDEN)
+            if not is_instructions_pdf_widget_enabled(stage):
+                return api_response(success=False, error="Instructions PDF widget is not enabled for this unit.", status_code=status.HTTP_403_FORBIDDEN)
+
+        pdf_path = resolve_stage_pdf_abspath(stage)
+        if not pdf_path or not pdf_path.is_file():
+            return api_response(success=False, error="No instructions PDF uploaded for this unit.", status_code=status.HTTP_404_NOT_FOUND)
+
+        resp = FileResponse(open(pdf_path, 'rb'), content_type='application/pdf')
+        filename = stage.instructions_pdf_name or f"{stage.stage_key}_instructions.pdf"
+        resp['Content-Disposition'] = f'inline; filename="{filename}"'
+        resp['X-Content-Type-Options'] = 'nosniff'
+        resp['Cache-Control'] = 'private, no-store'
+        return resp
+
+    def post(self, request, stage_id):
+        from identity.models import PipelineStage
+        from identity.views import _log_audit
+        from customization.instructions_pdf import save_stage_instructions_pdf
+
+        stage = PipelineStage.objects.filter(id=stage_id).first()
+        if not stage:
+            return api_response(success=False, error="Stage not found", status_code=status.HTTP_404_NOT_FOUND)
+        if not _is_stage_admin(request, stage):
+            return api_response(success=False, error="Only administrators can upload workstation instructions.", status_code=status.HTTP_403_FORBIDDEN)
+
+        uploaded_file = request.FILES.get('file') or request.FILES.get('pdf')
+        title = request.data.get('title')
+        raw_enable = request.data.get('enable')
+        enable_flag = None if raw_enable in (None, '') else _parse_bool(raw_enable, default=True)
+        actor = _request_actor_label(request)
+
+        try:
+            save_stage_instructions_pdf(stage, uploaded_file, actor=actor, title=title, enable=enable_flag)
+        except ValueError as exc:
+            return api_response(success=False, error=str(exc), status_code=status.HTTP_400_BAD_REQUEST)
+
+        _log_audit(
+            actor=actor,
+            action='STAGE_INSTRUCTIONS_PDF_UPLOADED',
+            entity_type='PipelineStage',
+            entity_id=str(stage.id),
+            production_unit_id=stage.production_unit_id,
+            details={
+                "stage_key": stage.stage_key,
+                "filename": stage.instructions_pdf_name,
+                "size_bytes": stage.instructions_pdf_size,
+            },
+        )
+        return api_response(data=serialize_customization_stage(stage), status_code=status.HTTP_200_OK)
+
+    def delete(self, request, stage_id):
+        from identity.models import PipelineStage
+        from identity.views import _log_audit
+        from customization.instructions_pdf import delete_stage_instructions_pdf
+
+        stage = PipelineStage.objects.filter(id=stage_id).first()
+        if not stage:
+            return api_response(success=False, error="Stage not found", status_code=status.HTTP_404_NOT_FOUND)
+        if not _is_stage_admin(request, stage):
+            return api_response(success=False, error="Only administrators can remove workstation instructions.", status_code=status.HTTP_403_FORBIDDEN)
+
+        old_name = stage.instructions_pdf_name
+        delete_stage_instructions_pdf(stage, save_model=True)
+        _log_audit(
+            actor=_request_actor_label(request),
+            action='STAGE_INSTRUCTIONS_PDF_DELETED',
+            entity_type='PipelineStage',
+            entity_id=str(stage.id),
+            production_unit_id=stage.production_unit_id,
+            details={"stage_key": stage.stage_key, "removed_filename": old_name},
+        )
+        return api_response(data=serialize_customization_stage(stage), status_code=status.HTTP_200_OK)
 
 
 class StageReorderView(APIView):

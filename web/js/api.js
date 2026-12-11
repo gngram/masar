@@ -233,6 +233,19 @@ const SettingsAPI = {
   reorderCustomizationStages: (stageId, direction, puId) => apiFetch('/settings/stages/reorder', {
     method: 'POST',
     body: { stage_id: stageId, direction, pu_id: puId }
+  }),
+  uploadStageInstructionsPdf: (stageId, file, title, enable) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (title !== undefined && title !== null) fd.append('title', title);
+    if (enable !== undefined && enable !== null) fd.append('enable', enable ? 'true' : 'false');
+    return apiFetch(`/settings/stages/${encodeURIComponent(stageId)}/instructions-pdf`, {
+      method: 'POST',
+      body: fd
+    });
+  },
+  deleteStageInstructionsPdf: (stageId) => apiFetch(`/settings/stages/${encodeURIComponent(stageId)}/instructions-pdf`, {
+    method: 'DELETE'
   })
 };
 
@@ -450,6 +463,11 @@ const AuthAPI = {
   recordStageParameters: (puId, stageKey, recordData) => apiFetch(`/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/record-parameters`, {
     method: 'POST',
     body: recordData
-  })
+  }),
+
+  // Workstation Instructions PDF Slides Metadata
+  getStageInstructionsSlides: (puId, stageKey) => apiFetch(
+    `/auth/production-units/${encodeURIComponent(puId)}/stages/${encodeURIComponent(stageKey)}/instructions-pdf/slides`
+  )
 };
 

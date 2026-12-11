@@ -16,5 +16,6 @@ urlpatterns = [
     path('settings/stages', views.StageCustomizationListView.as_view(), name='stage_customization'),
     path('settings/stages/reorder', views.StageReorderView.as_view(), name='stage_customization_reorder'),
     path('settings/stages/<uuid:stage_id>', views.StageCustomizationDetailView.as_view(), name='stage_customization_detail'),
+    path('settings/stages/<uuid:stage_id>/instructions-pdf', views.StageInstructionsPdfView.as_view(), name='stage_instructions_pdf'),
 ]
 
