@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Composite Unit: Units Flow - Masar Manufacturing</title>
+  <title>Division: Work Centers Flow - Masar Manufacturing</title>
   <link rel="icon" type="image/svg+xml" href="assets/masar-logo.svg">
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="css/style.css?v=20261210s">
@@ -43,7 +43,7 @@
       <a href="pipeline.html" class="hover:text-indigo-600 font-medium">Pipeline Stages</a>
       <span>/</span>
       <span id="breadcrumb-build-stage" class="font-semibold text-amber-700 uppercase tracking-wider text-[11px]">
-        Composite Unit: Build (Subunits)
+        Division: Work Centers
       </span>
     </div>
 
@@ -56,13 +56,13 @@
           </div>
           <div>
             <div class="flex items-center space-x-3 mb-1">
-              <h1 id="hero-build-title" class="text-xl font-bold tracking-tight">Composite Unit: Subunits & Integration</h1>
+              <h1 id="hero-build-title" class="text-xl font-bold tracking-tight">Division: Work Centers &amp; Integration</h1>
               <span id="hero-build-code-badge" class="px-2.5 py-0.5 rounded font-mono text-xs font-bold bg-amber-400/20 text-amber-300 border border-amber-400/30">
                 BUILD
               </span>
             </div>
             <p id="hero-build-description" class="text-xs text-gray-300 max-w-3xl leading-relaxed">
-              Define, customize, and navigate modular Subunits within this Composite Unit. Each Subunit defines its Bill of Materials (BoM) sourcing components from outside procurement or outputs of earlier Subunits, carries forward tracked parameters, and generates output products.
+              Define, customize, and navigate modular Work Centers within this Division. Each Work Center defines its Bill of Materials (BoM) sourcing components from outside procurement or outputs of earlier Work Centers, carries forward tracked parameters, and generates output products.
             </p>
           </div>
         </div>
@@ -71,12 +71,12 @@
           <!-- Admin Only Actions -->
           <button id="btn-admin-customize-build" onclick="BuildPage.openCustomizeBuildStage()"
                   class="hidden px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg font-bold shadow-sm transition-all flex items-center space-x-1.5 border border-gray-600"
-                  title="Customize Composite Unit (Naming, Coding, Reordering)">
-            <span>✏️</span><span>Customize Composite Unit</span>
+                  title="Customize Division (Naming, Coding, Reordering)">
+            <span>✏️</span><span>Customize Division</span>
           </button>
           <button id="btn-admin-add-sub" onclick="BuildPage.openAddSubAssemblyModal()"
                   class="hidden px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg font-bold shadow-sm transition-all flex items-center space-x-1.5">
-            <span>+</span><span>Add Subunit</span>
+            <span>+</span><span>Add Work Center</span>
           </button>
           <button id="btn-admin-params-catalog" onclick="BuildPage.openParamsCatalogModal()"
                   class="hidden px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold shadow-sm transition-all flex items-center space-x-1.5">
@@ -92,7 +92,7 @@
       <!-- Quick Metrics Bar -->
       <div class="mt-6 pt-4 border-t border-gray-800 grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
         <div>
-          <span class="text-gray-400 block text-[10px] uppercase font-bold">Subunits</span>
+          <span class="text-gray-400 block text-[10px] uppercase font-bold">Work Centers</span>
           <span id="metric-subassembly-count" class="text-lg font-black text-amber-300">--</span>
         </div>
         <div>
@@ -110,19 +110,19 @@
       </div>
     </div>
 
-    <!-- Subunits Explorer Cards Grid (4 Columns) -->
+    <!-- Work Centers Explorer Cards Grid -->
     <div class="mb-4 flex items-center justify-between">
       <div class="flex items-center space-x-2">
         <span class="text-xl">⚙️</span>
         <h2 class="text-sm font-extrabold uppercase tracking-wider text-gray-900">
-          Subunits Execution Chain
+          Work Centers Execution Chain
         </h2>
         <span id="badge-total-subassemblies" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-200">
-          0 Subunits
+          0 Work Centers
         </span>
       </div>
       <div class="text-xs text-gray-500 font-medium">
-        Click any Subunit card to open its dedicated execution station & parameter entry.
+        Click any Work Center card to open its dedicated execution station &amp; parameter entry.
       </div>
     </div>
 
@@ -132,13 +132,13 @@
   </main>
 
   <!-- ============================================================== -->
-  <!-- MODAL: ADD / EDIT SUBUNIT (ADMIN ONLY)                         -->
+  <!-- MODAL: ADD / EDIT WORK CENTER (ADMIN ONLY)                     -->
   <!-- ============================================================== -->
   <div id="modal-subassembly" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-xl w-full shadow-2xl p-6 border border-gray-100 max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between mb-3 pb-3 border-b border-gray-100">
         <h3 id="modal-subassembly-title" class="text-base font-bold text-gray-900 flex items-center space-x-2">
-          <span>⚙️</span><span>Add Subunit</span>
+          <span>⚙️</span><span>Add Work Center</span>
         </h3>
         <button onclick="BuildPage.closeSubAssemblyModal()" class="text-gray-400 hover:text-gray-700 text-sm font-bold">✕</button>
       </div>

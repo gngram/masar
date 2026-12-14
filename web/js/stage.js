@@ -229,8 +229,8 @@ const StagePage = {
       const wsEl = document.getElementById('section-receive-workspace');
       const canWork = this.canWorkInCurrentStage();
 
-      const hasChildSubunits = (this.stages || []).some(s => (s.parent_stage_key || '').trim() === this.currentStage.stage_key);
-      if (this.currentStage.is_composite_unit || this.currentStage.unit_category === 'COMPOSITE_UNIT' || this.currentStage.unit_category === 'GROUP' || this.currentStage.unit_category === 'PARENT' || this.currentStage.is_group_unit || hasChildSubunits) {
+      const hasChildWorkCenters = (this.stages || []).some(s => (s.parent_stage_key || '').trim() === this.currentStage.stage_key);
+      if (this.currentStage.is_division || this.currentStage.is_composite_unit || this.currentStage.unit_category === 'DIVISION' || this.currentStage.unit_category === 'COMPOSITE_UNIT' || this.currentStage.unit_category === 'GROUP' || this.currentStage.unit_category === 'PARENT' || this.currentStage.is_group_unit || hasChildWorkCenters) {
         if (parentSection) parentSection.classList.remove('hidden');
         if (widgetsSection) widgetsSection.classList.add('hidden');
         if (regEl) regEl.classList.add('hidden');
@@ -620,7 +620,8 @@ const StagePage = {
       'modal-receive-order-items',
       'modal-add-item-to-order',
       'modal-component-traceability',
-      'modal-drop-faulty'
+      'modal-drop-faulty',
+      'modal-bom-lot-csv'
     ];
     modals.forEach(id => {
       const el = document.getElementById(id);
@@ -639,6 +640,7 @@ const StagePage = {
     const badgeEl = document.getElementById('stage-registry-count-badge');
     const btnAddProd = document.getElementById('btn-registry-add-product');
     const btnReceiveMat = document.getElementById('btn-receive-material');
+    const btnUploadBomLotCsv = document.getElementById('btn-upload-bom-lot-csv');
 
     if (!tbody || !thead) return;
 
@@ -647,10 +649,19 @@ const StagePage = {
     const canWork = this.canWorkInCurrentStage();
     const stageKey = (this.currentStageKey || '').toUpperCase();
 
-    // Strictly restrict Add Product / Receive Material to users assigned to this unit
+    // Strictly restrict Add Product / Receive Material / Upload BoM Lot CSV to assigned operators
     if (btnAddProd) {
       if (canWork && stageKey !== 'RECEIVE') btnAddProd.classList.remove('hidden');
       else btnAddProd.classList.add('hidden');
+    }
+
+    if (btnUploadBomLotCsv) {
+      const isBomIntake = Boolean(st && (st.is_first_operational_unit || String(st.stage_role || '').toUpperCase() === 'INTAKE'));
+      if (canWork && isBomIntake && stageKey !== 'RECEIVE') {
+        btnUploadBomLotCsv.classList.remove('hidden');
+      } else {
+        btnUploadBomLotCsv.classList.add('hidden');
+      }
     }
 
     // Receive Material Button visibility
@@ -1438,6 +1449,113 @@ const StagePage = {
       if (submitBtn) {
         submitBtn.disabled = false;
         submitBtn.innerHTML = '<span>🗑️</span><span>Drop Component</span>';
+      }
+    }
+  },
+
+  // ==========================================
+  // RECEIVED BoM LOT CSV UPLOAD CONTROLLERS
+  // ==========================================
+  openBomLotCsvModal: function() {
+    if (!this.canWorkInCurrentStage()) {
+      showToast('Read-only access: only assigned workstation operators can upload BoM lots.', 'error');
+      return;
+    }
+    const fileEl = document.getElementById('bom-lot-csv-file-input');
+    if (fileEl) fileEl.value = '';
+    const errBox = document.getElementById('bom-lot-csv-error-box');
+    if (errBox) errBox.classList.add('hidden');
+    document.getElementById('modal-bom-lot-csv')?.classList.remove('hidden');
+  },
+
+  downloadBomLotCsvSample: async function() {
+    const header = 'component_id,component_name,is_traceable,category,unit,po_number,batch_lot,quantity,serial_number,physical_condition,coc_received';
+    const rows = [header];
+    const puId = this.currentPU && this.currentPU.id;
+    try {
+      const res = await SettingsAPI.listMasterBomComponents('', puId);
+      const comps = (res && (res.data || res.components)) || [];
+      const traced = comps.find(c => c.is_traceable !== false);
+      const untraced = comps.find(c => c.is_traceable === false);
+      const csvEsc = (v) => {
+        const s = String(v == null ? '' : v);
+        return (s.includes(',') || s.includes('"') || s.includes('\n')) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      if (traced) {
+        rows.push([
+          traced.component_id, traced.component_name, 'true', traced.category || '', traced.unit || 'PCS',
+          'PO-2026-001', 'LOT-2026-A1', '2', `${traced.component_id}-SN001|${traced.component_id}-SN002`, 'OK', 'YES'
+        ].map(csvEsc).join(','));
+      }
+      if (untraced) {
+        rows.push([
+          untraced.component_id, untraced.component_name, 'false', untraced.category || '', untraced.unit || 'PCS',
+          'PO-2026-001', 'LOT-2026-B1', '100', '', 'OK', 'YES'
+        ].map(csvEsc).join(','));
+      }
+    } catch (e) {
+      // Fallback to generic example rows if catalog fetch fails
+    }
+    if (rows.length === 1) {
+      rows.push('COMP-001,Example Traced Component,true,Mechanical,PCS,PO-2026-001,LOT-001,1,SN-COMP-001,OK,YES');
+      rows.push('COMP-002,Example Untraced Consumable,false,Consumable,PCS,PO-2026-001,LOT-002,50,,OK,YES');
+    }
+    const blob = new Blob([rows.join('\n') + '\n'], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `bom_lot_received_${this.currentStageKey || 'intake'}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  },
+
+  submitBomLotCsvUpload: async function(event) {
+    event.preventDefault();
+    const fileInput = document.getElementById('bom-lot-csv-file-input');
+    const file = fileInput && fileInput.files && fileInput.files[0];
+    const errBox = document.getElementById('bom-lot-csv-error-box');
+    const errSummary = document.getElementById('bom-lot-csv-error-summary');
+    const errTbody = document.getElementById('bom-lot-csv-error-tbody');
+    const submitBtn = document.getElementById('btn-submit-bom-lot-csv');
+
+    if (!file) {
+      showToast('Please select a CSV file to upload.', 'error');
+      return;
+    }
+
+    if (errBox) errBox.classList.add('hidden');
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.innerHTML = '<span>⏳</span><span>Verifying Against BoM...</span>';
+    }
+
+    try {
+      const puId = this.currentPU && this.currentPU.id;
+      const res = await AuthAPI.importStageBomLotCsv(puId, this.currentStageKey, file);
+      showToast((res && res.message) || 'BoM lot CSV verified and uploaded.', 'success');
+      this.closeModals();
+      await this.loadFinishedProducts();
+    } catch (err) {
+      const errs = Array.isArray(err.errors) ? err.errors : [];
+      if (errBox && errSummary && errTbody) {
+        errSummary.textContent = err.message || 'BoM verification failed.';
+        errTbody.innerHTML = (errs.length > 0 ? errs : [{ row: 1, component_id: '-', field: 'file', error: err.message }]).map(e => `
+          <tr>
+            <td class="py-1.5 px-2.5 font-mono font-bold">${this._escapeHtml(e.row || '-')}</td>
+            <td class="py-1.5 px-2.5 font-mono">${this._escapeHtml(e.component_id || '-')}</td>
+            <td class="py-1.5 px-2.5 font-mono text-rose-700">${this._escapeHtml(e.field || '-')}</td>
+            <td class="py-1.5 px-2.5">${this._escapeHtml(e.error || 'Mismatch with stored BoM')}</td>
+          </tr>
+        `).join('');
+        errBox.classList.remove('hidden');
+      }
+      showToast(err.message || 'BoM verification failed.', 'error');
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = '<span>✅</span><span>Verify Against BoM &amp; Upload</span>';
       }
     }
   },
@@ -2443,14 +2561,14 @@ const StagePage = {
     if (children.length === 0) {
       grid.innerHTML = `
         <div class="col-span-full p-8 text-center bg-white rounded-xl border border-dashed border-indigo-300">
-          <div class="text-3xl mb-2">🧩</div>
-          <h4 class="font-bold text-gray-800 text-sm">No Sub-units Defined in this Group</h4>
+          <div class="text-3xl mb-2">⚙️</div>
+          <h4 class="font-bold text-gray-800 text-sm">No Work Centers Defined in this Division</h4>
           <p class="text-xs text-gray-500 mt-1 max-w-md mx-auto">
-            This group unit currently does not have any units assigned to it.
-            Workstations, BoM inputs, outputs, property tracking specifications, and operational tools are configured in the constituent units.
+            This Division currently does not have any Work Centers assigned to it.
+            Workstations, BoM inputs, outputs, parameter tracking specifications, and operational tools are configured inside Work Centers.
           </p>
           <a href="settings.html?tab=stages" class="inline-flex items-center space-x-1.5 mt-4 px-4 py-2 bg-gradient-to-r from-sky-100 to-indigo-100 hover:from-sky-200 hover:to-indigo-200 text-indigo-900 border border-indigo-200 rounded-xl text-xs font-bold transition-all shadow-xs">
-            <span>⚙️</span><span>Configure Group &amp; Units in Settings</span>
+            <span>⚙️</span><span>Configure Divisions &amp; Work Centers in Settings</span>
           </a>
         </div>
       `;

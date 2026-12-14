@@ -2,10 +2,11 @@ import os
 import json
 from django.http import JsonResponse
 from rest_framework.views import APIView
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework import status
 from django.db import transaction, models
 from identity.models import (
-    MasterBomComponent, ComponentPropertyDefinition, UnitCategory, StageRole
+    MasterBomComponent, ComponentPropertyDefinition, WorkUnitCategory, StageRole
 )
 
 def api_response(success=True, data=None, error=None, status_code=200):
@@ -229,30 +230,13 @@ class MasterBomComponentDetailView(APIView):
         return api_response(data={"message": f"Component '{component_id}' deleted successfully"})
 
 class ComponentPropertyDefinitionListView(APIView):
-    """GET/POST /api/v1/settings/component-properties: superset of component properties."""
+    """GET/POST /api/v1/settings/component-properties: recorded parameter definitions (scoped by pu_id when provided)."""
     def get(self, request):
-        qs = ComponentPropertyDefinition.objects.filter(param_type='COMPONENT_PROPERTY').order_by('param_key')
-        
-        # Seed default properties from dynamic configuration definition if empty
-        if not qs.exists():
-            definition, _ = load_default_stages_definition()
-            prop_defs = definition.get("component_properties", [])
-            for p in prop_defs:
-                pkey = p.get("property_key") or p.get("param_key")
-                pname = p.get("property_name") or p.get("name")
-                ComponentPropertyDefinition.objects.create(
-                    param_key=pkey,
-                    name=pname,
-                    param_type='COMPONENT_PROPERTY',
-                    data_type=p.get("data_type", "TEXT"),
-                    default_value=p.get("default_value", ""),
-                    options=p.get("options", []) if isinstance(p.get("options"), list) else [],
-                    is_required=p.get("is_required", False),
-                    is_critical=p.get("is_critical", False),
-                    description=p.get("description", "")
-                )
-            qs = ComponentPropertyDefinition.objects.filter(param_type='COMPONENT_PROPERTY').order_by('param_key')
-
+        pu_id = (request.query_params.get('pu_id') or '').strip()
+        qs = ComponentPropertyDefinition.objects.filter(param_type='COMPONENT_PROPERTY')
+        if pu_id:
+            qs = qs.filter(production_unit_id=pu_id)
+        qs = qs.order_by('param_key')
         return api_response(data=[serialize_component_property_def(p) for p in qs])
 
     def post(self, request):
@@ -263,6 +247,7 @@ class ComponentPropertyDefinitionListView(APIView):
         desc = request.data.get('description', '').strip()
         default_val = str(request.data.get('default_value', '')).strip()
         options = request.data.get('options', [])
+        pu_id = (request.data.get('pu_id') or request.query_params.get('pu_id') or '').strip()
 
         if not pkey or not pname:
             return api_response(success=False, error="Property Key and Property Name are required", status_code=status.HTTP_400_BAD_REQUEST)
@@ -277,11 +262,22 @@ class ComponentPropertyDefinitionListView(APIView):
         if data_type not in valid_types:
             data_type = 'TEXT'
 
-        if ComponentPropertyDefinition.objects.filter(param_key=pkey, param_type='COMPONENT_PROPERTY').exists():
+        target_pu = None
+        if pu_id:
+            from identity.models import ProductionUnit
+            target_pu = ProductionUnit.objects.filter(id=pu_id).first()
+
+        dup_qs = ComponentPropertyDefinition.objects.filter(param_key=pkey, param_type='COMPONENT_PROPERTY')
+        if target_pu is not None:
+            dup_qs = dup_qs.filter(production_unit=target_pu)
+        else:
+            dup_qs = dup_qs.filter(production_unit__isnull=True)
+        if dup_qs.exists():
             return api_response(success=False, error=f"Property Key '{pkey}' already exists", status_code=status.HTTP_409_CONFLICT)
 
         with transaction.atomic():
             prop = ComponentPropertyDefinition.objects.create(
+                production_unit=target_pu,
                 param_key=pkey,
                 name=pname,
                 param_type='COMPONENT_PROPERTY',
@@ -295,18 +291,27 @@ class ComponentPropertyDefinitionListView(APIView):
 
 class ComponentPropertyDefinitionDetailView(APIView):
     """GET/PUT/DELETE /api/v1/settings/component-properties/<property_key>"""
-    def get(self, request, property_key):
-        prop = ComponentPropertyDefinition.objects.filter(param_key=property_key, param_type='COMPONENT_PROPERTY').first()
+    def _resolve_prop(self, request, property_key):
+        pu_id = (request.query_params.get('pu_id') or (request.data.get('pu_id') if isinstance(request.data, dict) else '') or '').strip()
+        qs = ComponentPropertyDefinition.objects.filter(param_type='COMPONENT_PROPERTY')
+        if pu_id:
+            prop = qs.filter(production_unit_id=pu_id, param_key=property_key).first()
+            if not prop and len(property_key) == 36:
+                prop = qs.filter(production_unit_id=pu_id, id=property_key).first()
+            return prop
+        prop = qs.filter(param_key=property_key).first()
         if not prop and len(property_key) == 36:
-            prop = ComponentPropertyDefinition.objects.filter(id=property_key, param_type='COMPONENT_PROPERTY').first()
+            prop = qs.filter(id=property_key).first()
+        return prop
+
+    def get(self, request, property_key):
+        prop = self._resolve_prop(request, property_key)
         if not prop:
             return api_response(success=False, error="Property definition not found", status_code=status.HTTP_404_NOT_FOUND)
         return api_response(data=serialize_component_property_def(prop))
 
     def put(self, request, property_key):
-        prop = ComponentPropertyDefinition.objects.filter(param_key=property_key, param_type='COMPONENT_PROPERTY').first()
-        if not prop and len(property_key) == 36:
-            prop = ComponentPropertyDefinition.objects.filter(id=property_key, param_type='COMPONENT_PROPERTY').first()
+        prop = self._resolve_prop(request, property_key)
         if not prop:
             return api_response(success=False, error="Property definition not found", status_code=status.HTTP_404_NOT_FOUND)
 
@@ -339,9 +344,7 @@ class ComponentPropertyDefinitionDetailView(APIView):
         return api_response(data=serialize_component_property_def(prop))
 
     def delete(self, request, property_key):
-        prop = ComponentPropertyDefinition.objects.filter(param_key=property_key, param_type='COMPONENT_PROPERTY').first()
-        if not prop and len(property_key) == 36:
-            prop = ComponentPropertyDefinition.objects.filter(id=property_key, param_type='COMPONENT_PROPERTY').first()
+        prop = self._resolve_prop(request, property_key)
         if not prop:
             return api_response(success=False, error="Property definition not found", status_code=status.HTTP_404_NOT_FOUND)
         prop.delete()
@@ -349,9 +352,11 @@ class ComponentPropertyDefinitionDetailView(APIView):
 
 def serialize_customization_stage(s):
     category = s.resolve_unit_category()
-    is_composite = (category == UnitCategory.COMPOSITE_UNIT)
-    is_subunit = (category == UnitCategory.SUBUNIT)
-    is_standalone = (category == UnitCategory.STANDALONE_UNIT)
+    is_division = (category == WorkUnitCategory.DIVISION)
+    is_work_center = (category == WorkUnitCategory.WORK_CENTER)
+    parent_key = '' if is_division else (s.parent_stage_key or '')
+    is_division_wc = is_work_center and bool(parent_key)
+    is_standalone_wc = is_work_center and not bool(parent_key)
 
     from customization.instructions_pdf import (
         build_instructions_pdf_widget_meta,
@@ -377,20 +382,19 @@ def serialize_customization_stage(s):
         },
         "instructions_pdf": build_instructions_pdf_widget_meta(s, {"enabled": False}),
     }
-    # Strictly enforce: Composite Units coordinate Subunits and hold no widgets, inputs, outputs, or property specs
-    from identity.views import _get_first_operational_stage_key
-    first_op_key = _get_first_operational_stage_key(s.production_unit) if s.production_unit_id else ''
-    is_first_op = (not is_composite and s.stage_key == first_op_key)
-    parent_key = '' if is_composite else (s.parent_stage_key or '')
-    bom_inputs = [] if is_composite else (s.bom_inputs or [])
-    source_stages = [] if (is_composite or is_first_op) else (s.source_stages or [])
-    output_items = [] if is_composite else (s.output_items or [])
-    out_code = '' if is_composite else s.output_product_code
-    out_name = '' if is_composite else s.output_product_name
-    assigned_params = [] if is_composite else (s.assigned_parameters or [])
-    mutable_params = [] if is_composite else (s.mutable_parameters or [])
+    # Strictly enforce: Divisions coordinate Work Centers and hold no widgets, inputs, outputs, or parameter specs
+    from identity.views import _get_first_work_center_key
+    first_wc_key = _get_first_work_center_key(s.production_unit) if s.production_unit_id else ''
+    is_first_wc = (is_work_center and s.stage_key == first_wc_key)
+    bom_inputs = [] if is_division else (s.bom_inputs or [])
+    source_stages = [] if (is_division or is_first_wc) else (s.source_stages or [])
+    output_items = [] if is_division else (s.output_items or [])
+    out_code = '' if is_division else s.output_product_code
+    out_name = '' if is_division else s.output_product_name
+    assigned_params = [] if is_division else (s.assigned_parameters or [])
+    mutable_params = [] if is_division else (s.mutable_parameters or [])
     raw_widgets = s.enabled_widgets if (s.enabled_widgets and isinstance(s.enabled_widgets, dict)) else default_widgets
-    widgets = {} if is_composite else merge_widgets_with_instructions_meta(s, raw_widgets)
+    widgets = {} if is_division else merge_widgets_with_instructions_meta(s, raw_widgets)
 
     return {
         "id": str(s.id),
@@ -400,20 +404,25 @@ def serialize_customization_stage(s):
         "description": s.description,
         "assembly_type": s.assembly_type,
         "parent_stage_key": parent_key,
+        "parent_division_key": parent_key,
         "unit_category": category,
-        # Standardized flags
-        "is_composite_unit": is_composite,
-        "is_standalone_unit": is_standalone,
-        "is_subunit": is_subunit,
-        "is_first_operational_unit": is_first_op,
-        "stage_role": "" if is_composite else s.resolve_stage_role(),
-        "stage_role_explicit": "" if is_composite else (s.stage_role or ""),
-        "allow_drop_faulty": False if is_composite else s.resolve_allow_drop_faulty(),
-        "allow_drop_faulty_explicit": None if is_composite else s.allow_drop_faulty,
+        # Standardized Division / Work Center flags
+        "is_division": is_division,
+        "is_work_center": is_work_center,
+        "is_division_work_center": is_division_wc,
+        "is_first_work_center": is_first_wc,
+        "stage_role": "" if is_division else s.resolve_stage_role(),
+        "stage_role_explicit": "" if is_division else (s.stage_role or ""),
+        "allow_drop_faulty": False if is_division else s.resolve_allow_drop_faulty(),
+        "allow_drop_faulty_explicit": None if is_division else s.allow_drop_faulty,
         # Backward-compatible legacy aliases
-        "is_group_unit": is_composite,
-        "is_standalone": is_standalone,
-        "is_subassembly": is_subunit,
+        "is_composite_unit": is_division,
+        "is_standalone_unit": is_standalone_wc,
+        "is_subunit": is_division_wc,
+        "is_first_operational_unit": is_first_wc,
+        "is_group_unit": is_division,
+        "is_standalone": is_standalone_wc,
+        "is_subassembly": is_division_wc,
         "enabled_widgets": widgets,
         "output_product_name": out_name,
         "output_product_code": out_code,
@@ -425,99 +434,45 @@ def serialize_customization_stage(s):
         "created_at": s.created_at.isoformat(),
     }
 
+def get_base_pu_template_db_path():
+    """Return the path to the immutable generic base PU template SQLite database."""
+    from django.conf import settings
+    return os.path.join(settings.BASE_DIR, 'customization', 'defaults', 'pu_base_template.db')
+
+
 def load_default_stages_definition():
-    """Load baseline stages, component properties, and tracking parameters from the SQLite database.
-    If the active database or tables have no baseline stages, checks the repository default database
-    (customization/defaults/masar_default.db) or fallback JSON definition.
+    """Load generic baseline PU units strictly from the separate read-only base template DB
+    (customization/defaults/pu_base_template.db).
+
+    Intentionally excludes Master BoM items and Recorded Parameters so every newly created
+    Production Unit starts with a clean, domain-neutral unit structure that can be customized
+    independently without mutating the original template or leaking units from other PUs.
     """
     import sqlite3
-    from django.conf import settings
-    from identity.models import PipelineStage, TrackingParameter, ComponentPropertyDefinition
 
-    # First attempt: load directly from existing database records (from any established PU)
-    stages_qs = PipelineStage.objects.all().order_by('sequence_num')
-    if stages_qs.exists():
-        seen_keys = set()
-        stages_data = []
-        for st in stages_qs:
-            if st.stage_key in seen_keys:
-                continue
-            seen_keys.add(st.stage_key)
-            stages_data.append({
-                "stage_key": st.stage_key,
-                "name": st.name,
-                "sequence_num": st.sequence_num,
-                "description": st.description,
-                "is_subassembly": st.is_subassembly,
-                "assembly_type": st.assembly_type,
-                "unit_category": st.unit_category,
-                "parent_stage_key": st.parent_stage_key,
-                "assigned_parameters": st.assigned_parameters or [],
-                "mutable_parameters": st.mutable_parameters or [],
-                "bom_inputs": st.bom_inputs or [],
-                "source_stages": st.source_stages or [],
-                "output_items": st.output_items or [],
-                "output_product_code": st.output_product_code or "",
-                "output_product_name": st.output_product_name or "",
-            })
-
-        props_qs = ComponentPropertyDefinition.objects.filter(param_type='COMPONENT_PROPERTY').order_by('param_key')
-        seen_props = set()
-        props_data = []
-        for p in props_qs:
-            if p.param_key in seen_props:
-                continue
-            seen_props.add(p.param_key)
-            props_data.append({
-                "property_key": p.param_key,
-                "property_name": p.name,
-                "data_type": p.data_type,
-                "default_value": p.default_value or "",
-                "options": p.options if isinstance(p.options, list) else [],
-                "is_required": p.is_required,
-                "is_critical": p.is_critical,
-                "description": p.description,
-            })
-
-        params_qs = TrackingParameter.objects.filter(param_type='STAGE').order_by('param_key')
-        seen_params = set()
-        params_data = []
-        for tp in params_qs:
-            if tp.param_key in seen_params:
-                continue
-            seen_params.add(tp.param_key)
-            params_data.append({
-                "param_key": tp.param_key,
-                "name": tp.name,
-                "unit": tp.unit or "",
-                "data_type": tp.data_type or "TEXT",
-                "is_critical": tp.is_critical,
-            })
-
-        if stages_data:
-            return {
-                "stages": stages_data,
-                "component_properties": props_data,
-                "tracking_parameters": params_data,
-            }, "database"
-
-    # Second attempt: read baseline from the default template sqlite database
-    default_db_path = os.path.join(settings.BASE_DIR, 'customization', 'defaults', 'masar_default.db')
-    if os.path.exists(default_db_path):
+    template_db_path = get_base_pu_template_db_path()
+    if os.path.exists(template_db_path):
+        conn = None
         try:
-            conn = sqlite3.connect(default_db_path)
+            # Open strictly read-only so runtime PU customizations can never alter the template DB
+            conn = sqlite3.connect(f"file:{template_db_path}?mode=ro", uri=True)
             conn.row_factory = sqlite3.Row
             c = conn.cursor()
             stage_cols = {col[1] for col in c.execute("PRAGMA table_info(pu_pipeline_stages);").fetchall()}
-            has_mutable = "mutable_parameters" in stage_cols
+            has_role = "stage_role" in stage_cols
+            has_drop = "allow_drop_faulty" in stage_cols
             has_source = "source_stages" in stage_cols
+            has_statuses = "intermediate_statuses" in stage_cols
+            has_widgets = "enabled_widgets" in stage_cols
             stage_select = (
                 "SELECT stage_key, name, sequence_num, description, is_subassembly, assembly_type, "
-                "unit_category, parent_stage_key, assigned_parameters, bom_inputs, output_items, "
-                "output_product_code, output_product_name"
-                + (", mutable_parameters" if has_mutable else "")
+                "unit_category, parent_stage_key"
+                + (", stage_role" if has_role else "")
+                + (", allow_drop_faulty" if has_drop else "")
                 + (", source_stages" if has_source else "")
-                + " FROM pu_pipeline_stages ORDER BY sequence_num;"
+                + (", intermediate_statuses" if has_statuses else "")
+                + (", enabled_widgets" if has_widgets else "")
+                + " FROM pu_pipeline_stages ORDER BY sequence_num, stage_key;"
             )
             rows = c.execute(stage_select).fetchall()
             stages_data = []
@@ -527,6 +482,8 @@ def load_default_stages_definition():
                 if k in seen_keys:
                     continue
                 seen_keys.add(k)
+                raw_drop = r["allow_drop_faulty"] if has_drop else None
+                drop_val = None if raw_drop is None else bool(raw_drop)
                 stages_data.append({
                     "stage_key": k,
                     "name": r["name"],
@@ -534,153 +491,59 @@ def load_default_stages_definition():
                     "description": r["description"] or "",
                     "is_subassembly": bool(r["is_subassembly"]),
                     "assembly_type": r["assembly_type"] or "",
-                    "unit_category": r["unit_category"] or "UNIT",
+                    "unit_category": r["unit_category"] or WorkUnitCategory.WORK_CENTER,
                     "parent_stage_key": r["parent_stage_key"] or "",
-                    "assigned_parameters": json.loads(r["assigned_parameters"]) if r["assigned_parameters"] else [],
-                    "mutable_parameters": json.loads(r["mutable_parameters"]) if (has_mutable and r["mutable_parameters"]) else [],
-                    "bom_inputs": json.loads(r["bom_inputs"]) if r["bom_inputs"] else [],
+                    "stage_role": (r["stage_role"] or "") if has_role else "",
+                    "allow_drop_faulty": drop_val,
+                    "assigned_parameters": [],
+                    "mutable_parameters": [],
+                    "bom_inputs": [],
                     "source_stages": json.loads(r["source_stages"]) if (has_source and r["source_stages"]) else [],
-                    "output_items": json.loads(r["output_items"]) if r["output_items"] else [],
-                    "output_product_code": r["output_product_code"] or "",
-                    "output_product_name": r["output_product_name"] or "",
+                    "intermediate_statuses": json.loads(r["intermediate_statuses"]) if (has_statuses and r["intermediate_statuses"]) else [],
+                    "output_items": [],
+                    "output_product_code": "",
+                    "output_product_name": "",
+                    "enabled_widgets": json.loads(r["enabled_widgets"]) if (has_widgets and r["enabled_widgets"]) else {},
                 })
-
-            param_cols = {col[1] for col in c.execute("PRAGMA table_info(pu_tracking_parameters);").fetchall()}
-            has_default = "default_value" in param_cols
-            has_options = "options" in param_cols
-            has_critical = "is_critical" in param_cols
-            prop_select = (
-                "SELECT param_key, name, data_type, is_required, description"
-                + (", default_value" if has_default else "")
-                + (", options" if has_options else "")
-                + (", is_critical" if has_critical else "")
-                + " FROM pu_tracking_parameters WHERE param_type = 'COMPONENT_PROPERTY' ORDER BY param_key;"
-            )
-            prop_rows = c.execute(prop_select).fetchall()
-            props_data = []
-            for pr in prop_rows:
-                raw_opts = pr["options"] if has_options else None
-                parsed_opts = json.loads(raw_opts) if raw_opts else []
-                props_data.append({
-                    "property_key": pr["param_key"],
-                    "property_name": pr["name"],
-                    "data_type": pr["data_type"] or "TEXT",
-                    "default_value": (pr["default_value"] or "") if has_default else "",
-                    "options": parsed_opts if isinstance(parsed_opts, list) else [],
-                    "is_required": bool(pr["is_required"]),
-                    "is_critical": bool(pr["is_critical"]) if has_critical else False,
-                    "description": pr["description"] or "",
-                })
-
-            param_rows = c.execute("SELECT param_key, name, unit, data_type, is_critical FROM pu_tracking_parameters WHERE param_type = 'STAGE' ORDER BY param_key;").fetchall()
-            params_data = []
-            for pr in param_rows:
-                params_data.append({
-                    "param_key": pr["param_key"],
-                    "name": pr["name"],
-                    "unit": pr["unit"] or "",
-                    "data_type": pr["data_type"] or "TEXT",
-                    "is_critical": bool(pr["is_critical"]),
-                })
-            conn.close()
 
             if stages_data:
                 return {
                     "stages": stages_data,
-                    "component_properties": props_data,
-                    "tracking_parameters": params_data,
-                }, default_db_path
+                    "component_properties": [],
+                    "tracking_parameters": [],
+                }, template_db_path
         except Exception:
             pass
+        finally:
+            if conn is not None:
+                conn.close()
 
     return {"stages": [], "component_properties": [], "tracking_parameters": []}, "none"
 
 
 def persist_default_stages_definition(definition_data):
-    """Persist modified default stages definition into the SQLite database.
-    Since humans modify stages through the web application, this updates the active database.
+    """Runtime customizations are stored per Production Unit in the active SQLite database;
+    the read-only base template DB is never modified.
     """
     return "sqlite"
 
-def ensure_default_stages(pu):
-    """Ensure standard lifecycle stages, component properties, and tracking parameters
-    are provisioned for a ProductionUnit from the SQLite database template.
+
+def normalize_pu_stages(pu):
+    """Ensure unit_category (DIVISION / WORK_CENTER) and Division container invariants on
+    existing stages of a PU without ever re-inserting template stages.
     """
     from identity.models import PipelineStage
-    definition, _ = load_default_stages_definition()
-    default_stages = definition.get("stages", [])
-
-    for item in default_stages:
-        skey = item["stage_key"]
-        raw_cat = (item.get("unit_category") or "").strip().upper()
-        parent_key = (item.get("parent_stage_key") or "").strip()
-        if (
-            raw_cat in UnitCategory.COMPOSITE_ALIASES
-            or item.get("assembly_type") in UnitCategory.LEGACY_COMPOSITE_ASSEMBLY_TYPES
-            or skey in UnitCategory.LEGACY_COMPOSITE_KEYS
-        ):
-            canonical_cat = UnitCategory.COMPOSITE_UNIT
-        elif raw_cat in UnitCategory.SUBUNIT_ALIASES or bool(parent_key):
-            canonical_cat = UnitCategory.SUBUNIT
-        else:
-            canonical_cat = UnitCategory.STANDALONE_UNIT
-
-        st = PipelineStage.objects.filter(production_unit=pu, stage_key=skey).first()
-        if not st:
-            default_widgets = {} if canonical_cat == UnitCategory.COMPOSITE_UNIT else {
-                "tag_printer": {"enabled": True, "label_size": "standard_sticker", "include_qr": True, "include_barcode": True},
-                "auto_tag_generator": {"enabled": True, "prefix": f"{skey[:3]}-", "digits": 5, "include_date": True},
-                "tag_scanner": {"enabled": True, "verify_against_bom": True},
-            }
-            PipelineStage.objects.create(
-                production_unit=pu,
-                stage_key=skey,
-                name=item["name"],
-                sequence_num=item["sequence_num"],
-                description=item["description"],
-                is_subassembly=(canonical_cat == UnitCategory.SUBUNIT),
-                assembly_type='COMPOSITE_UNIT' if canonical_cat == UnitCategory.COMPOSITE_UNIT else item["assembly_type"],
-                unit_category=canonical_cat,
-                parent_stage_key='' if canonical_cat == UnitCategory.COMPOSITE_UNIT else parent_key,
-                assigned_parameters=[] if canonical_cat == UnitCategory.COMPOSITE_UNIT else item.get("assigned_parameters", []),
-                mutable_parameters=[] if canonical_cat == UnitCategory.COMPOSITE_UNIT else item.get("mutable_parameters", []),
-                bom_inputs=[] if canonical_cat == UnitCategory.COMPOSITE_UNIT else item.get("bom_inputs", []),
-                source_stages=[] if canonical_cat == UnitCategory.COMPOSITE_UNIT else item.get("source_stages", []),
-                output_items=[] if canonical_cat == UnitCategory.COMPOSITE_UNIT else item.get("output_items", []),
-                output_product_code='' if canonical_cat == UnitCategory.COMPOSITE_UNIT else item.get("output_product_code", ""),
-                output_product_name='' if canonical_cat == UnitCategory.COMPOSITE_UNIT else item.get("output_product_name", ""),
-                enabled_widgets=default_widgets,
-            )
-        else:
-            changed = False
-            resolved = st.resolve_unit_category()
-            if st.unit_category != resolved:
-                st.unit_category = resolved
-                changed = True
-            if st.unit_category == UnitCategory.COMPOSITE_UNIT:
-                if st.bom_inputs or st.output_items or st.output_product_code or st.output_product_name or st.assigned_parameters or st.custom_fields or st.enabled_widgets or st.parent_stage_key:
-                    st.bom_inputs = []
-                    st.output_items = []
-                    st.output_product_code = ''
-                    st.output_product_name = ''
-                    st.assigned_parameters = []
-                    st.custom_fields = []
-                    st.enabled_widgets = {}
-                    st.parent_stage_key = ''
-                    st.is_subassembly = False
-                    changed = True
-            if changed:
-                st.save()
-
-    # Backfill any remaining stages for this PU
     for st in PipelineStage.objects.filter(production_unit=pu):
         changed = False
         normalized_cat = st.resolve_unit_category()
         if st.unit_category != normalized_cat:
             st.unit_category = normalized_cat
             changed = True
-        if st.unit_category == UnitCategory.COMPOSITE_UNIT:
-            if st.bom_inputs or st.output_items or st.output_product_code or st.output_product_name or st.assigned_parameters or st.custom_fields or st.enabled_widgets or st.parent_stage_key:
+        if st.unit_category == WorkUnitCategory.DIVISION:
+            if (
+                st.bom_inputs or st.output_items or st.output_product_code or st.output_product_name
+                or st.assigned_parameters or st.custom_fields or st.enabled_widgets or st.parent_stage_key
+            ):
                 st.bom_inputs = []
                 st.output_items = []
                 st.output_product_code = ''
@@ -694,38 +557,68 @@ def ensure_default_stages(pu):
         if changed:
             st.save()
 
-    # Provision component properties for the PU from definition
-    prop_defs = definition.get("component_properties", [])
-    for p in prop_defs:
-        pkey = p.get("property_key") or p.get("param_key")
-        pname = p.get("property_name") or p.get("name")
-        if not ComponentPropertyDefinition.objects.filter(production_unit=pu, param_key=pkey, param_type='COMPONENT_PROPERTY').exists():
-            ComponentPropertyDefinition.objects.create(
-                production_unit=pu,
-                param_key=pkey,
-                name=pname,
-                param_type='COMPONENT_PROPERTY',
-                data_type=p.get("data_type", "TEXT"),
-                default_value=p.get("default_value", ""),
-                options=p.get("options", []) if isinstance(p.get("options"), list) else [],
-                is_required=p.get("is_required", False),
-                is_critical=p.get("is_critical", False),
-                description=p.get("description", "")
-            )
 
-    # Provision tracking parameters for the PU from definition
-    from identity.models import TrackingParameter
-    tracking_params = definition.get("tracking_parameters", [])
-    for tp in tracking_params:
-        if not TrackingParameter.objects.filter(production_unit=pu, param_key=tp["param_key"]).exists():
-            TrackingParameter.objects.create(
-                production_unit=pu,
-                param_key=tp["param_key"],
-                name=tp["name"],
-                unit=tp.get("unit", ""),
-                data_type=tp.get("data_type", "TEXT"),
-                is_critical=tp.get("is_critical", False)
-            )
+def ensure_default_stages(pu):
+    """Provision generic baseline Divisions and Work Centers from the immutable base PU
+    template DB ONLY when the Production Unit currently has zero stages.
+
+    Never injects template units, Master BoM items, or parameters into an existing or
+    already-customized Production Unit.
+    """
+    from identity.models import PipelineStage
+
+    if PipelineStage.objects.filter(production_unit=pu).exists():
+        normalize_pu_stages(pu)
+        return
+
+    definition, _ = load_default_stages_definition()
+    default_stages = definition.get("stages", [])
+
+    for item in default_stages:
+        skey = item["stage_key"]
+        raw_cat = (item.get("unit_category") or "").strip().upper()
+        parent_key = (item.get("parent_stage_key") or "").strip()
+        if (
+            raw_cat in WorkUnitCategory.DIVISION_ALIASES
+            or item.get("assembly_type") in WorkUnitCategory.LEGACY_DIVISION_ASSEMBLY_TYPES
+            or skey in WorkUnitCategory.LEGACY_DIVISION_KEYS
+        ):
+            canonical_cat = WorkUnitCategory.DIVISION
+        else:
+            canonical_cat = WorkUnitCategory.WORK_CENTER
+
+        is_div = (canonical_cat == WorkUnitCategory.DIVISION)
+        widgets = {} if is_div else (
+            dict(item.get("enabled_widgets"))
+            if isinstance(item.get("enabled_widgets"), dict) and item.get("enabled_widgets")
+            else {
+                "tag_printer": {"enabled": True, "label_size": "standard_sticker", "include_qr": True, "include_barcode": True},
+                "auto_tag_generator": {"enabled": True, "prefix": f"{skey[:3]}-", "digits": 5, "include_date": True},
+                "tag_scanner": {"enabled": True, "verify_against_bom": True},
+            }
+        )
+        PipelineStage.objects.create(
+            production_unit=pu,
+            stage_key=skey,
+            name=item["name"],
+            sequence_num=item["sequence_num"],
+            description=item["description"],
+            is_subassembly=(not is_div and bool(parent_key)),
+            assembly_type=WorkUnitCategory.DIVISION if is_div else WorkUnitCategory.WORK_CENTER,
+            unit_category=canonical_cat,
+            parent_stage_key='' if is_div else parent_key,
+            stage_role='' if is_div else (item.get("stage_role") or ''),
+            allow_drop_faulty=None if is_div else item.get("allow_drop_faulty"),
+            assigned_parameters=[],
+            mutable_parameters=[],
+            bom_inputs=[],
+            source_stages=[] if is_div else list(item.get("source_stages") or []),
+            intermediate_statuses=[] if is_div else list(item.get("intermediate_statuses") or []),
+            output_items=[],
+            output_product_code='',
+            output_product_name='',
+            enabled_widgets=widgets,
+        )
 
 class StageCustomizationListView(APIView):
     """GET/POST /api/v1/settings/stages: lists and creates customizable stages & sub-assemblies."""
@@ -735,12 +628,12 @@ class StageCustomizationListView(APIView):
         if pu_id:
             pu = ProductionUnit.objects.filter(id=pu_id).first()
             if pu:
-                ensure_default_stages(pu)
+                normalize_pu_stages(pu)
             stages = PipelineStage.objects.filter(production_unit_id=pu_id).order_by('sequence_num', 'id')
         else:
             active_pu = ProductionUnit.objects.first()
             if active_pu:
-                ensure_default_stages(active_pu)
+                normalize_pu_stages(active_pu)
                 stages = PipelineStage.objects.filter(production_unit=active_pu).order_by('sequence_num', 'id')
             else:
                 stages = []
@@ -784,29 +677,25 @@ class StageCustomizationListView(APIView):
         mutable_params = request.data.get('mutable_parameters', [])
 
         raw_category = request.data.get('unit_category', '').strip().upper()
-        parent_input = request.data.get('parent_stage_key', '').strip().upper()
-        if raw_category in UnitCategory.COMPOSITE_ALIASES:
-            unit_category = UnitCategory.COMPOSITE_UNIT
-        elif raw_category in UnitCategory.SUBUNIT_ALIASES:
-            unit_category = UnitCategory.SUBUNIT
-        elif raw_category in UnitCategory.STANDALONE_ALIASES:
-            unit_category = UnitCategory.SUBUNIT if (parent_input or is_sub) else UnitCategory.STANDALONE_UNIT
+        parent_input = (request.data.get('parent_division_key') or request.data.get('parent_stage_key') or '').strip().upper()
+        if raw_category in WorkUnitCategory.DIVISION_ALIASES:
+            unit_category = WorkUnitCategory.DIVISION
+        elif raw_category in WorkUnitCategory.WORK_CENTER_ALIASES:
+            unit_category = WorkUnitCategory.WORK_CENTER
         elif not raw_category:
             if not is_sub and not parent_input and 'BUILD' in skey:
-                unit_category = UnitCategory.COMPOSITE_UNIT
-            elif is_sub or parent_input:
-                unit_category = UnitCategory.SUBUNIT
+                unit_category = WorkUnitCategory.DIVISION
             else:
-                unit_category = UnitCategory.STANDALONE_UNIT
+                unit_category = WorkUnitCategory.WORK_CENTER
         else:
             return api_response(
                 success=False,
-                error=f"Invalid unit category '{raw_category}'. Must be 'COMPOSITE_UNIT', 'STANDALONE_UNIT', or 'SUBUNIT'.",
+                error=f"Invalid unit category '{raw_category}'. Must be 'DIVISION' or 'WORK_CENTER'.",
                 status_code=status.HTTP_400_BAD_REQUEST
             )
 
-        # STRICT VALIDATION: Composite Units coordinate Subunits and cannot define inputs, outputs, property specs, or widgets
-        if unit_category == UnitCategory.COMPOSITE_UNIT:
+        # STRICT VALIDATION: Divisions coordinate Work Centers and cannot define inputs, outputs, parameter specs, or widgets
+        if unit_category == WorkUnitCategory.DIVISION:
             has_inputs = bool(bom_inputs) or bool(source_stages)
             has_outputs = bool(out_items or out_code or out_name)
             has_params = bool(assigned_params)
@@ -814,7 +703,7 @@ class StageCustomizationListView(APIView):
             if has_inputs or has_outputs or has_params or has_fields:
                 return api_response(
                     success=False,
-                    error="Composite Units are containers that coordinate Subunits and cannot define inputs, outputs, or property tracking specifications. All specs must be defined in their constituent Subunits or Standalone Units.",
+                    error="Divisions are containers that coordinate Work Centers and cannot define inputs, outputs, or parameter tracking specifications. All specs must be defined in Work Centers.",
                     status_code=status.HTTP_400_BAD_REQUEST
                 )
             bom_inputs = []
@@ -826,11 +715,11 @@ class StageCustomizationListView(APIView):
             mutable_params = []
             parent_stage_key = ''
             is_sub = False
-            assembly_type = 'COMPOSITE_UNIT'
+            assembly_type = WorkUnitCategory.DIVISION
             stage_role = ''
             allow_drop_faulty = False
             enabled_widgets = {}
-        else:  # STANDALONE_UNIT or SUBUNIT
+        else:  # WORK_CENTER (top-level or belonging to a Division)
             raw_role = str(request.data.get('stage_role', '') or '').strip().upper()
             if raw_role and raw_role not in StageRole.VALID:
                 return api_response(
@@ -842,21 +731,21 @@ class StageCustomizationListView(APIView):
             raw_drop = request.data.get('allow_drop_faulty', None)
             allow_drop_faulty = None if raw_drop is None or raw_drop == '' else _parse_bool(raw_drop, default=False)
             parent_stage_key = parent_input
-            if not parent_stage_key and (is_sub or unit_category == UnitCategory.SUBUNIT):
+            if not parent_stage_key and (is_sub or raw_category in WorkUnitCategory.SUBUNIT_ALIASES):
                 fallback_parent = PipelineStage.objects.filter(
                     production_unit=pu, stage_key__in=['SUBASSEMBLY', 'MAIN_ASSEMBLY', 'BUILD']
                 ).first() or PipelineStage.objects.filter(
-                    production_unit=pu, unit_category__in=UnitCategory.COMPOSITE_ALIASES
+                    production_unit=pu, unit_category__in=WorkUnitCategory.DIVISION_ALIASES
                 ).first()
                 parent_stage_key = fallback_parent.stage_key if fallback_parent else 'SUBASSEMBLY'
             if parent_stage_key:
                 parent_stage = PipelineStage.objects.filter(production_unit=pu, stage_key=parent_stage_key).first()
                 if not parent_stage:
-                    return api_response(success=False, error=f"Parent Composite Unit '{parent_stage_key}' does not exist in this production unit", status_code=status.HTTP_404_NOT_FOUND)
-                # Ensure parent is a COMPOSITE_UNIT
-                if parent_stage.unit_category not in UnitCategory.COMPOSITE_ALIASES:
-                    parent_stage.unit_category = UnitCategory.COMPOSITE_UNIT
-                    parent_stage.assembly_type = 'COMPOSITE_UNIT'
+                    return api_response(success=False, error=f"Parent Division '{parent_stage_key}' does not exist in this production unit", status_code=status.HTTP_404_NOT_FOUND)
+                # Ensure parent is a DIVISION
+                if parent_stage.unit_category not in WorkUnitCategory.DIVISION_ALIASES:
+                    parent_stage.unit_category = WorkUnitCategory.DIVISION
+                    parent_stage.assembly_type = WorkUnitCategory.DIVISION
                     parent_stage.bom_inputs = []
                     parent_stage.output_items = []
                     parent_stage.output_product_code = ''
@@ -865,13 +754,13 @@ class StageCustomizationListView(APIView):
                     parent_stage.custom_fields = []
                     parent_stage.enabled_widgets = {}
                     parent_stage.save()
-                unit_category = UnitCategory.SUBUNIT
+                unit_category = WorkUnitCategory.WORK_CENTER
                 is_sub = True
-                assembly_type = 'SUBUNIT'
+                assembly_type = WorkUnitCategory.WORK_CENTER
             else:
-                unit_category = UnitCategory.STANDALONE_UNIT
+                unit_category = WorkUnitCategory.WORK_CENTER
                 is_sub = False
-                assembly_type = 'STANDALONE_UNIT'
+                assembly_type = WorkUnitCategory.WORK_CENTER
             enabled_widgets = request.data.get('enabled_widgets', {})
             if not enabled_widgets:
                 enabled_widgets = {
@@ -935,24 +824,21 @@ class StageCustomizationDetailView(APIView):
 
             if 'unit_category' in request.data:
                 new_cat = request.data['unit_category'].strip().upper()
-                if new_cat in UnitCategory.COMPOSITE_ALIASES:
-                    new_cat = UnitCategory.COMPOSITE_UNIT
-                elif new_cat in UnitCategory.SUBUNIT_ALIASES:
-                    new_cat = UnitCategory.SUBUNIT
-                elif new_cat in UnitCategory.STANDALONE_ALIASES:
-                    parent_after = request.data.get('parent_stage_key', stage.parent_stage_key).strip().upper()
-                    new_cat = UnitCategory.SUBUNIT if parent_after else UnitCategory.STANDALONE_UNIT
+                if new_cat in WorkUnitCategory.DIVISION_ALIASES:
+                    new_cat = WorkUnitCategory.DIVISION
+                elif new_cat in WorkUnitCategory.WORK_CENTER_ALIASES:
+                    new_cat = WorkUnitCategory.WORK_CENTER
                 else:
                     return api_response(
                         success=False,
-                        error=f"Invalid unit category '{new_cat}'. Must be 'COMPOSITE_UNIT', 'STANDALONE_UNIT', or 'SUBUNIT'.",
+                        error=f"Invalid unit category '{new_cat}'. Must be 'DIVISION' or 'WORK_CENTER'.",
                         status_code=status.HTTP_400_BAD_REQUEST
                     )
                 stage.unit_category = new_cat
 
-            # STRICT VALIDATION: Composite Units coordinate Subunits and cannot have inputs, outputs, parameters, or widgets
-            if stage.unit_category in UnitCategory.COMPOSITE_ALIASES:
-                stage.unit_category = UnitCategory.COMPOSITE_UNIT
+            # STRICT VALIDATION: Divisions coordinate Work Centers and cannot have inputs, outputs, parameters, or widgets
+            if stage.unit_category in WorkUnitCategory.DIVISION_ALIASES:
+                stage.unit_category = WorkUnitCategory.DIVISION
                 has_inputs = ('bom_inputs' in request.data and bool(request.data['bom_inputs'])) or ('source_stages' in request.data and bool(request.data['source_stages']))
                 has_outputs = ('output_items' in request.data and bool(request.data['output_items']))
                 has_out_code = bool(request.data.get('output_product_code'))
@@ -962,7 +848,7 @@ class StageCustomizationDetailView(APIView):
                 if has_inputs or has_outputs or has_out_code or has_out_name or has_params or has_fields:
                     return api_response(
                         success=False,
-                        error="Composite Units are containers that coordinate Subunits and cannot define inputs, outputs, or property tracking specifications. All specs must be defined in their constituent Subunits or Standalone Units.",
+                        error="Divisions are containers that coordinate Work Centers and cannot define inputs, outputs, or parameter tracking specifications. All specs must be defined in Work Centers.",
                         status_code=status.HTTP_400_BAD_REQUEST
                     )
                 stage.bom_inputs = []
@@ -980,16 +866,14 @@ class StageCustomizationDetailView(APIView):
                 stage.allow_drop_faulty = False
                 stage.parent_stage_key = ''
                 stage.is_subassembly = False
-                stage.assembly_type = 'COMPOSITE_UNIT'
-            else:  # STANDALONE_UNIT or SUBUNIT
-                if 'parent_stage_key' in request.data:
-                    stage.parent_stage_key = request.data['parent_stage_key'].strip().upper()
-                if stage.parent_stage_key:
-                    stage.unit_category = UnitCategory.SUBUNIT
-                    stage.is_subassembly = True
-                else:
-                    stage.unit_category = UnitCategory.STANDALONE_UNIT
-                    stage.is_subassembly = False
+                stage.assembly_type = WorkUnitCategory.DIVISION
+            else:  # WORK_CENTER
+                if 'parent_division_key' in request.data:
+                    stage.parent_stage_key = (request.data['parent_division_key'] or '').strip().upper()
+                elif 'parent_stage_key' in request.data:
+                    stage.parent_stage_key = (request.data['parent_stage_key'] or '').strip().upper()
+                stage.unit_category = WorkUnitCategory.WORK_CENTER
+                stage.is_subassembly = bool(stage.parent_stage_key)
                 if 'enabled_widgets' in request.data:
                     from customization.instructions_pdf import merge_widgets_with_instructions_meta
                     raw_w = request.data['enabled_widgets'] if isinstance(request.data['enabled_widgets'], dict) else {}
@@ -1012,7 +896,7 @@ class StageCustomizationDetailView(APIView):
             if 'description' in request.data: stage.description = request.data['description']
             if 'assembly_type' in request.data: stage.assembly_type = request.data['assembly_type'].strip()
 
-            if stage.unit_category not in UnitCategory.COMPOSITE_ALIASES:
+            if stage.unit_category not in WorkUnitCategory.DIVISION_ALIASES:
                 if 'output_items' in request.data:
                     stage.output_items = request.data['output_items'] if isinstance(request.data['output_items'], list) else []
                     if stage.output_items and len(stage.output_items) > 0:
@@ -1231,6 +1115,146 @@ class StageReorderView(APIView):
 
         all_stages = PipelineStage.objects.filter(production_unit=pu).order_by('sequence_num', 'id')
         return api_response(data=[serialize_customization_stage(s) for s in all_stages])
+
+
+class MasterBomComponentCsvImportView(APIView):
+    """POST /api/v1/settings/bom-components/import-csv: bulk import/update Master BoM components via CSV."""
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def post(self, request):
+        from identity.models import ProductionUnit
+        from customization.csv_import import read_uploaded_csv, validate_bom_components_csv
+
+        pu_id = (
+            request.data.get('pu_id')
+            or request.query_params.get('pu_id')
+            or ''
+        ).strip()
+        pu = ProductionUnit.objects.filter(id=pu_id).first() if pu_id else ProductionUnit.objects.first()
+        if not pu:
+            return api_response(
+                success=False,
+                error="Production Unit not found. Select a Production Unit before uploading BoM CSV.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        headers, rows, parse_err = read_uploaded_csv(request)
+        if parse_err:
+            return JsonResponse({"success": False, "error": parse_err, "errors": [{"row": 1, "field": "file", "error": parse_err}]}, status=status.HTTP_400_BAD_REQUEST)
+
+        validated, errors = validate_bom_components_csv(headers, rows)
+        if errors:
+            return JsonResponse({
+                "success": False,
+                "error": f"CSV validation failed with {len(errors)} error(s). No BoM components were imported.",
+                "errors": errors,
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        created_count = 0
+        updated_count = 0
+        saved_items = []
+        with transaction.atomic():
+            for item in validated:
+                comp, created = MasterBomComponent.objects.update_or_create(
+                    production_unit=pu,
+                    component_id=item["component_id"],
+                    defaults={
+                        "component_name": item["component_name"],
+                        "category": item["category"],
+                        "unit": item["unit"],
+                        "supplier": item["supplier"],
+                        "description": item["description"],
+                        "is_traceable": item["is_traceable"],
+                        "is_active": item["is_active"],
+                    },
+                )
+                if created:
+                    created_count += 1
+                else:
+                    updated_count += 1
+                saved_items.append(serialize_master_bom_component(comp))
+
+        return api_response(
+            data={
+                "message": f"Imported {len(saved_items)} BoM component(s) ({created_count} created, {updated_count} updated).",
+                "created_count": created_count,
+                "updated_count": updated_count,
+                "total_processed": len(saved_items),
+                "components": saved_items,
+            },
+            status_code=status.HTTP_201_CREATED if created_count > 0 else status.HTTP_200_OK,
+        )
+
+
+class ComponentPropertyCsvImportView(APIView):
+    """POST /api/v1/settings/component-properties/import-csv: bulk import/update Recorded Parameters via CSV."""
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def post(self, request):
+        from identity.models import ProductionUnit
+        from customization.csv_import import read_uploaded_csv, validate_parameters_csv
+
+        pu_id = (
+            request.data.get('pu_id')
+            or request.query_params.get('pu_id')
+            or ''
+        ).strip()
+        pu = ProductionUnit.objects.filter(id=pu_id).first() if pu_id else ProductionUnit.objects.first()
+        if not pu:
+            return api_response(
+                success=False,
+                error="Production Unit not found. Select a Production Unit before uploading Parameters CSV.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        headers, rows, parse_err = read_uploaded_csv(request)
+        if parse_err:
+            return JsonResponse({"success": False, "error": parse_err, "errors": [{"row": 1, "field": "file", "error": parse_err}]}, status=status.HTTP_400_BAD_REQUEST)
+
+        validated, errors = validate_parameters_csv(headers, rows)
+        if errors:
+            return JsonResponse({
+                "success": False,
+                "error": f"CSV validation failed with {len(errors)} error(s). No parameters were imported.",
+                "errors": errors,
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        created_count = 0
+        updated_count = 0
+        saved_items = []
+        with transaction.atomic():
+            for item in validated:
+                prop, created = ComponentPropertyDefinition.objects.update_or_create(
+                    production_unit=pu,
+                    param_key=item["param_key"],
+                    param_type='COMPONENT_PROPERTY',
+                    defaults={
+                        "name": item["name"],
+                        "data_type": item["data_type"],
+                        "unit": item["unit"],
+                        "options": item["options"],
+                        "default_value": item["default_value"],
+                        "is_required": item["is_required"],
+                        "is_critical": item["is_critical"],
+                        "description": item["description"],
+                    },
+                )
+                if created:
+                    created_count += 1
+                else:
+                    updated_count += 1
+                saved_items.append(serialize_component_property_def(prop))
+
+        return api_response(
+            data={
+                "message": f"Imported {len(saved_items)} parameter(s) ({created_count} created, {updated_count} updated).",
+                "created_count": created_count,
+                "updated_count": updated_count,
+                "total_processed": len(saved_items),
+                "parameters": saved_items,
+            },
+            status_code=status.HTTP_201_CREATED if created_count > 0 else status.HTTP_200_OK,
+        )
 
 
 

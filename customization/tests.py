@@ -119,16 +119,14 @@ class CustomizationTests(TestCase):
         self.assertEqual(res_after.status_code, 404)
 
     def test_component_property_definition_crud(self):
-        # 1. GET list (seeds defaults: serial_number, manufacturer, etc.)
-        res = self.client.get('/api/v1/settings/component-properties')
+        # 1. GET list scoped to a freshly provisioned PU starts with 0 parameters (base template has no parameters)
+        res = self.client.get(f'/api/v1/settings/component-properties?pu_id={self.pu.id}')
         self.assertEqual(res.status_code, 200)
-        props = res.json()['data']
-        keys = [p['property_key'] for p in props]
-        self.assertIn('serial_number', keys)
-        self.assertIn('manufacturer', keys)
+        self.assertEqual(res.json()['data'], [])
 
-        # 2. POST create new property
+        # 2. POST create new property scoped to self.pu
         payload = {
+            'pu_id': str(self.pu.id),
             'property_key': 'attenuation_db',
             'property_name': 'Optical Attenuation',
             'data_type': 'NUMERIC',
@@ -141,21 +139,21 @@ class CustomizationTests(TestCase):
         self.assertEqual(created['property_key'], 'attenuation_db')
         self.assertTrue(created['is_required'])
 
-        # 3. Conflict on duplicate property_key
+        # 3. Conflict on duplicate property_key within the same PU
         res_conflict = self.client.post('/api/v1/settings/component-properties', payload, content_type='application/json')
         self.assertEqual(res_conflict.status_code, 409)
 
         # 4. Bad request on empty fields
-        res_empty = self.client.post('/api/v1/settings/component-properties', {'property_key': ''}, content_type='application/json')
+        res_empty = self.client.post('/api/v1/settings/component-properties', {'pu_id': str(self.pu.id), 'property_key': ''}, content_type='application/json')
         self.assertEqual(res_empty.status_code, 400)
 
         # 5. GET detail
-        res_detail = self.client.get('/api/v1/settings/component-properties/attenuation_db')
+        res_detail = self.client.get(f'/api/v1/settings/component-properties/attenuation_db?pu_id={self.pu.id}')
         self.assertEqual(res_detail.status_code, 200)
         self.assertEqual(res_detail.json()['data']['property_name'], 'Optical Attenuation')
 
         # 6. PUT update
-        res_update = self.client.put('/api/v1/settings/component-properties/attenuation_db', {
+        res_update = self.client.put(f'/api/v1/settings/component-properties/attenuation_db?pu_id={self.pu.id}', {
             'property_name': 'Calibrated Optical Attenuation',
             'is_required': False
         }, content_type='application/json')
@@ -164,11 +162,12 @@ class CustomizationTests(TestCase):
         self.assertFalse(res_update.json()['data']['is_required'])
 
         # 7. DELETE property
-        res_del = self.client.delete('/api/v1/settings/component-properties/attenuation_db')
+        res_del = self.client.delete(f'/api/v1/settings/component-properties/attenuation_db?pu_id={self.pu.id}')
         self.assertEqual(res_del.status_code, 200)
 
         # 8. Test SELECT data type with options
         res_select = self.client.post('/api/v1/settings/component-properties', {
+            'pu_id': str(self.pu.id),
             'property_key': 'grade_tier',
             'property_name': 'Component Grade Tier',
             'data_type': 'SELECT',
@@ -231,15 +230,13 @@ class CustomizationTests(TestCase):
 
     def test_top_level_build_unit_customization(self):
         from identity.models import PipelineStage
-        # 1. Verify default assembly composite unit exists
+        # 1. Verify default Division exists from base template
         build_stage = (
-            PipelineStage.objects.filter(production_unit=self.pu, stage_key='ITP-04').first()
-            or PipelineStage.objects.filter(production_unit=self.pu, stage_key='MAIN_ASSEMBLY').first()
-            or PipelineStage.objects.filter(production_unit=self.pu, stage_key='BUILD').first()
+            PipelineStage.objects.filter(production_unit=self.pu, unit_category='DIVISION').first()
         )
         self.assertIsNotNone(build_stage)
-        self.assertEqual(build_stage.unit_category, 'COMPOSITE_UNIT')
-        self.assertEqual(build_stage.assembly_type, 'COMPOSITE_UNIT')
+        self.assertEqual(build_stage.unit_category, 'DIVISION')
+        self.assertEqual(build_stage.assembly_type, 'DIVISION')
 
         # Create child sub-assembly under build_stage
         sub_stage = PipelineStage.objects.create(
@@ -270,9 +267,9 @@ class CustomizationTests(TestCase):
         sub_stage.refresh_from_db()
         self.assertEqual(sub_stage.parent_stage_key, 'BUILD_MAIN')
 
-        # 4. Verify conflict when attempting to update to an existing stage_key (e.g. ITP-03)
+        # 4. Verify conflict when attempting to update to an existing stage_key (e.g. UNIT-02)
         res_conflict = self.client.put(f'/api/v1/settings/stages/{build_stage.id}', {
-            'stage_key': 'ITP-03'
+            'stage_key': 'UNIT-02'
         }, content_type='application/json')
         self.assertEqual(res_conflict.status_code, 409)
 
@@ -300,10 +297,10 @@ class CustomizationTests(TestCase):
         self.assertEqual(first_stage.sequence_num, orig_second_seq)
 
     def test_parent_unit_cannot_have_inputs_or_outputs(self):
-        """Composite Units are containers that coordinate Subunits and MUST NOT define any input, output, or property tracking specs."""
-        expected_msg = "Composite Units are containers that coordinate Subunits and cannot define inputs, outputs, or property tracking specifications. All specs must be defined in their constituent Subunits or Standalone Units."
+        """Divisions are containers that coordinate Work Centers and MUST NOT define any input, output, or parameter tracking specs."""
+        expected_msg = "Divisions are containers that coordinate Work Centers and cannot define inputs, outputs, or parameter tracking specifications. All specs must be defined in Work Centers."
 
-        # 1. Attempt creating a COMPOSITE_UNIT (via legacy PARENT alias) with bom_inputs -> must fail 400
+        # 1. Attempt creating a DIVISION (via legacy PARENT alias) with bom_inputs -> must fail 400
         res_fail_inputs = self.client.post('/api/v1/settings/stages', {
             'pu_id': str(self.pu.id),
             'stage_key': 'PARENT_STATION_A',
@@ -314,18 +311,18 @@ class CustomizationTests(TestCase):
         self.assertEqual(res_fail_inputs.status_code, 400)
         self.assertIn(expected_msg, res_fail_inputs.json()['error'])
 
-        # 2. Attempt creating a COMPOSITE_UNIT with output_items -> must fail 400
+        # 2. Attempt creating a DIVISION with output_items -> must fail 400
         res_fail_outputs = self.client.post('/api/v1/settings/stages', {
             'pu_id': str(self.pu.id),
             'stage_key': 'PARENT_STATION_B',
             'name': 'Parent Station B',
-            'unit_category': 'COMPOSITE_UNIT',
-            'output_items': [{'item_code': 'OUT-01', 'name': 'Subunit Output'}]
+            'unit_category': 'DIVISION',
+            'output_items': [{'item_code': 'OUT-01', 'name': 'Work Center Output'}]
         }, content_type='application/json')
         self.assertEqual(res_fail_outputs.status_code, 400)
         self.assertIn(expected_msg, res_fail_outputs.json()['error'])
 
-        # 3. Attempt creating a COMPOSITE_UNIT (via legacy GROUP alias) with assigned_parameters -> must fail 400
+        # 3. Attempt creating a DIVISION (via legacy GROUP alias) with assigned_parameters -> must fail 400
         res_fail_params = self.client.post('/api/v1/settings/stages', {
             'pu_id': str(self.pu.id),
             'stage_key': 'PARENT_STATION_C',
@@ -336,40 +333,39 @@ class CustomizationTests(TestCase):
         self.assertEqual(res_fail_params.status_code, 400)
         self.assertIn(expected_msg, res_fail_params.json()['error'])
 
-        # 4. Attempt creating a COMPOSITE_UNIT with custom_fields -> must fail 400
+        # 4. Attempt creating a DIVISION with custom_fields -> must fail 400
         res_fail_fields = self.client.post('/api/v1/settings/stages', {
             'pu_id': str(self.pu.id),
             'stage_key': 'PARENT_STATION_D',
             'name': 'Parent Station D',
-            'unit_category': 'COMPOSITE_UNIT',
+            'unit_category': 'DIVISION',
             'custom_fields': [{'field_name': 'lot_id'}]
         }, content_type='application/json')
         self.assertEqual(res_fail_fields.status_code, 400)
         self.assertIn(expected_msg, res_fail_fields.json()['error'])
 
-        # 5. Create a valid COMPOSITE_UNIT with empty specs -> must succeed 201
+        # 5. Create a valid DIVISION with empty specs -> must succeed 201
         res_success = self.client.post('/api/v1/settings/stages', {
             'pu_id': str(self.pu.id),
-            'stage_key': 'COMPOSITE_STATION_VALID',
-            'name': 'Composite Station Valid',
-            'unit_category': 'COMPOSITE_UNIT',
+            'stage_key': 'DIVISION_VALID',
+            'name': 'Division Valid',
+            'unit_category': 'DIVISION',
             'bom_inputs': [],
             'output_items': [],
             'assigned_parameters': []
         }, content_type='application/json')
         self.assertEqual(res_success.status_code, 201)
         data = res_success.json()['data']
-        self.assertEqual(data['unit_category'], 'COMPOSITE_UNIT')
-        self.assertTrue(data['is_composite_unit'])
-        self.assertTrue(data['is_group_unit'])  # backward-compatible alias
-        self.assertFalse(data['is_standalone_unit'])
-        self.assertFalse(data['is_subunit'])
+        self.assertEqual(data['unit_category'], 'DIVISION')
+        self.assertTrue(data['is_division'])
+        self.assertFalse(data['is_work_center'])
+        self.assertTrue(data['is_composite_unit'])  # backward-compatible alias
         self.assertEqual(len(data['bom_inputs']), 0)
         self.assertEqual(len(data['output_items']), 0)
         self.assertEqual(len(data['assigned_parameters']), 0)
         self.assertEqual(data['enabled_widgets'], {})
 
-        # 6. Attempt updating existing COMPOSITE_UNIT to add inputs -> must fail 400
+        # 6. Attempt updating existing DIVISION to add inputs -> must fail 400
         stage_id = data['id']
         res_fail_update_inputs = self.client.put(f'/api/v1/settings/stages/{stage_id}', {
             'bom_inputs': [{'component_id': 'COMP-01', 'name': 'Diode', 'quantity': 1}]
@@ -377,37 +373,35 @@ class CustomizationTests(TestCase):
         self.assertEqual(res_fail_update_inputs.status_code, 400)
         self.assertIn(expected_msg, res_fail_update_inputs.json()['error'])
 
-        # 7. Attempt updating existing COMPOSITE_UNIT to add assigned_parameters -> must fail 400
+        # 7. Attempt updating existing DIVISION to add assigned_parameters -> must fail 400
         res_fail_update_params = self.client.put(f'/api/v1/settings/stages/{stage_id}', {
             'assigned_parameters': ['serial_number']
         }, content_type='application/json')
         self.assertEqual(res_fail_update_params.status_code, 400)
         self.assertIn(expected_msg, res_fail_update_params.json()['error'])
 
-        # 8. StageParametersView: GET on Composite Unit returns empty lists; POST fails 400
-        res_get_params = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/stages/COMPOSITE_STATION_VALID/parameters')
+        # 8. StageParametersView: GET on Division returns empty lists; POST fails 400
+        res_get_params = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/stages/DIVISION_VALID/parameters')
         self.assertEqual(res_get_params.status_code, 200)
         self.assertEqual(res_get_params.json()['parameters'], [])
 
         res_post_params = self.client.post(
-            f'/api/v1/auth/production-units/{self.pu.id}/stages/COMPOSITE_STATION_VALID/parameters',
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/DIVISION_VALID/parameters',
             {'parameter_keys': ['serial_number']},
             content_type='application/json'
         )
         self.assertEqual(res_post_params.status_code, 400)
-        self.assertIn("do not track property specifications", res_post_params.json()['error'])
+        self.assertIn("do not track parameter specifications", res_post_params.json()['error'])
 
     def test_child_unit_and_widgets_configuration(self):
-        """Subunits and Standalone Units define actual work: inputs, outputs, and widgets."""
+        """Work Centers (nested inside Divisions or top-level) define actual work: inputs, outputs, and widgets."""
         from identity.models import PipelineStage
-        parent_stage = (
-            PipelineStage.objects.filter(production_unit=self.pu, stage_key='ITP-03').first()
-            or PipelineStage.objects.filter(production_unit=self.pu, stage_key='SUBASSEMBLY').first()
-            or PipelineStage.objects.filter(production_unit=self.pu, stage_key='BUILD').first()
+        parent_division = (
+            PipelineStage.objects.filter(production_unit=self.pu, unit_category='DIVISION').first()
         )
-        self.assertIsNotNone(parent_stage)
+        self.assertIsNotNone(parent_division)
 
-        # 1. Create a SUBUNIT under parent_stage with inputs, outputs, and widgets
+        # 1. Create a Work Center under parent_division with inputs, outputs, and widgets
         widgets_payload = {
             "tag_printer": {"enabled": True, "label_size": "standard_sticker", "include_qr": True},
             "auto_tag_generator": {"enabled": True, "prefix": "LSR-", "digits": 6, "include_date": True},
@@ -416,52 +410,49 @@ class CustomizationTests(TestCase):
         res_child = self.client.post('/api/v1/settings/stages', {
             'pu_id': str(self.pu.id),
             'stage_key': 'BUILD_LASER_CORE',
-            'name': 'Laser Core Subunit',
-            'unit_category': 'SUBUNIT',
-            'parent_stage_key': parent_stage.stage_key,
+            'name': 'Laser Core Work Center',
+            'unit_category': 'WORK_CENTER',
+            'parent_division_key': parent_division.stage_key,
             'bom_inputs': [{'component_id': 'DIODE-01', 'name': '1550nm CW Laser Diode', 'quantity': 2, 'unit': 'pcs'}],
             'output_items': [{'item_code': 'CORE-SUB-01', 'name': 'Laser Core Module', 'unit': 'pcs'}],
             'enabled_widgets': widgets_payload
         }, content_type='application/json')
         self.assertEqual(res_child.status_code, 201)
         child_data = res_child.json()['data']
-        self.assertEqual(child_data['unit_category'], 'SUBUNIT')
-        self.assertEqual(child_data['parent_stage_key'], parent_stage.stage_key)
-        self.assertTrue(child_data['is_subunit'])
-        self.assertTrue(child_data['is_subassembly'])  # backward-compatible alias
-        self.assertFalse(child_data['is_standalone_unit'])
-        self.assertFalse(child_data['is_standalone'])
-        self.assertFalse(child_data['is_composite_unit'])
+        self.assertEqual(child_data['unit_category'], 'WORK_CENTER')
+        self.assertEqual(child_data['parent_stage_key'], parent_division.stage_key)
+        self.assertEqual(child_data['parent_division_key'], parent_division.stage_key)
+        self.assertTrue(child_data['is_work_center'])
+        self.assertTrue(child_data['is_division_work_center'])
+        self.assertFalse(child_data['is_division'])
         self.assertEqual(len(child_data['bom_inputs']), 1)
         self.assertEqual(len(child_data['output_items']), 1)
         self.assertTrue(child_data['enabled_widgets']['auto_tag_generator']['enabled'])
         self.assertEqual(child_data['enabled_widgets']['auto_tag_generator']['prefix'], 'LSR-')
 
-        # Verify parent Composite Unit coordinates this Subunit via get_subunits()
-        self.assertIn('BUILD_LASER_CORE', list(parent_stage.get_subunits().values_list('stage_key', flat=True)))
+        # Verify parent Division coordinates this Work Center via get_work_centers()
+        self.assertIn('BUILD_LASER_CORE', list(parent_division.get_work_centers().values_list('stage_key', flat=True)))
 
-        # 2. Create a STANDALONE_UNIT (parent_stage_key = '')
-        res_standalone = self.client.post('/api/v1/settings/stages', {
+        # 2. Create a top-level WORK_CENTER (parent_stage_key = '')
+        res_top_wc = self.client.post('/api/v1/settings/stages', {
             'pu_id': str(self.pu.id),
             'stage_key': 'FIBER_FUSION',
             'name': 'Fiber Fusion Splicing',
-            'unit_category': 'STANDALONE_UNIT',
+            'unit_category': 'WORK_CENTER',
             'parent_stage_key': '',
             'bom_inputs': [{'component_id': 'FIBER-01', 'name': 'SMF-28 Fiber', 'quantity': 10, 'unit': 'm'}],
             'output_items': [{'item_code': 'FIBER-HARNESS', 'name': 'Fiber Harness', 'unit': 'pcs'}],
             'enabled_widgets': widgets_payload
         }, content_type='application/json')
-        self.assertEqual(res_standalone.status_code, 201)
-        standalone_data = res_standalone.json()['data']
-        self.assertEqual(standalone_data['unit_category'], 'STANDALONE_UNIT')
-        self.assertEqual(standalone_data['parent_stage_key'], '')
-        self.assertTrue(standalone_data['is_standalone_unit'])
-        self.assertTrue(standalone_data['is_standalone'])
-        self.assertFalse(standalone_data['is_subunit'])
-        self.assertFalse(standalone_data['is_subassembly'])
-        self.assertFalse(standalone_data['is_composite_unit'])
-        self.assertEqual(len(standalone_data['bom_inputs']), 1)
-        self.assertEqual(len(standalone_data['output_items']), 1)
+        self.assertEqual(res_top_wc.status_code, 201)
+        top_wc_data = res_top_wc.json()['data']
+        self.assertEqual(top_wc_data['unit_category'], 'WORK_CENTER')
+        self.assertEqual(top_wc_data['parent_stage_key'], '')
+        self.assertTrue(top_wc_data['is_work_center'])
+        self.assertFalse(top_wc_data['is_division_work_center'])
+        self.assertFalse(top_wc_data['is_division'])
+        self.assertEqual(len(top_wc_data['bom_inputs']), 1)
+        self.assertEqual(len(top_wc_data['output_items']), 1)
 
         # 3. Test PipelineStagesView serialization includes unit_category and enabled_widgets
         stages_res = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/stages')
@@ -469,100 +460,155 @@ class CustomizationTests(TestCase):
         returned_stages = stages_res.json()['stages']
         child_stage_api = next((s for s in returned_stages if s['stage_key'] == 'BUILD_LASER_CORE'), None)
         self.assertIsNotNone(child_stage_api)
-        self.assertEqual(child_stage_api['unit_category'], 'SUBUNIT')
-        self.assertTrue(child_stage_api['is_subunit'])
-        self.assertEqual(child_stage_api['parent_stage_key'], parent_stage.stage_key)
+        self.assertEqual(child_stage_api['unit_category'], 'WORK_CENTER')
+        self.assertTrue(child_stage_api['is_work_center'])
+        self.assertEqual(child_stage_api['parent_stage_key'], parent_division.stage_key)
         self.assertIn('auto_tag_generator', child_stage_api['enabled_widgets'])
 
-        # 4. Test both /subunits and legacy /sub-assemblies endpoints return the subunit
-        subunits_res = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/subunits')
-        self.assertEqual(subunits_res.status_code, 200)
-        self.assertIn('subunits', subunits_res.json())
-        self.assertIn('sub_assemblies', subunits_res.json())
+        # 4. Test /work-centers and legacy /subunits endpoints return work centers
+        wc_res = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/work-centers')
+        self.assertEqual(wc_res.status_code, 200)
+        self.assertIn('work_centers', wc_res.json())
+        self.assertIn('subunits', wc_res.json())
 
-        # 5. Updating a Standalone Unit to COMPOSITE_UNIT (including via legacy GROUP alias) wipes its specs
-        res_to_composite = self.client.put(f'/api/v1/settings/stages/{standalone_data["id"]}', {
+        # 5. Updating a Work Center to DIVISION (including via legacy GROUP alias) wipes its specs
+        res_to_div = self.client.put(f'/api/v1/settings/stages/{top_wc_data["id"]}', {
             'unit_category': 'GROUP',
-            'name': 'Fiber Fusion Composite Unit'
+            'name': 'Fiber Fusion Division'
         }, content_type='application/json')
-        self.assertEqual(res_to_composite.status_code, 200)
-        composite_updated = res_to_composite.json()['data']
-        self.assertEqual(composite_updated['unit_category'], 'COMPOSITE_UNIT')
-        self.assertTrue(composite_updated['is_composite_unit'])
-        self.assertTrue(composite_updated['is_group_unit'])
-        self.assertEqual(len(composite_updated['bom_inputs']), 0)
-        self.assertEqual(len(composite_updated['output_items']), 0)
-        self.assertEqual(composite_updated['enabled_widgets'], {})
+        self.assertEqual(res_to_div.status_code, 200)
+        div_updated = res_to_div.json()['data']
+        self.assertEqual(div_updated['unit_category'], 'DIVISION')
+        self.assertTrue(div_updated['is_division'])
+        self.assertTrue(div_updated['is_group_unit'])
+        self.assertEqual(len(div_updated['bom_inputs']), 0)
+        self.assertEqual(len(div_updated['output_items']), 0)
+        self.assertEqual(div_updated['enabled_widgets'], {})
 
-    def test_itp_default_configuration_groups_and_units(self):
-        """Verify the 4 Composite Units, 18 Subunits, and 4 Standalone Units provisioned from masar_default.db."""
-        from identity.models import PipelineStage
+    def test_base_pu_template_configuration_groups_and_units(self):
+        """Verify generic base PU units (1 Division, 7 Work Centers) loaded from pu_base_template.db
+        with ZERO Master BoM items, ZERO Parameters, and ZERO QKD/product-specific stages.
+        """
+        from identity.models import PipelineStage, MasterBomComponent, TrackingParameter
         stages = list(PipelineStage.objects.filter(production_unit=self.pu))
         stage_keys = {s.stage_key: s for s in stages}
 
-        # 1. Verify 4 Composite Units
-        expected_composites = ['INCOMING_INSPECTION', 'ITP-03', 'ITP-04', 'ITP-06']
-        for c_key in expected_composites:
-            self.assertIn(c_key, stage_keys, f"Composite Unit {c_key} must exist in default stages")
-            comp = stage_keys[c_key]
-            self.assertEqual(comp.unit_category, 'COMPOSITE_UNIT')
-            self.assertTrue(comp.is_composite_unit)
-            self.assertEqual(comp.parent_stage_key, '')
-            self.assertEqual(len(comp.bom_inputs or []), 0)
-            self.assertEqual(len(comp.output_items or []), 0)
-            self.assertEqual(len(comp.assigned_parameters or []), 0)
-            self.assertEqual(comp.enabled_widgets, {})
+        self.assertEqual(len(stages), 8)
+        # Ensure zero QKD stages leaked into the base template
+        self.assertFalse(any(k.startswith('ITP-') for k in stage_keys))
 
-        # 2. Verify 18 Subunits and their parent Composite Unit relationships
-        expected_subunits = {
-            'ITP-01.01': 'INCOMING_INSPECTION',
-            'ITP-01.02': 'INCOMING_INSPECTION',
-            'ITP-01.03': 'INCOMING_INSPECTION',
-            'ITP-03.01': 'ITP-03',
-            'ITP-03.02': 'ITP-03',
-            'ITP-03.03': 'ITP-03',
-            'ITP-03.04': 'ITP-03',
-            'ITP-03.05': 'ITP-03',
-            'ITP-03.06': 'ITP-03',
-            'ITP-03.07': 'ITP-03',
-            'ITP-03.08': 'ITP-03',
-            'ITP-03.09': 'ITP-03',
-            'ITP-03.10': 'ITP-03',
-            'ITP-04.01': 'ITP-04',
-            'ITP-04.02': 'ITP-04',
-            'ITP-06.01': 'ITP-06',
-            'ITP-06.02': 'ITP-06',
-            'ITP-06.03': 'ITP-06',
-        }
-        for unit_key, parent_key in expected_subunits.items():
-            self.assertIn(unit_key, stage_keys, f"Subunit {unit_key} must exist in default stages")
-            unit = stage_keys[unit_key]
-            self.assertEqual(unit.unit_category, 'SUBUNIT')
-            self.assertTrue(unit.is_subunit)
-            self.assertEqual(unit.parent_stage_key, parent_key)
-            self.assertTrue(unit.enabled_widgets.get('tag_printer', {}).get('enabled'))
-            self.assertTrue(unit.enabled_widgets.get('auto_tag_generator', {}).get('enabled'))
-            self.assertTrue(unit.enabled_widgets.get('tag_scanner', {}).get('enabled'))
+        # 1. Verify 1 Division
+        self.assertIn('INCOMING', stage_keys)
+        div = stage_keys['INCOMING']
+        self.assertEqual(div.unit_category, 'DIVISION')
+        self.assertTrue(div.is_division)
+        self.assertEqual(div.parent_stage_key, '')
+        self.assertEqual(len(div.bom_inputs or []), 0)
+        self.assertEqual(len(div.output_items or []), 0)
+        self.assertEqual(len(div.assigned_parameters or []), 0)
+        self.assertEqual(div.enabled_widgets, {})
 
-        # 3. Verify 4 Standalone Units (Parent is empty)
-        for unit_key in ['ITP-02', 'ITP-05', 'ITP-07', 'ITP-08']:
-            self.assertIn(unit_key, stage_keys, f"Standalone Unit {unit_key} must exist in default stages")
-            unit = stage_keys[unit_key]
-            self.assertEqual(unit.unit_category, 'STANDALONE_UNIT')
-            self.assertTrue(unit.is_standalone_unit)
-            self.assertEqual(unit.parent_stage_key, '')
-            self.assertTrue(unit.enabled_widgets.get('tag_printer', {}).get('enabled'))
-            self.assertTrue(unit.enabled_widgets.get('auto_tag_generator', {}).get('enabled'))
-            self.assertTrue(unit.enabled_widgets.get('tag_scanner', {}).get('enabled'))
+        # 2. Verify 3 Work Centers nested under INCOMING Division
+        for wc_key in ['UNIT-01.01', 'UNIT-01.02', 'UNIT-01.03']:
+            self.assertIn(wc_key, stage_keys)
+            wc = stage_keys[wc_key]
+            self.assertEqual(wc.unit_category, 'WORK_CENTER')
+            self.assertTrue(wc.is_work_center)
+            self.assertTrue(wc.is_division_work_center)
+            self.assertEqual(wc.parent_stage_key, 'INCOMING')
+            self.assertEqual(wc.assigned_parameters, [])
+            self.assertEqual(wc.bom_inputs, [])
+
+        # 3. Verify 4 Top-Level Work Centers
+        for wc_key in ['UNIT-02', 'UNIT-03', 'UNIT-04', 'UNIT-05']:
+            self.assertIn(wc_key, stage_keys)
+            wc = stage_keys[wc_key]
+            self.assertEqual(wc.unit_category, 'WORK_CENTER')
+            self.assertTrue(wc.is_work_center)
+            self.assertTrue(wc.is_standalone_work_center)
+            self.assertEqual(wc.parent_stage_key, '')
+            self.assertEqual(wc.assigned_parameters, [])
+            self.assertEqual(wc.bom_inputs, [])
+
+        # 4. Base template must NOT provision Master BoM or Parameters
+        self.assertEqual(MasterBomComponent.objects.filter(production_unit=self.pu).count(), 0)
+        self.assertEqual(TrackingParameter.objects.filter(production_unit=self.pu).count(), 0)
+
+    def test_base_pu_template_isolation_and_immutability(self):
+        """Customizing one PU must never mutate pu_base_template.db, never re-inject deleted/template units
+        on GET, and never leak stages or parameters into newly created future PUs.
+        """
+        from identity.models import ProductionUnit, PipelineStage, TrackingParameter
+        from customization.views import ensure_default_stages, get_base_pu_template_db_path
+        import hashlib
+
+        template_path = get_base_pu_template_db_path()
+        with open(template_path, 'rb') as f:
+            hash_before = hashlib.sha256(f.read()).hexdigest()
+
+        # 1. Customize PU_A heavily (delete base stages and replace with custom Pen stages + parameter)
+        pu_a = ProductionUnit.objects.create(code='PU_PEN_ISO', name='Pen Line Isolation Test')
+        ensure_default_stages(pu_a)
+        self.assertEqual(PipelineStage.objects.filter(production_unit=pu_a).count(), 8)
+
+        PipelineStage.objects.filter(production_unit=pu_a).delete()
+        PipelineStage.objects.create(
+            production_unit=pu_a,
+            stage_key='PEN-01',
+            name='Pen Receiving',
+            sequence_num=1,
+            unit_category='STANDALONE_UNIT',
+            assembly_type='STANDALONE_UNIT',
+        )
+        TrackingParameter.objects.create(
+            production_unit=pu_a,
+            param_key='ink_fill_weight_mg',
+            name='Ink Fill Weight',
+            param_type='COMPONENT_PROPERTY',
+            data_type='NUMERIC',
+        )
+
+        # 2. Reading stages via Settings and Pipeline APIs must NOT re-inject base or QKD stages
+        res_settings = self.client.get(f'/api/v1/settings/stages?pu_id={pu_a.id}')
+        self.assertEqual(res_settings.status_code, 200)
+        self.assertEqual([s['stage_key'] for s in res_settings.json()['data']], ['PEN-01'])
+
+        ensure_default_stages(pu_a)
+        self.assertEqual(list(PipelineStage.objects.filter(production_unit=pu_a).values_list('stage_key', flat=True)), ['PEN-01'])
+
+        # 3. Creating a brand-new PU_B via POST loads the clean untouched base template (no PEN-01, no ITP-*, no params)
+        res_new = self.client.post('/api/v1/auth/production-units', {
+            'code': 'PU_FUTURE_01',
+            'name': 'Future Hardware Line',
+            'description': 'Fresh PU created after customizing PU_A',
+        }, content_type='application/json')
+        self.assertEqual(res_new.status_code, 201)
+        pu_b_id = res_new.json()['id']
+
+        b_stages = list(PipelineStage.objects.filter(production_unit_id=pu_b_id).values_list('stage_key', flat=True))
+        self.assertEqual(len(b_stages), 8)
+        self.assertNotIn('PEN-01', b_stages)
+        self.assertFalse(any(k.startswith('ITP-') for k in b_stages))
+        self.assertIn('INCOMING', b_stages)
+        self.assertIn('UNIT-01.01', b_stages)
+        self.assertIn('UNIT-05', b_stages)
+
+        # PU_B has zero parameters and does not see PU_A's parameters
+        res_b_params = self.client.get(f'/api/v1/settings/component-properties?pu_id={pu_b_id}')
+        self.assertEqual(res_b_params.status_code, 200)
+        self.assertEqual(res_b_params.json()['data'], [])
+
+        # 4. Template SQLite file bytes remain 100% immutable
+        with open(template_path, 'rb') as f:
+            hash_after = hashlib.sha256(f.read()).hexdigest()
+        self.assertEqual(hash_before, hash_after)
 
     def test_unified_component_test_properties(self):
-        """Verify fragmented test properties are removed and replaced by test_status (PASSED/FAILED/NOT_TESTED) + test_reference."""
-        from identity.models import PipelineStage
+        """Verify fragmented legacy test properties are absent and unified test_status/test_reference definitions exist from migrations."""
         res = self.client.get('/api/v1/settings/component-properties')
         self.assertEqual(res.status_code, 200)
         props = {p['property_key']: p for p in res.json()['data']}
 
-        # Legacy fragmented test properties must not exist
         for legacy_key in [
             'visual_dimensional_check', 'functional_performance_check', 'thermal_stability',
             'insertion_loss_db', 'return_loss_db', 'connector_endface_inspection',
@@ -572,7 +618,6 @@ class CustomizationTests(TestCase):
         ]:
             self.assertNotIn(legacy_key, props)
 
-        # Unified test_status must have PASSED, FAILED, NOT_TESTED and default NOT_TESTED
         self.assertIn('test_status', props)
         ts = props['test_status']
         self.assertEqual(ts['data_type'], 'SELECT')
@@ -580,22 +625,8 @@ class CustomizationTests(TestCase):
         self.assertEqual(ts['default_value'], 'NOT_TESTED')
         self.assertTrue(ts['is_required'])
 
-        # Unified test_reference must be a TEXT property
         self.assertIn('test_reference', props)
-        tr = props['test_reference']
-        self.assertEqual(tr['data_type'], 'TEXT')
-
-        # Test stages reference test_status and test_reference with zero dangling keys
-        for skey in ['ITP-01.02', 'ITP-03.01', 'ITP-04.01', 'ITP-05', 'ITP-06.01', 'ITP-06.02', 'ITP-06.03']:
-            st = PipelineStage.objects.get(production_unit=self.pu, stage_key=skey)
-            self.assertIn('test_status', st.assigned_parameters)
-            self.assertIn('test_reference', st.assigned_parameters)
-            self.assertIn('test_status', st.mutable_parameters)
-            self.assertIn('test_reference', st.mutable_parameters)
-
-        for st in PipelineStage.objects.filter(production_unit=self.pu):
-            for key in (st.assigned_parameters or []) + (st.mutable_parameters or []):
-                self.assertIn(key, props, f"Stage {st.stage_key} references unknown property '{key}'")
+        self.assertEqual(props['test_reference']['data_type'], 'TEXT')
 
     def test_master_bom_traceable_vs_non_traceable_split(self):
         """Verify Master BoM components support traceable vs non-traceable classification and filtering."""
@@ -1047,4 +1078,202 @@ class CustomizationTests(TestCase):
                 self.assertIn('btn-slide-next', html)
         finally:
             shutil.rmtree(tmp_data_dir, ignore_errors=True)
+
+    def test_master_bom_csv_import_and_validation(self):
+        """Verify Master BoM CSV bulk upload (create/update) and atomic error reporting."""
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from identity.models import MasterBomComponent
+
+        # 1. Valid CSV creates traced and untraced BoM components scoped to self.pu
+        csv_valid = (
+            "component_id,component_name,category,is_traceable,unit,supplier,description,is_active\n"
+            "CSV-RAW-01,Precision Nib Tip,Precision Tip,true,PCS,SwissTip AG,0.7mm tip,true\n"
+            "CSV-CON-01,Archival Blue Ink,Consumable,false,ML,KromaChem,Bulk ink,true\n"
+        ).encode('utf-8')
+        res = self.client.post(
+            '/api/v1/settings/bom-components/import-csv',
+            {'pu_id': str(self.pu.id), 'file': SimpleUploadedFile('bom.csv', csv_valid, content_type='text/csv')},
+        )
+        self.assertEqual(res.status_code, 201)
+        data = res.json()['data']
+        self.assertEqual(data['created_count'], 2)
+        self.assertEqual(data['updated_count'], 0)
+        self.assertTrue(MasterBomComponent.objects.get(production_unit=self.pu, component_id='CSV-RAW-01').is_traceable)
+        self.assertFalse(MasterBomComponent.objects.get(production_unit=self.pu, component_id='CSV-CON-01').is_traceable)
+
+        # 2. Re-uploading updates existing records without duplicating
+        csv_update = (
+            "component_id,component_name,category,is_traceable,unit,supplier\n"
+            "CSV-RAW-01,Precision Nib Tip Rev2,Precision Tip,true,PCS,SwissTip AG\n"
+        ).encode('utf-8')
+        res_upd = self.client.post(
+            '/api/v1/settings/bom-components/import-csv',
+            {'pu_id': str(self.pu.id), 'file': SimpleUploadedFile('bom_upd.csv', csv_update, content_type='text/csv')},
+        )
+        self.assertEqual(res_upd.status_code, 200)
+        self.assertEqual(res_upd.json()['data']['updated_count'], 1)
+        self.assertEqual(
+            MasterBomComponent.objects.get(production_unit=self.pu, component_id='CSV-RAW-01').component_name,
+            'Precision Nib Tip Rev2',
+        )
+
+        # 3. Invalid CSV (bad boolean & duplicate ID) is rejected atomically with zero writes
+        csv_bad = (
+            "component_id,component_name,is_traceable\n"
+            "CSV-NEW-99,Valid Row,true\n"
+            "CSV-NEW-99,Duplicate Row,maybe\n"
+        ).encode('utf-8')
+        res_bad = self.client.post(
+            '/api/v1/settings/bom-components/import-csv',
+            {'pu_id': str(self.pu.id), 'file': SimpleUploadedFile('bad.csv', csv_bad, content_type='text/csv')},
+        )
+        self.assertEqual(res_bad.status_code, 400)
+        self.assertGreaterEqual(len(res_bad.json()['errors']), 2)
+        self.assertFalse(MasterBomComponent.objects.filter(production_unit=self.pu, component_id='CSV-NEW-99').exists())
+
+    def test_parameters_csv_import_and_validation(self):
+        """Verify Recorded Parameters CSV bulk upload and strict validation."""
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from identity.models import TrackingParameter
+
+        csv_valid = (
+            "property_key,property_name,data_type,unit,options,default_value,is_required,is_critical,description\n"
+            "fill_weight_mg,Ink Fill Weight,NUMERIC,mg,,,true,true,Target 650-700 mg\n"
+            "ink_flow_rating,Ink Flow Quality,SELECT,,Smooth|Dry|Leak,Smooth,true,true,Writing smoothness\n"
+            "seal_ok,Seal Verified,BOOLEAN,,,,true,false,Anti-backflow check\n"
+        ).encode('utf-8')
+        res = self.client.post(
+            '/api/v1/settings/component-properties/import-csv',
+            {'pu_id': str(self.pu.id), 'file': SimpleUploadedFile('params.csv', csv_valid, content_type='text/csv')},
+        )
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual(res.json()['data']['created_count'], 3)
+        p_sel = TrackingParameter.objects.get(production_unit=self.pu, param_key='ink_flow_rating', param_type='COMPONENT_PROPERTY')
+        self.assertEqual(p_sel.options, ['Smooth', 'Dry', 'Leak'])
+        self.assertEqual(p_sel.default_value, 'Smooth')
+
+        # Invalid SELECT without options & bad data_type -> rejected atomically
+        csv_bad = (
+            "property_key,property_name,data_type,options,default_value\n"
+            "ok_param,Good Param,TEXT,,\n"
+            "bad_sel,Bad Select,SELECT,,\n"
+            "bad_type,Bad Type,FLOAT,,\n"
+        ).encode('utf-8')
+        res_bad = self.client.post(
+            '/api/v1/settings/component-properties/import-csv',
+            {'pu_id': str(self.pu.id), 'file': SimpleUploadedFile('bad_params.csv', csv_bad, content_type='text/csv')},
+        )
+        self.assertEqual(res_bad.status_code, 400)
+        self.assertGreaterEqual(len(res_bad.json()['errors']), 2)
+        self.assertFalse(TrackingParameter.objects.filter(production_unit=self.pu, param_key='ok_param').exists())
+
+    def test_received_bom_lot_csv_verification_and_update(self):
+        """Verify workstation received BoM lot CSV upload enforces operator RBAC, strictly checks every
+        field against stored Master BoM (rejecting mismatches atomically), and supports creating/updating lots.
+        """
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from identity.models import (
+            MasterBomComponent, StageFinishedProduct, TenantUser, UserRole, ApiToken
+        )
+        import uuid
+
+        # Seed stored Master BoM components on self.pu
+        MasterBomComponent.objects.create(
+            production_unit=self.pu,
+            component_id='LOT-NIB-01',
+            component_name='Tungsten Nib 0.7mm',
+            category='Precision Tip',
+            unit='PCS',
+            supplier='SwissTip AG',
+            is_traceable=True,
+        )
+        MasterBomComponent.objects.create(
+            production_unit=self.pu,
+            component_id='LOT-INK-01',
+            component_name='Archival Blue Ink',
+            category='Consumable',
+            unit='ML',
+            supplier='KromaChem',
+            is_traceable=False,
+        )
+
+        # Create PU Admin (must be blocked from workstation upload) & Intake Operator (allowed on UNIT-01.01)
+        admin_u = TenantUser.objects.create(email='lot.admin@test.local', full_name='Lot Admin', role='PU_ADMIN', is_active=True)
+        UserRole.objects.create(user=admin_u, production_unit=self.pu, role='PU_ADMIN')
+        admin_tok = ApiToken.objects.create(user=admin_u, token=f'tok-admin-{uuid.uuid4().hex}')
+        admin_hdr = {'HTTP_AUTHORIZATION': f'Bearer {admin_tok.token}'}
+
+        op_u = TenantUser.objects.create(email='lot.op@test.local', full_name='Lot Operator', role='OPERATOR', is_active=True)
+        UserRole.objects.create(user=op_u, production_unit=self.pu, role='Operator:UNIT-01.01')
+        UserRole.objects.create(user=op_u, production_unit=self.pu, role='Operator:UNIT-02')
+        op_tok = ApiToken.objects.create(user=op_u, token=f'tok-op-{uuid.uuid4().hex}')
+        op_hdr = {'HTTP_AUTHORIZATION': f'Bearer {op_tok.token}'}
+
+        url_intake = f'/api/v1/auth/production-units/{self.pu.id}/stages/UNIT-01.01/import-bom-lot-csv'
+        url_downstream = f'/api/v1/auth/production-units/{self.pu.id}/stages/UNIT-02/import-bom-lot-csv'
+
+        valid_csv = (
+            "component_id,component_name,is_traceable,category,unit,supplier,po_number,batch_lot,quantity,serial_number,physical_condition,coc_received\n"
+            "LOT-NIB-01,Tungsten Nib 0.7mm,true,Precision Tip,PCS,SwissTip AG,PO-100,B-NIB-1,2,NIB-SN-01|NIB-SN-02,OK,YES\n"
+            "LOT-INK-01,Archival Blue Ink,false,Consumable,ML,KromaChem,PO-100,B-INK-1,500,,OK,YES\n"
+        ).encode('utf-8')
+
+        # 1. Admin is blocked (403 Forbidden)
+        r_adm = self.client.post(url_intake, {'file': SimpleUploadedFile('lot.csv', valid_csv, content_type='text/csv')}, **admin_hdr)
+        self.assertEqual(r_adm.status_code, 403)
+
+        # 2. Downstream non-intake stage is rejected (400 Bad Request)
+        r_down = self.client.post(url_downstream, {'file': SimpleUploadedFile('lot.csv', valid_csv, content_type='text/csv')}, **op_hdr)
+        self.assertEqual(r_down.status_code, 400)
+
+        # 3. Mismatches against stored Master BoM are all reported clearly and write 0 rows
+        mismatch_csv = (
+            "component_id,component_name,is_traceable,category,unit,supplier,po_number,batch_lot,quantity,serial_number\n"
+            "UNKNOWN-99,Ghost Part,true,Mechanical,PCS,Nobody,PO-100,B-1,1,SN-X\n"
+            "LOT-NIB-01,Wrong Nib Name,false,Wrong Cat,KG,Wrong Vendor,PO-100,B-2,2,ONLY-ONE-SN\n"
+            "LOT-INK-01,Archival Blue Ink,false,Consumable,ML,KromaChem,PO-100,B-3,100,FORBIDDEN-SN\n"
+        ).encode('utf-8')
+        r_mis = self.client.post(url_intake, {'file': SimpleUploadedFile('mismatch.csv', mismatch_csv, content_type='text/csv')}, **op_hdr)
+        self.assertEqual(r_mis.status_code, 400)
+        errs = r_mis.json()['errors']
+        err_fields = {(e['row'], e['field']) for e in errs}
+        self.assertIn((2, 'component_id'), err_fields)
+        self.assertIn((3, 'component_name'), err_fields)
+        self.assertIn((3, 'is_traceable'), err_fields)
+        self.assertIn((3, 'category'), err_fields)
+        self.assertIn((3, 'unit'), err_fields)
+        self.assertIn((3, 'supplier'), err_fields)
+        self.assertIn((3, 'serial_number'), err_fields)
+        self.assertIn((4, 'serial_number'), err_fields)
+        self.assertEqual(StageFinishedProduct.objects.filter(production_unit=self.pu).count(), 0)
+
+        # 4. Valid CSV creates 2 traced serialized units + 1 untraced lot
+        r_ok = self.client.post(url_intake, {'file': SimpleUploadedFile('lot.csv', valid_csv, content_type='text/csv')}, **op_hdr)
+        self.assertEqual(r_ok.status_code, 201)
+        body = r_ok.json()
+        self.assertEqual(body['created_count'], 3)
+        self.assertEqual(body['updated_count'], 0)
+        self.assertTrue(StageFinishedProduct.objects.filter(production_unit=self.pu, serial_number='NIB-SN-01').exists())
+        self.assertTrue(StageFinishedProduct.objects.filter(production_unit=self.pu, serial_number='NIB-SN-02').exists())
+        ink_lot = StageFinishedProduct.objects.get(production_unit=self.pu, product_code='LOT-INK-01')
+        self.assertEqual(ink_lot.parameter_values.get('quantity'), '500')
+
+        # 5. Re-uploading CSV updates existing untraced lot quantity and traced serial inspection status
+        update_csv = (
+            "component_id,component_name,is_traceable,category,unit,supplier,po_number,batch_lot,quantity,serial_number,physical_condition,defect_reason\n"
+            "LOT-NIB-01,Tungsten Nib 0.7mm,true,Precision Tip,PCS,SwissTip AG,PO-100,B-NIB-1,1,NIB-SN-01,Damaged,Bent tip\n"
+            "LOT-INK-01,Archival Blue Ink,false,Consumable,ML,KromaChem,PO-100,B-INK-1,750,,OK,\n"
+        ).encode('utf-8')
+        r_upd = self.client.post(url_intake, {'file': SimpleUploadedFile('lot_upd.csv', update_csv, content_type='text/csv')}, **op_hdr)
+        self.assertEqual(r_upd.status_code, 200)
+        upd_body = r_upd.json()
+        self.assertEqual(upd_body['created_count'], 0)
+        self.assertEqual(upd_body['updated_count'], 2)
+
+        nib1 = StageFinishedProduct.objects.get(production_unit=self.pu, serial_number='NIB-SN-01')
+        self.assertEqual(nib1.inspection_status, 'FAULTY')
+        self.assertEqual(nib1.defect_reason, 'Bent tip')
+        ink_lot.refresh_from_db()
+        self.assertEqual(ink_lot.parameter_values.get('quantity'), '750')
+        self.assertEqual(StageFinishedProduct.objects.filter(production_unit=self.pu).count(), 3)
 

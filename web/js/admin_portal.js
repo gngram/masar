@@ -1440,8 +1440,8 @@ const AdminPortal = {
     };
 
     const getTypeBadge = (st) => {
-      if (st.is_subunit || st.is_subassembly || st.parent_stage_key) {
-        return `<span class="px-1.5 py-0.2 rounded text-[9px] font-mono bg-amber-100 text-amber-800 border border-amber-200">Subunit</span>`;
+      if (st.is_work_center || st.is_subunit || st.is_subassembly || st.parent_stage_key) {
+        return `<span class="px-1.5 py-0.2 rounded text-[9px] font-mono bg-amber-100 text-amber-800 border border-amber-200">Work Center</span>`;
       }
       return `<span class="px-1.5 py-0.2 rounded text-[9px] font-mono bg-slate-100 text-slate-700 border border-slate-200">Seq ${st.sequence_num || 0}</span>`;
     };

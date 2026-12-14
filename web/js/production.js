@@ -61,7 +61,7 @@ async function loadProduction(puIdOverride) {
     if (elTotalAvail) elTotalAvail.innerText = totalAvailable;
     if (elTotalStages) elTotalStages.innerText = totalStages;
     if (elFaulty) elFaulty.innerText = totalFaulty;
-    if (elUnitCount) elUnitCount.innerText = `${totalStages} ${totalStages === 1 ? 'unit' : 'units'}`;
+    if (elUnitCount) elUnitCount.innerText = `${totalStages} ${totalStages === 1 ? 'work center' : 'work centers'}`;
 
     if (finalStage) {
       if (elFinalHint) elFinalHint.innerText = `Final Stage: ${finalStage.name}`;
@@ -89,7 +89,7 @@ function renderUnitAvailabilityTable(rows) {
   if (!tbody) return;
 
   if (!rows || rows.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="6" class="py-6 text-center text-gray-400">No operational units configured for this Production Unit.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" class="py-6 text-center text-gray-400">No Work Centers configured for this Production Unit.</td></tr>`;
     return;
   }
 
@@ -112,7 +112,7 @@ function renderUnitAvailabilityTable(rows) {
             ${r.is_final_stage ? '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">🏁 Final Stage</span>' : ''}
           </div>
         </td>
-        <td class="py-2.5 px-3 text-gray-600">${r.parent_name ? _escProd(r.parent_name) : '<span class="text-gray-400">Standalone</span>'}</td>
+        <td class="py-2.5 px-3 text-gray-600">${r.parent_name ? _escProd(r.parent_name) : '<span class="text-gray-400">—</span>'}</td>
         <td class="py-2.5 px-3 text-center">
           <span class="inline-flex items-center justify-center min-w-[2.25rem] px-2.5 py-0.5 rounded-full text-xs font-mono font-extrabold border ${availClass}">
             ${r.available_count}

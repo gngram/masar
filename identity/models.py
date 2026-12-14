@@ -162,40 +162,53 @@ class MasterBomComponent(models.Model):
 # Compatibility alias
 ProcuredComponent = MasterBomComponent
 
-class UnitCategory:
-    """Standardized software architecture unit categories:
-    - COMPOSITE_UNIT: Higher-level entity that contains and coordinates multiple Subunits.
-    - STANDALONE_UNIT: Independent entity that exists and operates without belonging to a Composite Unit.
-    - SUBUNIT: Individual functional entity that forms part of a Composite Unit.
+class WorkUnitCategory:
+    """Standardized Masar manufacturing hierarchy categories:
+    - DIVISION: Higher-level container that groups and coordinates multiple Work Centers.
+    - WORK_CENTER: Operational execution station (either top-level or belonging to a Division).
     """
-    COMPOSITE_UNIT = 'COMPOSITE_UNIT'
-    STANDALONE_UNIT = 'STANDALONE_UNIT'
-    SUBUNIT = 'SUBUNIT'
+    DIVISION = 'DIVISION'
+    WORK_CENTER = 'WORK_CENTER'
+
+    # Legacy constant aliases retained for smooth backward compatibility
+    COMPOSITE_UNIT = DIVISION
+    STANDALONE_UNIT = WORK_CENTER
+    SUBUNIT = WORK_CENTER
 
     CHOICES = [
-        (COMPOSITE_UNIT, 'Composite Unit'),
-        (STANDALONE_UNIT, 'Standalone Unit'),
-        (SUBUNIT, 'Subunit'),
-        # Legacy values retained for backward compatibility
-        ('GROUP', 'Composite Unit (Legacy)'),
-        ('UNIT', 'Standalone Unit (Legacy)'),
-        ('PARENT', 'Composite Unit (Legacy)'),
-        ('CHILD', 'Subunit (Legacy)'),
-        ('CHILD_ONLY', 'Subunit (Legacy)'),
+        (DIVISION, 'Division'),
+        (WORK_CENTER, 'Work Center'),
+        # Legacy values retained for backward compatibility with older snapshots
+        ('COMPOSITE_UNIT', 'Division (Legacy)'),
+        ('STANDALONE_UNIT', 'Work Center (Legacy)'),
+        ('SUBUNIT', 'Work Center (Legacy)'),
+        ('GROUP', 'Division (Legacy)'),
+        ('UNIT', 'Work Center (Legacy)'),
+        ('PARENT', 'Division (Legacy)'),
+        ('CHILD', 'Work Center (Legacy)'),
+        ('CHILD_ONLY', 'Work Center (Legacy)'),
     ]
 
-    COMPOSITE_ALIASES = ('COMPOSITE_UNIT', 'COMPOSITE', 'GROUP', 'PARENT')
-    STANDALONE_ALIASES = ('STANDALONE_UNIT', 'STANDALONE', 'UNIT')
+    DIVISION_ALIASES = ('DIVISION', 'COMPOSITE_UNIT', 'COMPOSITE', 'GROUP', 'PARENT')
+    WORK_CENTER_ALIASES = ('WORK_CENTER', 'WORKCENTER', 'STANDALONE_UNIT', 'STANDALONE', 'UNIT', 'SUBUNIT', 'SUB_UNIT', 'CHILD', 'CHILD_ONLY')
+    COMPOSITE_ALIASES = DIVISION_ALIASES
+    STANDALONE_ALIASES = ('WORK_CENTER', 'WORKCENTER', 'STANDALONE_UNIT', 'STANDALONE', 'UNIT')
     SUBUNIT_ALIASES = ('SUBUNIT', 'SUB_UNIT', 'CHILD', 'CHILD_ONLY')
-    LEGACY_COMPOSITE_KEYS = (
+    LEGACY_DIVISION_KEYS = (
         'BUILD', 'INVENTORY', 'INCOMING_INSPECTION',
         'SUBASSEMBLY', 'MAIN_ASSEMBLY', 'PRODUCTION_TEST',
     )
-    LEGACY_COMPOSITE_ASSEMBLY_TYPES = ('COMPOSITE_UNIT', 'BUILD_UNIT', 'GROUP_CONTAINER')
+    LEGACY_COMPOSITE_KEYS = LEGACY_DIVISION_KEYS
+    LEGACY_DIVISION_ASSEMBLY_TYPES = ('DIVISION', 'COMPOSITE_UNIT', 'BUILD_UNIT', 'GROUP_CONTAINER')
+    LEGACY_COMPOSITE_ASSEMBLY_TYPES = LEGACY_DIVISION_ASSEMBLY_TYPES
+
+
+# Backward-compatible class alias
+UnitCategory = WorkUnitCategory
 
 
 class StageRole:
-    """Explicit operational role for a unit/subunit, removing naming heuristics."""
+    """Explicit operational role for a Work Center, removing naming heuristics."""
     GENERAL = 'GENERAL'
     INTAKE = 'INTAKE'
     INCOMING_INSPECTION = 'INCOMING_INSPECTION'
@@ -206,7 +219,7 @@ class StageRole:
     RELEASE = 'RELEASE'
 
     CHOICES = [
-        (GENERAL, 'General / Standard Unit'),
+        (GENERAL, 'General / Standard Work Center'),
         (INTAKE, 'Incoming Intake / Receive'),
         (INCOMING_INSPECTION, 'Incoming Inspection / QA Gate'),
         (STORE, 'Cleanroom Store / Inventory'),
@@ -240,8 +253,8 @@ class PipelineStage(models.Model):
     source_stages = models.JSONField(default=list, blank=True)
     unit_category = models.CharField(
         max_length=32,
-        choices=UnitCategory.CHOICES,
-        default=UnitCategory.STANDALONE_UNIT,
+        choices=WorkUnitCategory.CHOICES,
+        default=WorkUnitCategory.WORK_CENTER,
         blank=True
     )
     stage_role = models.CharField(
@@ -264,36 +277,51 @@ class PipelineStage(models.Model):
         unique_together = ('production_unit', 'stage_key')
 
     def resolve_unit_category(self) -> str:
-        """Return canonical category: COMPOSITE_UNIT, SUBUNIT, or STANDALONE_UNIT."""
+        """Return canonical category: DIVISION or WORK_CENTER."""
         cat = (self.unit_category or '').strip().upper()
         if (
-            cat in UnitCategory.COMPOSITE_ALIASES
-            or self.assembly_type in UnitCategory.LEGACY_COMPOSITE_ASSEMBLY_TYPES
-            or self.stage_key in UnitCategory.LEGACY_COMPOSITE_KEYS
+            cat in WorkUnitCategory.DIVISION_ALIASES
+            or self.assembly_type in WorkUnitCategory.LEGACY_DIVISION_ASSEMBLY_TYPES
+            or self.stage_key in WorkUnitCategory.LEGACY_DIVISION_KEYS
         ):
-            return UnitCategory.COMPOSITE_UNIT
-        if cat in UnitCategory.SUBUNIT_ALIASES or bool((self.parent_stage_key or '').strip()):
-            return UnitCategory.SUBUNIT
-        return UnitCategory.STANDALONE_UNIT
+            return WorkUnitCategory.DIVISION
+        return WorkUnitCategory.WORK_CENTER
 
     @property
+    def is_division(self) -> bool:
+        return self.resolve_unit_category() == WorkUnitCategory.DIVISION
+
+    @property
+    def is_work_center(self) -> bool:
+        return self.resolve_unit_category() == WorkUnitCategory.WORK_CENTER
+
+    @property
+    def is_division_work_center(self) -> bool:
+        return self.is_work_center and bool((self.parent_stage_key or '').strip())
+
+    @property
+    def is_standalone_work_center(self) -> bool:
+        return self.is_work_center and not bool((self.parent_stage_key or '').strip())
+
+    # Legacy property aliases
+    @property
     def is_composite_unit(self) -> bool:
-        return self.resolve_unit_category() == UnitCategory.COMPOSITE_UNIT
+        return self.is_division
 
     @property
     def is_standalone_unit(self) -> bool:
-        return self.resolve_unit_category() == UnitCategory.STANDALONE_UNIT
+        return self.is_standalone_work_center
 
     @property
     def is_subunit(self) -> bool:
-        return self.resolve_unit_category() == UnitCategory.SUBUNIT
+        return self.is_division_work_center
 
     def resolve_stage_role(self) -> str:
         """Return the configured StageRole; falls back to legacy key inference only when unset."""
         explicit = (self.stage_role or '').strip().upper()
         if explicit in StageRole.VALID:
             return explicit
-        if self.is_composite_unit:
+        if self.is_division:
             return StageRole.GENERAL
 
         key_upper = (self.stage_key or '').strip().upper()
@@ -338,14 +366,16 @@ class PipelineStage(models.Model):
             return explicit_role == StageRole.INCOMING_INSPECTION
         return self.resolve_stage_role() in (StageRole.INCOMING_INSPECTION, StageRole.INTAKE)
 
-    def get_subunits(self):
-        """Return ordered constituent Subunits coordinated by this Composite Unit."""
-        if not self.is_composite_unit:
+    def get_work_centers(self):
+        """Return ordered child Work Centers coordinated by this Division."""
+        if not self.is_division:
             return PipelineStage.objects.none()
         return PipelineStage.objects.filter(
             production_unit=self.production_unit,
             parent_stage_key=self.stage_key,
         ).order_by('sequence_num', 'id')
+
+    get_subunits = get_work_centers
 
 class StageFinishedProduct(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

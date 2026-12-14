@@ -9,7 +9,7 @@ from rest_framework.views import APIView
 from rest_framework import status
 from identity.models import (
     ProductionUnit, TenantUser,
-    UserRole, PipelineStage, UnitCategory,
+    UserRole, PipelineStage, WorkUnitCategory, StageRole,
     StageFinishedProduct, ApiToken, AuditEvent, TrackingParameter,
     ProcuredComponent, MasterBomComponent, ContactInquiry
 )
@@ -397,8 +397,9 @@ class DedicatedProductionUnitsView(APIView):
             code=code,
             defaults={'name': name, 'description': description}
         )
-        from customization.views import ensure_default_stages
-        ensure_default_stages(pu)
+        if created:
+            from customization.views import ensure_default_stages
+            ensure_default_stages(pu)
         user_counts = _get_pu_user_counts([pu.id])
         return JsonResponse({
             "id": str(pu.id),
@@ -774,10 +775,10 @@ class ChangePasswordView(APIView):
 
 class PipelineStagesView(APIView):
     def get(self, request, pu_id):
-        from customization.views import ensure_default_stages
+        from customization.views import normalize_pu_stages
         pu = ProductionUnit.objects.filter(id=pu_id).first()
         if pu:
-            ensure_default_stages(pu)
+            normalize_pu_stages(pu)
         stages = PipelineStage.objects.filter(production_unit_id=pu_id).order_by('sequence_num', 'id')
         assembly_type = request.query_params.get('assembly_type')
         if assembly_type and assembly_type != 'ALL':
@@ -785,14 +786,17 @@ class PipelineStagesView(APIView):
                 stages = stages.filter(models.Q(assembly_type='CHAIN') | models.Q(parent_stage_key='', is_subassembly=False))
             else:
                 stages = stages.filter(assembly_type=assembly_type)
-        first_op_key = _get_first_operational_stage_key(pu) if pu else ''
+        first_wc_key = _get_first_work_center_key(pu) if pu else ''
         res = []
         for s in stages:
             cat = s.resolve_unit_category()
-            is_composite = (cat == UnitCategory.COMPOSITE_UNIT)
-            is_subunit = (cat == UnitCategory.SUBUNIT)
-            is_standalone = (cat == UnitCategory.STANDALONE_UNIT)
-            can_work = (not is_composite) and _user_can_work_in_stage(request, pu_id, s.stage_key)
+            is_division = (cat == WorkUnitCategory.DIVISION)
+            is_work_center = (cat == WorkUnitCategory.WORK_CENTER)
+            parent_key = "" if is_division else (s.parent_stage_key or "")
+            is_division_wc = is_work_center and bool(parent_key)
+            is_standalone_wc = is_work_center and not bool(parent_key)
+            can_work = is_work_center and _user_can_work_in_stage(request, pu_id, s.stage_key)
+            is_first_wc = (is_work_center and s.stage_key == first_wc_key)
             res.append({
                 "id": str(s.id),
                 "production_unit_id": str(s.production_unit_id),
@@ -800,32 +804,37 @@ class PipelineStagesView(APIView):
                 "name": s.name,
                 "sequence_num": s.sequence_num,
                 "description": s.description,
-                "output_product_name": "" if is_composite else s.output_product_name,
-                "output_product_code": "" if is_composite else s.output_product_code,
-                "output_items": [] if is_composite else (s.output_items or []),
-                "input_items": [] if is_composite else (s.input_items or []),
+                "output_product_name": "" if is_division else s.output_product_name,
+                "output_product_code": "" if is_division else s.output_product_code,
+                "output_items": [] if is_division else (s.output_items or []),
+                "input_items": [] if is_division else (s.input_items or []),
                 "intermediate_statuses": s.intermediate_statuses,
-                "custom_fields": [] if is_composite else (s.custom_fields or []),
+                "custom_fields": [] if is_division else (s.custom_fields or []),
                 "assembly_type": s.assembly_type,
-                "parent_stage_key": "" if is_composite else s.parent_stage_key,
-                "assigned_parameters": [] if is_composite else (s.assigned_parameters or []),
-                "mutable_parameters": [] if is_composite else (s.mutable_parameters or []),
-                "bom_inputs": [] if is_composite else (s.bom_inputs or []),
-                "source_stages": [] if is_composite else (s.source_stages or []),
-                "is_first_operational_unit": (not is_composite and s.stage_key == first_op_key),
-                "stage_role": "" if is_composite else s.resolve_stage_role(),
-                "allow_drop_faulty": False if is_composite else s.resolve_allow_drop_faulty(),
-                "is_incoming_inspection": (not is_composite and _is_incoming_inspection_stage(s, s.stage_key)),
+                "parent_stage_key": parent_key,
+                "parent_division_key": parent_key,
+                "assigned_parameters": [] if is_division else (s.assigned_parameters or []),
+                "mutable_parameters": [] if is_division else (s.mutable_parameters or []),
+                "bom_inputs": [] if is_division else (s.bom_inputs or []),
+                "source_stages": [] if is_division else (s.source_stages or []),
+                "is_first_work_center": is_first_wc,
+                "is_first_operational_unit": is_first_wc,
+                "stage_role": "" if is_division else s.resolve_stage_role(),
+                "allow_drop_faulty": False if is_division else s.resolve_allow_drop_faulty(),
+                "is_incoming_inspection": (is_work_center and _is_incoming_inspection_stage(s, s.stage_key)),
                 "can_work": can_work,
                 "unit_category": cat,
-                # Standardized flags
-                "is_composite_unit": is_composite,
-                "is_standalone_unit": is_standalone,
-                "is_subunit": is_subunit,
+                # Standardized Division / Work Center flags
+                "is_division": is_division,
+                "is_work_center": is_work_center,
+                "is_division_work_center": is_division_wc,
                 # Backward-compatible legacy aliases
-                "is_group_unit": is_composite,
-                "is_standalone": is_standalone,
-                "is_subassembly": is_subunit,
+                "is_composite_unit": is_division,
+                "is_standalone_unit": is_standalone_wc,
+                "is_subunit": is_division_wc,
+                "is_group_unit": is_division,
+                "is_standalone": is_standalone_wc,
+                "is_subassembly": is_division_wc,
                 # Workstation widgets are loaded strictly for authorized workstation users
                 "enabled_widgets": (
                     __import__('customization.instructions_pdf', fromlist=['merge_widgets_with_instructions_meta'])
@@ -1140,9 +1149,9 @@ def _get_source_stage_objects(pu, stage):
     return _resolve_previous_stages(pu, stage)
 
 
-def _get_first_operational_stage_key(pu):
-    """Return the stage_key of the very first operational unit (subunit or standalone unit)
-    in the production unit. Only this first operational unit takes Master BoM as its input.
+def _get_first_work_center_key(pu):
+    """Return the stage_key of the very first Work Center in the Production Unit.
+    Only this first Work Center takes Master BoM as its input.
     """
     all_stages = list(PipelineStage.objects.filter(production_unit=pu).order_by('sequence_num', 'id'))
     top_level = [s for s in all_stages if not (s.parent_stage_key or '').strip()]
@@ -1153,30 +1162,34 @@ def _get_first_operational_stage_key(pu):
             children_by_parent.setdefault(pkey, []).append(s)
 
     for top in top_level:
-        if top.is_composite_unit:
-            subs = children_by_parent.get(top.stage_key, [])
-            if subs:
-                return subs[0].stage_key
+        if top.is_division:
+            work_centers = children_by_parent.get(top.stage_key, [])
+            if work_centers:
+                return work_centers[0].stage_key
         else:
             return top.stage_key
     return ''
 
 
-def _are_subunits_parallel(subunits):
-    """Return True if sibling subunits represent parallel independent assemblies
-    (i.e. they produce distinct non-overlapping output_items), False if sequential.
+# Backward-compatible alias
+_get_first_operational_stage_key = _get_first_work_center_key
+
+
+def _are_work_centers_parallel(work_centers):
+    """Return True if sibling Work Centers inside a Division represent parallel independent
+    assemblies (i.e. they produce distinct non-overlapping output_items), False if sequential.
     """
-    if len(subunits) <= 1:
+    if len(work_centers) <= 1:
         return False
     output_sets = []
-    for sub in subunits:
+    for wc in work_centers:
         codes = {
             str(o.get('item_code') or o.get('code') or '').strip().upper()
-            for o in (sub.output_items or [])
+            for o in (wc.output_items or [])
             if isinstance(o, dict) and (o.get('item_code') or o.get('code'))
         }
         output_sets.append(codes)
-    # Must have non-empty outputs on at least 2 subunits and no overlap between them
+    # Must have non-empty outputs on at least 2 Work Centers and no overlap between them
     non_empty = [s for s in output_sets if s]
     if len(non_empty) < 2:
         return False
@@ -1188,9 +1201,12 @@ def _are_subunits_parallel(subunits):
     return True
 
 
+_are_subunits_parallel = _are_work_centers_parallel
+
+
 def _resolve_previous_stages(pu, stage):
-    """Determine the upstream stage(s) whose outputs feed into `stage`.
-    Returns an empty list if `stage` is the initial executable stage in the pipeline.
+    """Determine the upstream Work Center(s) whose outputs feed into `stage`.
+    Returns an empty list if `stage` is the initial executable Work Center in the pipeline.
     """
     all_stages = list(PipelineStage.objects.filter(production_unit=pu).order_by('sequence_num', 'id'))
     top_level = [s for s in all_stages if not (s.parent_stage_key or '').strip()]
@@ -1201,28 +1217,28 @@ def _resolve_previous_stages(pu, stage):
             children_by_parent.setdefault(pkey, []).append(s)
 
     def _terminal_outputs_of_top_stage(top_stage):
-        subs = children_by_parent.get(top_stage.stage_key, [])
-        if not subs:
+        work_centers = children_by_parent.get(top_stage.stage_key, [])
+        if not work_centers:
             return [top_stage]
-        if _are_subunits_parallel(subs):
-            return subs
-        return [subs[-1]]
+        if _are_work_centers_parallel(work_centers):
+            return work_centers
+        return [work_centers[-1]]
 
     parent_key = (stage.parent_stage_key or '').strip()
     if parent_key:
         siblings = children_by_parent.get(parent_key, [])
-        is_parallel = _are_subunits_parallel(siblings)
+        is_parallel = _are_work_centers_parallel(siblings)
         idx = next((i for i, s in enumerate(siblings) if s.stage_key == stage.stage_key), 0)
         if not is_parallel and idx > 0:
             return [siblings[idx - 1]]
-        # First subunit of a sequential composite, or any subunit of a parallel composite:
-        # look at the previous top-level stage before its parent composite unit.
+        # First Work Center of a sequential Division, or any Work Center of a parallel Division:
+        # look at the previous top-level unit before its parent Division.
         parent_idx = next((i for i, s in enumerate(top_level) if s.stage_key == parent_key), -1)
         if parent_idx <= 0:
             return []
         return _terminal_outputs_of_top_stage(top_level[parent_idx - 1])
 
-    # Standalone top-level stage
+    # Top-level Work Center
     top_idx = next((i for i, s in enumerate(top_level) if s.stage_key == stage.stage_key), -1)
     if top_idx <= 0:
         return []
@@ -1231,10 +1247,10 @@ def _resolve_previous_stages(pu, stage):
 
 class StageAvailableInputsView(APIView):
     """GET /api/v1/auth/production-units/<pu_id>/stages/<stage_key>/available-inputs
-    Returns the selectable input components for this stage:
-    - First operational unit in the PU: active Master BoM components (input_source = 'BOM').
-    - All intermediate/downstream units: all finished products (StageFinishedProduct)
-      of the unit's configured `source_stages` (falling back to `_resolve_previous_stages`
+    Returns the selectable input components for this Work Center:
+    - First Work Center in the PU: active Master BoM components (input_source = 'BOM').
+    - All intermediate/downstream Work Centers: all finished products (StageFinishedProduct)
+      of the Work Center's configured `source_stages` (falling back to `_resolve_previous_stages`
       only if `source_stages` is empty).
     """
     def get(self, request, pu_id, stage_key):
@@ -1246,10 +1262,10 @@ class StageAvailableInputsView(APIView):
             return JsonResponse({"error": "Stage not found"}, status=status.HTTP_404_NOT_FOUND)
 
         q = (request.query_params.get('q') or '').strip().lower()
-        first_op_key = _get_first_operational_stage_key(pu)
-        is_first_unit = (not stage.is_composite_unit and stage.stage_key == first_op_key)
+        first_wc_key = _get_first_work_center_key(pu)
+        is_first_wc = (stage.is_work_center and stage.stage_key == first_wc_key)
 
-        if is_first_unit:
+        if is_first_wc:
             # First operational unit: Master BoM is the sole valid input source
             items = []
             master_qs = MasterBomComponent.objects.filter(
@@ -2123,7 +2139,7 @@ class StageParametersView(APIView):
         stage = PipelineStage.objects.filter(production_unit_id=pu_id, stage_key=stage_key).first()
         if not stage:
             return JsonResponse({"error": "Stage not found"}, status=status.HTTP_404_NOT_FOUND)
-        if stage.is_composite_unit:
+        if stage.is_division:
             return JsonResponse({"parameter_keys": [], "parameters": [], "data": []})
         keys = stage.assigned_parameters or []
         params = TrackingParameter.objects.filter(production_unit_id=pu_id, param_key__in=keys)
@@ -2150,9 +2166,9 @@ class StageParametersView(APIView):
         stage = PipelineStage.objects.filter(production_unit_id=pu_id, stage_key=stage_key).first()
         if not stage:
             return JsonResponse({"error": "Stage not found"}, status=status.HTTP_404_NOT_FOUND)
-        if stage.is_composite_unit:
+        if stage.is_division:
             return JsonResponse({
-                "error": "Composite Units are containers that coordinate Subunits and do not track property specifications or parameters."
+                "error": "Divisions are containers that coordinate Work Centers and do not track parameter specifications."
             }, status=status.HTTP_400_BAD_REQUEST)
         keys = request.data.get('parameter_keys', [])
         stage.assigned_parameters = keys
@@ -2229,7 +2245,10 @@ class SubAssembliesView(APIView):
                 "output_product_name": sa.output_product_name,
                 "output_product_code": sa.output_product_code,
                 "parent_stage_key": sa.parent_stage_key or build_key,
-                "unit_category": UnitCategory.SUBUNIT,
+                "parent_division_key": sa.parent_stage_key or build_key,
+                "unit_category": WorkUnitCategory.WORK_CENTER,
+                "is_work_center": True,
+                "is_division": False,
                 "is_subunit": True,
                 "is_subassembly": True,
                 "bom_inputs": sa.bom_inputs or [],
@@ -2237,7 +2256,7 @@ class SubAssembliesView(APIView):
                 "intermediate_statuses": sa.intermediate_statuses or ['PENDING', 'ASSEMBLING', 'ALIGNMENT', 'INSPECTION', 'COMPLETED'],
                 "wip_count": wip_count
             })
-        return JsonResponse({"subunits": res, "sub_assemblies": res, "data": res})
+        return JsonResponse({"work_centers": res, "subunits": res, "sub_assemblies": res, "data": res})
 
     def post(self, request, pu_id):
         pu = ProductionUnit.objects.filter(id=pu_id).first()
@@ -2245,10 +2264,10 @@ class SubAssembliesView(APIView):
             return JsonResponse({"error": "Production Unit not found"}, status=status.HTTP_404_NOT_FOUND)
         key = request.data.get('stage_key', '').strip().upper()
         if not key:
-            key = f"BUILD_SUB_{uuid.uuid4().hex[:6].upper()}"
+            key = f"BUILD_WC_{uuid.uuid4().hex[:6].upper()}"
         if not key.startswith('BUILD_'):
             key = f"BUILD_{key}"
-        name = request.data.get('name', 'New Sub-Assembly')
+        name = request.data.get('name', 'New Work Center')
         seq = request.data.get('sequence_num', 1)
         desc = request.data.get('description', '')
         out_name = request.data.get('output_product_name', '')
@@ -2259,10 +2278,10 @@ class SubAssembliesView(APIView):
         top_build = PipelineStage.objects.filter(
             production_unit=pu, parent_stage_key='', is_subassembly=False
         ).filter(
-            models.Q(assembly_type='BUILD_UNIT') | models.Q(stage_key='BUILD') | models.Q(stage_key__icontains='BUILD') | models.Q(name__icontains='Build') | models.Q(stage_key__in=['SUBASSEMBLY', 'MAIN_ASSEMBLY']) | models.Q(name__icontains='Assembly')
+            models.Q(assembly_type__in=['DIVISION', 'BUILD_UNIT']) | models.Q(stage_key='BUILD') | models.Q(stage_key__icontains='BUILD') | models.Q(name__icontains='Build') | models.Q(stage_key__in=['SUBASSEMBLY', 'MAIN_ASSEMBLY']) | models.Q(name__icontains='Assembly')
         ).first()
         build_key = top_build.stage_key if top_build else 'SUBASSEMBLY'
-        parent_key = request.data.get('parent_stage_key') or build_key
+        parent_key = request.data.get('parent_division_key') or request.data.get('parent_stage_key') or build_key
 
         stage, created = PipelineStage.objects.update_or_create(
             production_unit=pu, stage_key=key,
@@ -2272,8 +2291,8 @@ class SubAssembliesView(APIView):
                 'description': desc,
                 'output_product_name': out_name,
                 'output_product_code': out_code,
-                'unit_category': UnitCategory.SUBUNIT,
-                'assembly_type': 'SUBUNIT',
+                'unit_category': WorkUnitCategory.WORK_CENTER,
+                'assembly_type': WorkUnitCategory.WORK_CENTER,
                 'parent_stage_key': parent_key,
                 'is_subassembly': True,
                 'bom_inputs': bom_inputs,
@@ -2287,7 +2306,7 @@ class SubAssemblyDetailView(APIView):
     def put(self, request, pu_id, stage_key):
         stage = PipelineStage.objects.filter(production_unit_id=pu_id, stage_key=stage_key).first()
         if not stage:
-            return JsonResponse({"error": "Sub-assembly not found"}, status=status.HTTP_404_NOT_FOUND)
+            return JsonResponse({"error": "Work Center not found"}, status=status.HTTP_404_NOT_FOUND)
         if 'name' in request.data: stage.name = request.data['name']
         if 'sequence_num' in request.data: stage.sequence_num = request.data['sequence_num']
         if 'description' in request.data: stage.description = request.data['description']
@@ -2301,15 +2320,17 @@ class SubAssemblyDetailView(APIView):
         if 'bom_inputs' in request.data: stage.bom_inputs = request.data['bom_inputs']
         if 'assigned_parameters' in request.data: stage.assigned_parameters = request.data['assigned_parameters']
         stage.save()
-        return JsonResponse({"stage_key": stage.stage_key, "message": "Sub-assembly updated"})
+        return JsonResponse({"stage_key": stage.stage_key, "message": "Work Center updated"})
 
     def delete(self, request, pu_id, stage_key):
         PipelineStage.objects.filter(production_unit_id=pu_id, stage_key=stage_key).delete()
-        return JsonResponse({"message": "Subunit deleted"})
+        return JsonResponse({"message": "Work Center deleted"})
 
-# Standardized aliases
-SubunitsView = SubAssembliesView
-SubunitDetailView = SubAssemblyDetailView
+# Standardized Division/Work Center views + legacy aliases
+WorkCentersView = SubAssembliesView
+WorkCenterDetailView = SubAssemblyDetailView
+SubunitsView = WorkCentersView
+SubunitDetailView = WorkCenterDetailView
 
 class InspectProductView(APIView):
     def post(self, request, pu_id, product_id):
@@ -2665,9 +2686,9 @@ def _authorize_stage_instructions_access(request, pu_id, stage_key):
     ).first()
     if not stage:
         return None, JsonResponse({"success": False, "error": "Unit not found"}, status=status.HTTP_404_NOT_FOUND)
-    if stage.is_composite_unit:
+    if stage.is_division:
         return None, JsonResponse(
-            {"success": False, "error": "Composite units do not hold PDF instructions."},
+            {"success": False, "error": "Divisions do not hold PDF instructions."},
             status=status.HTTP_400_BAD_REQUEST,
         )
 
@@ -2788,6 +2809,285 @@ class StageInstructionsSlideImageView(APIView):
         resp['X-Content-Type-Options'] = 'nosniff'
         resp['Cache-Control'] = 'private, no-store'
         return resp
+
+
+class StageBomLotCsvImportView(APIView):
+    """POST /api/v1/auth/production-units/<pu_id>/stages/<stage_key>/import-bom-lot-csv
+
+    Allows an assigned workstation operator on a BoM-receiving operational unit to upload
+    a CSV file to record or update received BoM lots. Every row is strictly verified against
+    the stored Master BoM component definition (component_id, component_name, is_traceable,
+    category, unit, supplier, description) and PU parameter types before any DB write occurs.
+    """
+    from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def post(self, request, pu_id, stage_key):
+        from customization.csv_import import read_uploaded_csv, validate_bom_lot_received_csv
+
+        if not _user_can_work_in_stage(request, pu_id, stage_key):
+            return _workstation_forbidden_response(request, pu_id, stage_key)
+
+        pu = ProductionUnit.objects.filter(id=pu_id).first()
+        if not pu:
+            return JsonResponse({"success": False, "error": "Production Unit not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        stage = PipelineStage.objects.filter(production_unit=pu, stage_key=stage_key).first()
+        if not stage:
+            return JsonResponse({"success": False, "error": "Stage not found"}, status=status.HTTP_404_NOT_FOUND)
+        if stage.is_division:
+            return JsonResponse(
+                {"success": False, "error": "Divisions cannot receive BoM lots directly. Open a Work Center."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        first_wc_key = _get_first_work_center_key(pu)
+        is_intake_stage = (stage.stage_key == first_wc_key) or (stage.resolve_stage_role() == StageRole.INTAKE)
+        if not is_intake_stage:
+            return JsonResponse(
+                {
+                    "success": False,
+                    "error": f"BoM lot CSV upload is only permitted on the incoming/receiving Work Center (expected '{first_wc_key}').",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        headers, rows, parse_err = read_uploaded_csv(request)
+        if parse_err:
+            return JsonResponse(
+                {"success": False, "error": parse_err, "errors": [{"row": 1, "field": "file", "error": parse_err}]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        validated, errors = validate_bom_lot_received_csv(headers, rows, pu, stage)
+        if errors:
+            return JsonResponse(
+                {
+                    "success": False,
+                    "error": f"BoM verification failed with {len(errors)} mismatch/error(s). No received lots were created or updated.",
+                    "errors": errors,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user_name = ''
+        if getattr(request, 'current_user', None):
+            user_name = getattr(request.current_user, 'full_name', '') or getattr(request.current_user, 'email', '')
+        if not user_name:
+            user_name = 'Operator'
+
+        stage_params = stage.assigned_parameters or []
+        stage_widgets = (stage.enabled_widgets if isinstance(stage.enabled_widgets, dict) else {}) or {}
+        autotag_enabled = stage_widgets.get('auto_tag_generator', {}).get('enabled', False) is not False
+        needs_internal_id = autotag_enabled and ('internal_component_id' in stage_params)
+        widget_prefix = _get_stage_autotag_prefix(stage, stage_key) if needs_internal_id else ''
+
+        created_count = 0
+        updated_count = 0
+        results = []
+
+        with transaction.atomic():
+            for entry in validated:
+                bom_comp = entry["bom_component"]
+                prod_code = bom_comp.component_id
+                prod_name = bom_comp.component_name
+                po_number = entry["po_number"]
+                batch_lot = entry["batch_lot"]
+                qty_val = entry["quantity"]
+                qty_str = str(int(qty_val)) if float(qty_val).is_integer() else str(qty_val)
+                insp_status = entry["inspection_status"]
+                defect_reason = entry["defect_reason"]
+
+                if not bom_comp.is_traceable:
+                    # Find existing received untraced lot matching (product_code, batch_lot, po_number) to update
+                    existing_lot = None
+                    for cand in StageFinishedProduct.objects.filter(
+                        production_unit=pu, stage_key=stage_key, product_code=prod_code
+                    ):
+                        pvals = cand.parameter_values if isinstance(cand.parameter_values, dict) else {}
+                        imms = cand.immutable_fields if isinstance(cand.immutable_fields, dict) else {}
+                        cand_lot = str(pvals.get('batch_lot') or imms.get('batch_lot') or '').strip()
+                        cand_po = str(pvals.get('po_number') or imms.get('po_number') or '').strip()
+                        if cand_lot.lower() == batch_lot.lower() and cand_po.lower() == po_number.lower():
+                            existing_lot = cand
+                            break
+
+                    clean_imm, clean_params = _extract_non_traceable_values(
+                        {'batch_lot': batch_lot, 'po_number': po_number, 'quantity': qty_str},
+                        {'batch_lot': batch_lot, 'po_number': po_number, 'quantity': qty_str},
+                        raw_qty=qty_str,
+                    )
+
+                    if existing_lot:
+                        existing_lot.immutable_fields = clean_imm
+                        existing_lot.parameter_values = clean_params
+                        existing_lot.inspection_status = insp_status
+                        existing_lot.defect_reason = defect_reason
+                        existing_lot.save()
+                        updated_count += 1
+                        results.append({
+                            "id": str(existing_lot.id),
+                            "action": "updated",
+                            "serial_number": existing_lot.serial_number,
+                            "product_code": prod_code,
+                            "is_traceable": False,
+                            "quantity": qty_str,
+                        })
+                    else:
+                        batch_key = _generate_non_traceable_batch_key(prod_code, batch_lot)
+                        p = StageFinishedProduct.objects.create(
+                            production_unit=pu,
+                            stage_key=stage_key,
+                            serial_number=batch_key,
+                            product_code=prod_code,
+                            product_name=prod_name,
+                            status='AVAILABLE',
+                            inspection_status=insp_status,
+                            defect_reason=defect_reason,
+                            component_origin='PROCURED',
+                            immutable_fields=clean_imm,
+                            bom_components=[],
+                            parameter_values=clean_params,
+                            created_by=user_name,
+                        )
+                        created_count += 1
+                        results.append({
+                            "id": str(p.id),
+                            "action": "created",
+                            "serial_number": p.serial_number,
+                            "product_code": prod_code,
+                            "is_traceable": False,
+                            "quantity": qty_str,
+                        })
+                    continue
+
+                # Traced component: 1 record per unit (update existing SN in this stage or create new)
+                qty_int = max(1, int(qty_val))
+                serials_list = entry["serials"]
+                base_params = {
+                    "po_number": po_number,
+                    "batch_lot": batch_lot,
+                    "quantity": "1",
+                    "physical_condition": entry["physical_condition"],
+                    "manufacturer": entry["manufacturer"],
+                }
+                if entry["coc_received"]:
+                    base_params["coc_received"] = entry["coc_received"]
+                for k, v in entry["extra_params"].items():
+                    base_params[k] = v
+
+                for u_idx in range(qty_int):
+                    supplied_sn = serials_list[u_idx] if u_idx < len(serials_list) else ''
+                    existing_sn_prod = (
+                        StageFinishedProduct.objects.filter(
+                            production_unit=pu,
+                            stage_key=stage_key,
+                            product_code=prod_code,
+                            serial_number=supplied_sn,
+                        ).first()
+                        if supplied_sn
+                        else None
+                    )
+
+                    unit_params = dict(base_params)
+                    unit_imm = {
+                        "po_number": po_number,
+                        "batch_lot": batch_lot,
+                        "manufacturer": entry["manufacturer"],
+                        "unit": bom_comp.unit or "PCS",
+                        "quantity": "1",
+                        "Quantity": "1",
+                        "is_traceable": True,
+                        "physical_condition": entry["physical_condition"],
+                    }
+                    if entry["coc_received"]:
+                        unit_imm["coc_received"] = entry["coc_received"]
+
+                    if existing_sn_prod:
+                        merged_imm = dict(existing_sn_prod.immutable_fields or {})
+                        merged_imm.update(unit_imm)
+                        merged_params = dict(existing_sn_prod.parameter_values or {})
+                        merged_params.update(unit_params)
+                        merged_params["serial_number"] = existing_sn_prod.serial_number
+                        existing_sn_prod.immutable_fields = merged_imm
+                        existing_sn_prod.parameter_values = merged_params
+                        existing_sn_prod.inspection_status = insp_status
+                        existing_sn_prod.defect_reason = defect_reason
+                        existing_sn_prod.save()
+                        updated_count += 1
+                        results.append({
+                            "id": str(existing_sn_prod.id),
+                            "action": "updated",
+                            "serial_number": existing_sn_prod.serial_number,
+                            "product_code": prod_code,
+                            "is_traceable": True,
+                        })
+                    else:
+                        icid = ''
+                        if needs_internal_id:
+                            supplied_icid = entry["internal_component_id"] if qty_int == 1 else ''
+                            if not supplied_icid:
+                                icid = _generate_unique_internal_component_id(pu, stage, stage_key)
+                            elif widget_prefix and not supplied_icid.upper().startswith(widget_prefix):
+                                icid = f"{widget_prefix}{supplied_icid}"
+                            else:
+                                icid = supplied_icid
+                            unit_imm["internal_component_id"] = icid
+                            unit_params["internal_component_id"] = icid
+
+                        if supplied_sn:
+                            unit_sn = supplied_sn
+                        elif icid:
+                            unit_sn = icid
+                        elif autotag_enabled:
+                            unit_sn = _generate_unique_internal_component_id(pu, stage, stage_key)
+                        else:
+                            unit_sn = f"SN-{prod_code}-{uuid.uuid4().hex[:6].upper()}"
+
+                        while StageFinishedProduct.objects.filter(serial_number=unit_sn).exists():
+                            unit_sn = (
+                                _generate_unique_internal_component_id(pu, stage, stage_key)
+                                if needs_internal_id
+                                else f"SN-{prod_code}-{uuid.uuid4().hex[:6].upper()}"
+                            )
+
+                        unit_params["serial_number"] = unit_sn
+                        p = StageFinishedProduct.objects.create(
+                            production_unit=pu,
+                            stage_key=stage_key,
+                            serial_number=unit_sn,
+                            product_code=prod_code,
+                            product_name=prod_name,
+                            status='AVAILABLE',
+                            inspection_status=insp_status,
+                            defect_reason=defect_reason,
+                            component_origin='PROCURED',
+                            immutable_fields=unit_imm,
+                            bom_components=[],
+                            parameter_values=unit_params,
+                            created_by=user_name,
+                        )
+                        created_count += 1
+                        results.append({
+                            "id": str(p.id),
+                            "action": "created",
+                            "serial_number": p.serial_number,
+                            "product_code": prod_code,
+                            "is_traceable": True,
+                            "internal_component_id": icid,
+                        })
+
+        return JsonResponse(
+            {
+                "success": True,
+                "message": f"Verified and processed {len(validated)} CSV row(s): {created_count} created, {updated_count} updated.",
+                "created_count": created_count,
+                "updated_count": updated_count,
+                "total_rows": len(validated),
+                "products": results,
+            },
+            status=status.HTTP_201_CREATED if created_count > 0 else status.HTTP_200_OK,
+        )
 
 
 

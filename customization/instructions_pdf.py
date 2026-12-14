@@ -52,7 +52,7 @@ def has_stage_instructions_pdf(stage) -> bool:
 
 
 def is_instructions_pdf_widget_enabled(stage) -> bool:
-    if not stage or stage.is_composite_unit:
+    if not stage or stage.is_division:
         return False
     widgets = stage.enabled_widgets if isinstance(stage.enabled_widgets, dict) else {}
     cfg = widgets.get('instructions_pdf')
@@ -63,7 +63,7 @@ def is_instructions_pdf_widget_enabled(stage) -> bool:
 
 def build_instructions_pdf_widget_meta(stage, existing_cfg=None) -> dict:
     """Return canonical widget configuration merged with live PDF file metadata."""
-    if stage and stage.is_composite_unit:
+    if stage and stage.is_division:
         return {}
     if existing_cfg is None:
         widgets = (stage.enabled_widgets if stage and isinstance(stage.enabled_widgets, dict) else {}) or {}
@@ -83,9 +83,9 @@ def build_instructions_pdf_widget_meta(stage, existing_cfg=None) -> dict:
 
 
 def merge_widgets_with_instructions_meta(stage, incoming_widgets: dict) -> dict:
-    """Preserve uploaded PDF file metadata when stage widgets JSON is updated."""
+    """Preserve uploaded PDF file metadata when Work Center widgets JSON is updated."""
     merged = dict(incoming_widgets or {})
-    if stage.is_composite_unit:
+    if stage.is_division:
         return {}
     raw_pdf_cfg = merged.get('instructions_pdf')
     if not isinstance(raw_pdf_cfg, dict):
@@ -96,9 +96,9 @@ def merge_widgets_with_instructions_meta(stage, incoming_widgets: dict) -> dict:
 
 
 def save_stage_instructions_pdf(stage, uploaded_file, actor: str = 'Admin', title=None, enable=None):
-    """Validate and atomically store a PDF instructions file for a standalone unit or subunit."""
-    if stage.is_composite_unit:
-        raise ValueError("Composite units cannot hold widgets or instructions PDFs. Configure on a standalone unit or subunit.")
+    """Validate and atomically store a PDF instructions file for a Work Center."""
+    if stage.is_division:
+        raise ValueError("Divisions cannot hold widgets or instructions PDFs. Configure on a Work Center.")
     if uploaded_file is None:
         raise ValueError("A PDF file is required.")
 

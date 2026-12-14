@@ -244,7 +244,8 @@ class ProductionStatusCardView(APIView):
             if not st.parent_stage_key and not st.is_subassembly:
                 parent_meta[st.stage_key] = (st.sequence_num, st.name)
 
-        op_stages = [st for st in all_stages if not st.is_composite_unit]
+        work_centers = [st for st in all_stages if st.is_work_center]
+        op_stages = work_centers
         op_stages.sort(
             key=lambda s: (
                 parent_meta.get(s.parent_stage_key, (s.sequence_num, ''))[0] if s.parent_stage_key else s.sequence_num,

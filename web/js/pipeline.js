@@ -188,9 +188,9 @@ const PipelinePage = {
         ? ''
         : `<span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">📦 ${bomCount} BoM Item(s)</span>`;
 
-      // Check if this parent stage has child sub-units (e.g. INCOMING_INSPECTION, SUBASSEMBLY, INVENTORY, or any future composite unit)
-      const subStages = (this.allStages || []).filter(s => s.parent_stage_key === st.stage_key);
-      if (subStages.length > 0) {
+      // Check if this Division has child Work Centers
+      const childWorkCenters = (this.allStages || []).filter(s => s.parent_stage_key === st.stage_key);
+      if (childWorkCenters.length > 0) {
         return `
           <div onclick="PipelinePage.openStageDetail('${st.stage_key}')"
                title="${descTooltip}"
@@ -212,18 +212,18 @@ const PipelinePage = {
 
             <div class="pt-2.5 border-t border-blue-200/70 space-y-1.5">
               <div class="text-[10px] font-bold uppercase tracking-wider text-blue-800">
-                Sub-units (${subStages.length}):
+                Work Centers (${childWorkCenters.length}):
               </div>
               <div class="grid grid-cols-2 gap-1.5 max-h-28 overflow-y-auto pr-0.5">
-                ${subStages.map(sub => {
-                  const isAssigned = !this.isAdmin() && ((localStorage.getItem('masar_user_roles') || '').includes(sub.stage_key));
-                  const subTooltip = this._escapeAttr(sub.description ? `${sub.name} (${sub.stage_key}) — ${sub.description}` : `${sub.name} (${sub.stage_key})`);
+                ${childWorkCenters.map(wc => {
+                  const isAssigned = !this.isAdmin() && ((localStorage.getItem('masar_user_roles') || '').includes(wc.stage_key));
+                  const wcTooltip = this._escapeAttr(wc.description ? `${wc.name} (${wc.stage_key}) — ${wc.description}` : `${wc.name} (${wc.stage_key})`);
                   return `
                     <button type="button"
-                            onclick="event.stopPropagation(); PipelinePage.openStageDetail('${sub.stage_key}')"
+                            onclick="event.stopPropagation(); PipelinePage.openStageDetail('${wc.stage_key}')"
                             class="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-md text-[10px] font-bold transition-all text-center truncate relative"
-                            title="${subTooltip}">
-                      ${isAssigned ? '<span class="text-emerald-500 mr-0.5">●</span>' : ''}${this._escapeAttr(sub.stage_key)}
+                            title="${wcTooltip}">
+                      ${isAssigned ? '<span class="text-emerald-500 mr-0.5">●</span>' : ''}${this._escapeAttr(wc.stage_key)}
                     </button>
                   `;
                 }).join('')}
@@ -256,7 +256,7 @@ const PipelinePage = {
 
             <div class="pt-2.5 border-t border-amber-200/70">
               <div class="flex items-center justify-between text-xs font-bold text-amber-700 group-hover:text-amber-900">
-                <span>Explore Sub-units</span>
+                <span>Explore Work Centers</span>
                 <span class="transform group-hover:translate-x-1 transition-transform">→</span>
               </div>
             </div>

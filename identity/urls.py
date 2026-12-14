@@ -41,6 +41,7 @@ urlpatterns = [
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/reserve/<uuid:product_id>', views.StageReserveComponentView.as_view(), name='stage_reserve_component'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/release/<uuid:product_id>', views.StageReleaseComponentView.as_view(), name='stage_release_component'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/products', views.StageFinishedProductsView.as_view(), name='stage_products'),
+    path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/import-bom-lot-csv', views.StageBomLotCsvImportView.as_view(), name='stage_import_bom_lot_csv'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/products/<uuid:product_id>', views.FinishedProductDetailView.as_view(), name='stage_product_detail'),
     path('auth/production-units/<uuid:pu_id>/products/<str:product_id>', views.FinishedProductDetailView.as_view(), name='product_detail_direct'),
     path('auth/production-units/<uuid:pu_id>/products/<uuid:product_id>/properties', views.FinishedProductDetailView.as_view(), name='stage_product_properties'),
@@ -59,11 +60,13 @@ urlpatterns = [
     path('auth/production-units/<uuid:pu_id>/procured-components', views.ProcuredComponentsView.as_view(), name='pu_procured_components'),
     path('auth/production-units/<uuid:pu_id>/procured-components/<str:item_code>', views.ProcuredComponentDetailView.as_view(), name='pu_procured_component_detail'),
 
-    # Subunits under Composite Units (with backward-compatible sub-assemblies aliases)
-    path('auth/production-units/<uuid:pu_id>/subunits', views.SubunitsView.as_view(), name='pu_subunits'),
-    path('auth/production-units/<uuid:pu_id>/subunits/<str:stage_key>', views.SubunitDetailView.as_view(), name='pu_subunit_detail'),
-    path('auth/production-units/<uuid:pu_id>/sub-assemblies', views.SubAssembliesView.as_view(), name='pu_sub_assemblies'),
-    path('auth/production-units/<uuid:pu_id>/sub-assemblies/<str:stage_key>', views.SubAssemblyDetailView.as_view(), name='pu_sub_assembly_detail'),
+    # Work Centers under Divisions (with backward-compatible subunits/sub-assemblies aliases)
+    path('auth/production-units/<uuid:pu_id>/work-centers', views.WorkCentersView.as_view(), name='pu_work_centers'),
+    path('auth/production-units/<uuid:pu_id>/work-centers/<str:stage_key>', views.WorkCenterDetailView.as_view(), name='pu_work_center_detail'),
+    path('auth/production-units/<uuid:pu_id>/subunits', views.WorkCentersView.as_view(), name='pu_subunits'),
+    path('auth/production-units/<uuid:pu_id>/subunits/<str:stage_key>', views.WorkCenterDetailView.as_view(), name='pu_subunit_detail'),
+    path('auth/production-units/<uuid:pu_id>/sub-assemblies', views.WorkCentersView.as_view(), name='pu_sub_assemblies'),
+    path('auth/production-units/<uuid:pu_id>/sub-assemblies/<str:stage_key>', views.WorkCenterDetailView.as_view(), name='pu_sub_assembly_detail'),
 
     # Inspect action (OK vs Faulty defect recording)
     path('auth/production-units/<uuid:pu_id>/inspect/<uuid:product_id>', views.InspectProductView.as_view(), name='inspect_product'),

@@ -154,9 +154,9 @@ const BuildPage = {
         const codeEl = document.getElementById('hero-build-code-badge');
         const descEl = document.getElementById('hero-build-description');
 
-        if (breadcrumbEl) breadcrumbEl.textContent = `Composite Unit ${topBuild.sequence_num || 4}: ${topBuild.name} (Subunits)`;
+        if (breadcrumbEl) breadcrumbEl.textContent = `Division ${topBuild.sequence_num || 4}: ${topBuild.name} (Work Centers)`;
         if (numEl) numEl.textContent = topBuild.sequence_num || 4;
-        if (titleEl) titleEl.textContent = `${topBuild.name}: Subunits & Integration`;
+        if (titleEl) titleEl.textContent = `${topBuild.name}: Work Centers & Integration`;
         if (codeEl) codeEl.textContent = topBuild.stage_key;
         if (descEl && topBuild.description) descEl.textContent = topBuild.description;
       }
@@ -178,11 +178,11 @@ const BuildPage = {
 
     const totalWip = this.subAssemblies.reduce((acc, sa) => acc + (sa.wip_count || 0), 0);
 
-    if (countEl) countEl.textContent = `${this.subAssemblies.length} Subunits`;
+    if (countEl) countEl.textContent = `${this.subAssemblies.length} Work Centers`;
     if (paramsEl) paramsEl.textContent = `${this.parameters.length} Defined`;
     if (procEl) procEl.textContent = `${this.procuredComponents.length} Parts`;
     if (wipEl) wipEl.textContent = `${totalWip} Units`;
-    if (badgeCount) badgeCount.textContent = `${this.subAssemblies.length} Subunits`;
+    if (badgeCount) badgeCount.textContent = `${this.subAssemblies.length} Work Centers`;
   },
 
   renderSubAssemblies: function() {
@@ -193,9 +193,9 @@ const BuildPage = {
       grid.innerHTML = `
         <div class="col-span-full py-16 text-center text-gray-500 bg-white rounded-2xl border border-gray-200">
           <div class="text-3xl mb-2">⚙️</div>
-          <h3 class="text-sm font-bold text-gray-800">No Subunits Defined</h3>
+          <h3 class="text-sm font-bold text-gray-800">No Work Centers Defined</h3>
           <p class="text-xs text-gray-500 mt-1 max-w-sm mx-auto">
-            Click "+ Add Subunit" to configure modular Subunits inside this Composite Unit.
+            Click "+ Add Work Center" to configure modular Work Centers inside this Division.
           </p>
         </div>
       `;
@@ -318,7 +318,7 @@ const BuildPage = {
   // ADD / EDIT SUB-ASSEMBLY
   // ==========================================
   openAddSubAssemblyModal: function() {
-    document.getElementById('modal-subassembly-title').innerHTML = '<span>⚙️</span><span>Add Subunit</span>';
+    document.getElementById('modal-subassembly-title').innerHTML = '<span>⚙️</span><span>Add Work Center</span>';
     document.getElementById('sub-edit-key').value = '';
     document.getElementById('sub-name').value = '';
     document.getElementById('sub-key').value = '';
@@ -334,7 +334,7 @@ const BuildPage = {
     const sa = this.subAssemblies.find(s => s.stage_key === stageKey);
     if (!sa) return;
 
-    document.getElementById('modal-subassembly-title').innerHTML = `<span>✏️</span><span>Edit Subunit: ${sa.name}</span>`;
+    document.getElementById('modal-subassembly-title').innerHTML = `<span>✏️</span><span>Edit Work Center: ${sa.name}</span>`;
     document.getElementById('sub-edit-key').value = sa.stage_key;
     document.getElementById('sub-name').value = sa.name;
     document.getElementById('sub-key').value = sa.stage_key;

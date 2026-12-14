@@ -342,7 +342,7 @@
     </div>
 
     <!-- =================================================================== -->
-    <!-- PARENT UNIT SUBUNITS VIEW                                           -->
+    <!-- DIVISION WORK CENTERS VIEW                                            -->
     <!-- =================================================================== -->
     <div id="section-parent-stage-view" class="hidden space-y-6 mb-8">
       <div class="bg-gradient-to-r from-sky-50/80 via-indigo-50/40 to-teal-50/60 border-2 border-sky-200 rounded-2xl p-6 shadow-sm">
@@ -352,14 +352,14 @@
               🏛️
             </div>
             <div>
-              <h2 id="parent-view-title" class="text-base font-extrabold text-gray-900 tracking-tight">Unit Subunits</h2>
+              <h2 id="parent-view-title" class="text-base font-extrabold text-gray-900 tracking-tight">Division Work Centers</h2>
             </div>
           </div>
         </div>
 
         <div class="space-y-3">
           <h3 class="text-xs font-bold text-gray-700 uppercase tracking-wider flex items-center space-x-1.5">
-            <span>🧩</span><span>Sub-units:</span>
+            <span>⚙️</span><span>Work Centers:</span>
           </h3>
           <div id="parent-child-units-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 pt-1">
             <!-- Populated dynamically -->
@@ -530,6 +530,11 @@
           <button id="btn-receive-material" onclick="StagePage.openReceiveIntakeModal()"
                   class="hidden px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold shadow-sm transition-all flex items-center space-x-1.5">
             <span>📥</span><span>Receive Material</span>
+          </button>
+          <button id="btn-upload-bom-lot-csv" onclick="StagePage.openBomLotCsvModal()"
+                  class="hidden px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-sm transition-all flex items-center space-x-1.5"
+                  title="Upload a CSV file to record or update received BoM lots verified against stored Master BoM">
+            <span>📤</span><span>Upload BoM Lot CSV</span>
           </button>
           <button id="btn-registry-add-product" onclick="StagePage.openAddProductModal()"
                   class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-sm transition-all flex items-center space-x-1.5">
@@ -1627,6 +1632,70 @@
     </div>
   </div>
 
+  <!-- Upload Received BoM Lot CSV Modal -->
+  <div id="modal-bom-lot-csv" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-gray-200 w-full max-w-2xl overflow-hidden">
+      <div class="px-6 py-4 bg-gradient-to-r from-[#0f1d3a] to-[#1a315e] text-white flex items-center justify-between">
+        <div class="flex items-center space-x-2.5">
+          <span class="text-lg">📤</span>
+          <div>
+            <h3 class="text-sm font-bold">Upload Received BoM Lot (CSV)</h3>
+            <p class="text-[11px] text-sky-200">Every row is verified against stored Master BoM fields before updating received lots.</p>
+          </div>
+        </div>
+        <button type="button" onclick="StagePage.closeModals()" class="text-white/80 hover:text-white text-sm font-bold px-2 py-1 rounded">✕</button>
+      </div>
+
+      <form id="form-bom-lot-csv" onsubmit="StagePage.submitBomLotCsvUpload(event)" class="p-6 space-y-4 text-xs">
+        <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-bold text-slate-800 uppercase text-[10px] tracking-wider">Required &amp; Verified CSV Columns</span>
+            <button type="button" onclick="StagePage.downloadBomLotCsvSample()" class="px-2.5 py-1 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg text-[11px] font-bold transition-colors">
+              ⬇️ Download Sample CSV
+            </button>
+          </div>
+          <div class="text-[11px] text-slate-600 leading-relaxed space-y-1">
+            <div><strong class="text-slate-800">Required:</strong> <code class="font-mono text-indigo-800 bg-indigo-50 px-1 rounded">component_id</code>, <code class="font-mono text-indigo-800 bg-indigo-50 px-1 rounded">component_name</code>, <code class="font-mono text-indigo-800 bg-indigo-50 px-1 rounded">is_traceable</code>, <code class="font-mono text-emerald-800 bg-emerald-50 px-1 rounded">po_number</code>, <code class="font-mono text-emerald-800 bg-emerald-50 px-1 rounded">batch_lot</code>, <code class="font-mono text-emerald-800 bg-emerald-50 px-1 rounded">quantity</code></div>
+            <div><strong class="text-slate-800">Verified if included:</strong> <code class="font-mono">category</code>, <code class="font-mono">unit</code>, <code class="font-mono">supplier</code>, <code class="font-mono">description</code> (must match stored BoM exactly).</div>
+            <div><strong class="text-slate-800">Optional lot fields:</strong> <code class="font-mono">serial_number</code> (for traced items; use <code class="font-mono">|</code> for multiple), <code class="font-mono">physical_condition</code> (OK/Damaged), <code class="font-mono">defect_reason</code>, <code class="font-mono">manufacturer</code>, <code class="font-mono">coc_received</code> (YES/NO/NA).</div>
+          </div>
+        </div>
+
+        <div>
+          <label for="bom-lot-csv-file-input" class="block font-bold text-gray-700 mb-1.5">Select Received Lot CSV File (.csv)</label>
+          <input type="file" id="bom-lot-csv-file-input" accept=".csv,text/csv" required
+                 class="block w-full text-xs text-gray-700 border border-gray-300 rounded-xl p-2 bg-white file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100">
+        </div>
+
+        <div id="bom-lot-csv-error-box" class="hidden p-3.5 bg-rose-50 border border-rose-200 rounded-xl space-y-2">
+          <div id="bom-lot-csv-error-summary" class="font-bold text-rose-900 text-xs"></div>
+          <div class="max-h-56 overflow-y-auto border border-rose-200 rounded-lg bg-white">
+            <table class="w-full text-left text-[11px] border-collapse">
+              <thead class="bg-rose-100/70 text-rose-950 font-bold uppercase text-[10px]">
+                <tr>
+                  <th class="py-1.5 px-2.5 w-14">Row</th>
+                  <th class="py-1.5 px-2.5 w-32">Component ID</th>
+                  <th class="py-1.5 px-2.5 w-32">Field</th>
+                  <th class="py-1.5 px-2.5">Verification Error</th>
+                </tr>
+              </thead>
+              <tbody id="bom-lot-csv-error-tbody" class="divide-y divide-rose-100 text-rose-900"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end space-x-2 pt-3 border-t border-gray-100">
+          <button type="button" onclick="StagePage.closeModals()" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-600 hover:bg-gray-50">
+            Cancel
+          </button>
+          <button type="submit" id="btn-submit-bom-lot-csv" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-sm flex items-center space-x-1.5">
+            <span>✅</span><span>Verify Against BoM &amp; Upload</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Toast Container -->
   <div id="toast-container" class="fixed bottom-4 right-4 z-50 space-y-2"></div>
 
@@ -1638,9 +1707,9 @@
     </div>
   </footer>
 
-  <script src="js/api.js?v=20261211a"></script>
+  <script src="js/api.js?v=20261214a"></script>
   <script src="js/layout.js?v=20261210s"></script>
   <script src="js/app.js?v=20261206b"></script>
-  <script src="js/stage.js?v=20261211a"></script>
+  <script src="js/stage.js?v=20261214a"></script>
 </body>
 </html>

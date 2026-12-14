@@ -373,7 +373,7 @@ async function loadComponentProperties() {
   if (!tbody) return;
 
   try {
-    const res = await SettingsAPI.listComponentProperties();
+    const res = await SettingsAPI.listComponentProperties(currentPuId);
     if (!res.success) throw new Error(res.error || 'Failed to fetch parameters');
     componentPropertiesList = res.data || [];
     renderComponentPropertiesTable();
@@ -551,7 +551,7 @@ async function saveComponentProperty(event) {
         options: options,
         is_required: isReq,
         description: desc
-      });
+      }, currentPuId);
       showToast(`Parameter '${pkey}' updated successfully`, 'success');
     } else {
       await SettingsAPI.createComponentProperty({
@@ -561,7 +561,7 @@ async function saveComponentProperty(event) {
         options: options,
         is_required: isReq,
         description: desc
-      });
+      }, currentPuId);
       showToast(`Parameter '${pkey}' created successfully`, 'success');
     }
     closePropertyModal();
@@ -576,7 +576,7 @@ async function deleteComponentProperty(key) {
   if (!confirm(`Are you sure you want to remove Recorded Parameter '${key}'?`)) return;
 
   try {
-    await SettingsAPI.deleteComponentProperty(key);
+    await SettingsAPI.deleteComponentProperty(key, currentPuId);
     showToast(`Parameter '${key}' deleted`, 'info');
     loadComponentProperties();
   } catch (err) {
@@ -598,7 +598,7 @@ let currentView = 'overview'; // 'overview', 'inventory', 'build', 'customize'
 let currentCustomizationContext = 'overview'; // 'overview', 'inventory', or 'build'
 let currentEditingStageId = null;
 
-function getUnitIcon(stage, isComposite = false, isSubunit = false) {
+function getUnitIcon(stage, isDivision = false, isDivisionWorkCenter = false) {
   const key = String((stage && stage.stage_key) || '').toUpperCase();
   const name = String((stage && stage.name) || '').toUpperCase();
   const text = `${key} ${name}`;
@@ -610,8 +610,8 @@ function getUnitIcon(stage, isComposite = false, isSubunit = false) {
   if (text.includes('CALIBRAT') || text.includes('ALIGN')) return '🎯';
   if (text.includes('PACK')) return '🎁';
   if (text.includes('RELEASE') || text.includes('SHIP')) return '🛡️';
-  if (isComposite) return '🏛️';
-  if (isSubunit) return '🧩';
+  if (isDivision) return '🏛️';
+  if (isDivisionWorkCenter) return '⚙️';
   return '⚙️';
 }
 
@@ -753,16 +753,18 @@ function renderStagesOverview() {
   grid.innerHTML = highLevel.map((st, idx) => {
     const childUnits = stagesList.filter(s => s.parent_stage_key === st.stage_key);
     const childCount = childUnits.length;
-    const isComposite = Boolean(
+    const isDivision = Boolean(
+      st.is_division ||
       st.is_composite_unit ||
+      st.unit_category === 'DIVISION' ||
       st.unit_category === 'COMPOSITE_UNIT' ||
       st.unit_category === 'GROUP' ||
       st.unit_category === 'PARENT' ||
       childCount > 0
     );
-    const isSubunit = !isComposite && (st.is_subunit || st.unit_category === 'SUBUNIT' || Boolean(st.parent_stage_key));
-    const icon = getUnitIcon(st, isComposite, isSubunit);
-    const sourceLabel = st.is_first_operational_unit
+    const isDivisionWorkCenter = !isDivision && Boolean(st.parent_stage_key);
+    const icon = getUnitIcon(st, isDivision, isDivisionWorkCenter);
+    const sourceLabel = (st.is_first_work_center || st.is_first_operational_unit)
       ? 'Master BoM'
       : `${(st.source_stages || []).length} src`;
     const outputsCount = (st.output_items || []).length;
@@ -772,11 +774,11 @@ function renderStagesOverview() {
 
     const seqNum = st.sequence_num || (idx + 1);
     const cardTooltip = escapeHtml(
-      st.description || (isComposite
-        ? `${st.name} — Composite (${childCount} ${childCount === 1 ? 'Subunit' : 'Subunits'})`
-        : `${st.name} — Standalone`)
+      st.description || (isDivision
+        ? `${st.name} — Division (${childCount} ${childCount === 1 ? 'Work Center' : 'Work Centers'})`
+        : `${st.name} — Work Center`)
     );
-    const circleColor = isComposite
+    const circleColor = isDivision
       ? 'from-amber-500 to-orange-600'
       : 'from-indigo-600 to-teal-600';
 
@@ -816,8 +818,8 @@ function renderStagesOverview() {
               ${st.stage_key}
             </div>
             <div class="pt-0.5">
-              <span class="inline-block px-2.5 py-0.5 rounded-md text-[10px] font-bold ${isComposite ? 'bg-amber-100 text-amber-900 border border-amber-300' : 'bg-indigo-50 text-indigo-800 border border-indigo-200'}">
-                ${isComposite ? 'Composite' : 'Standalone'}
+              <span class="inline-block px-2.5 py-0.5 rounded-md text-[10px] font-bold ${isDivision ? 'bg-amber-100 text-amber-900 border border-amber-300' : 'bg-indigo-50 text-indigo-800 border border-indigo-200'}">
+                ${isDivision ? 'Division' : 'Work Center'}
               </span>
             </div>
           </div>
@@ -825,9 +827,9 @@ function renderStagesOverview() {
 
         <!-- Bottom Summary Section -->
         <div class="pt-3 border-t border-gray-200/80">
-          ${isComposite ? `
+          ${isDivision ? `
             <div class="flex items-center justify-between text-xs">
-              <span class="text-[10px] uppercase tracking-wider font-bold text-gray-500">Subunits</span>
+              <span class="text-[10px] uppercase tracking-wider font-bold text-gray-500">Work Centers</span>
               <span class="text-sm font-extrabold font-mono text-amber-800 underline decoration-amber-500 decoration-2 underline-offset-4">
                 ${childCount}
               </span>
@@ -880,7 +882,7 @@ function renderInventorySubunits() {
     const isFirst = idx === 0;
     const isLast = idx === subunits.length - 1;
 
-    let subLabel = 'Inventory Subunit';
+    let subLabel = 'Inventory Work Center';
     if (isReceive) subLabel = '1.1 Intake / Receive';
     else if (isVerify) subLabel = '1.2 Verify';
     else if (isScan) subLabel = '1.3 Scan';
@@ -900,7 +902,7 @@ function renderInventorySubunits() {
                     title="Stage ${seqNum}">
                 ${seqNum}
               </span>
-              <div class="flex items-center space-x-0.5 bg-slate-100 p-0.5 rounded-md border border-slate-200 text-[10px]" title="Reorder Subunit Sequence">
+              <div class="flex items-center space-x-0.5 bg-slate-100 p-0.5 rounded-md border border-slate-200 text-[10px]" title="Reorder Work Center Sequence">
                 <button type="button" onclick="reorderStage(event, '${s.id}', 'up')"
                         class="px-1.5 py-0.5 hover:bg-white rounded transition-colors ${isFirst ? 'opacity-30 cursor-not-allowed text-gray-400' : 'text-gray-700 hover:text-blue-600 font-bold'}"
                         ${isFirst ? 'disabled' : ''} title="Move Earlier">◀</button>
@@ -990,7 +992,7 @@ function renderBuildSubassemblies(buildStageKey = null) {
         if (e && e.stopPropagation) e.stopPropagation();
         showUnitCustomizationView(topBuild.id, 'build');
       };
-      btnCustTop.title = `Customize Composite Unit: ${topBuild.name} (${topBuild.stage_key})`;
+      btnCustTop.title = `Customize Division: ${topBuild.name} (${topBuild.stage_key})`;
     }
   }
 
@@ -1002,8 +1004,8 @@ function renderBuildSubassemblies(buildStageKey = null) {
     grid.innerHTML = `
       <div class="col-span-3 py-10 text-center text-gray-400 bg-white rounded-2xl border border-dashed border-gray-200">
         <span class="text-3xl block mb-2">⚙️</span>
-        <p class="font-bold text-gray-700 text-sm">No units defined under ${topBuild ? topBuild.name : 'Composite Unit'} yet.</p>
-        <p class="text-xs text-gray-400 mt-1">Click "+ Define Subunit" to add modular units.</p>
+        <p class="font-bold text-gray-700 text-sm">No Work Centers defined under ${topBuild ? topBuild.name : 'Division'} yet.</p>
+        <p class="text-xs text-gray-400 mt-1">Click "+ Define Work Center" to add modular Work Centers.</p>
       </div>
     `;
     return;
@@ -1032,7 +1034,7 @@ function renderBuildSubassemblies(buildStageKey = null) {
                     title="Stage ${seqNum}">
                 ${seqNum}
               </span>
-              <div class="flex items-center space-x-0.5 bg-slate-100 p-0.5 rounded-md border border-slate-200 text-[10px]" title="Reorder Subunit Sequence">
+              <div class="flex items-center space-x-0.5 bg-slate-100 p-0.5 rounded-md border border-slate-200 text-[10px]" title="Reorder Work Center Sequence">
                 <button type="button" onclick="reorderStage(event, '${s.id}', 'up')"
                         class="px-1.5 py-0.5 hover:bg-white rounded transition-colors ${isFirst ? 'opacity-30 cursor-not-allowed text-gray-400' : 'text-gray-700 hover:text-purple-600 font-bold'}"
                         ${isFirst ? 'disabled' : ''} title="Move Earlier">◀</button>
@@ -1205,10 +1207,10 @@ async function showUnitCustomizationView(stageId, returnContext = 'overview') {
       if (typeof returnContext === 'string' && returnContext.startsWith('parent:')) {
         const parentId = returnContext.slice('parent:'.length);
         const parentStage = stagesList.find(s => String(s.id) === String(parentId));
-        const parentLabel = parentStage ? parentStage.name : 'Composite Unit';
+        const parentLabel = parentStage ? parentStage.name : 'Division';
         bContainer.innerHTML = `
           <button type="button" onclick="showStagesOverviewView()" class="hover:text-indigo-600 font-bold flex items-center space-x-1 text-indigo-600">
-            <span>←</span><span>Units &amp; Subunits</span>
+            <span>←</span><span>Divisions &amp; Work Centers</span>
           </button>
           <span>/</span>
           <button type="button" onclick="showUnitCustomizationView('${escapeHtml(parentId)}', 'overview')" class="hover:text-amber-700 font-bold text-amber-800">
@@ -1237,7 +1239,7 @@ async function showUnitCustomizationView(stageId, returnContext = 'overview') {
       } else {
         bContainer.innerHTML = `
           <button type="button" onclick="showStagesOverviewView()" class="hover:text-indigo-600 font-bold flex items-center space-x-1 text-indigo-600">
-            <span>←</span><span>Units &amp; Subunits</span>
+            <span>←</span><span>Divisions &amp; Work Centers</span>
           </button>
           <span>/</span>
           <span class="font-bold text-gray-800 uppercase tracking-wider text-[11px]">${escapeHtml(stage.name)}</span>
@@ -1536,22 +1538,25 @@ function populateParentStageSelect(selectedParentKey = '') {
   const select = document.getElementById('stage-parent-input');
   if (!select) return;
   const currentId = document.getElementById('stage-orig-id')?.value;
-  // Candidates: Composite Units (strictly from database unit_category / is_composite_unit / child relationships)
-  const composites = stagesList.filter(s => {
+  // Candidates: Divisions (strictly from database unit_category / is_division / child relationships)
+  const divisions = stagesList.filter(s => {
     if (currentId && String(s.id) === String(currentId)) return false;
     const hasChildren = stagesList.some(ch => ch.parent_stage_key === s.stage_key);
     return Boolean(
+      s.is_division ||
       s.is_composite_unit ||
+      s.unit_category === 'DIVISION' ||
       s.unit_category === 'COMPOSITE_UNIT' ||
       s.unit_category === 'GROUP' ||
       s.unit_category === 'PARENT' ||
+      s.assembly_type === 'DIVISION' ||
       s.assembly_type === 'COMPOSITE_UNIT' ||
       s.assembly_type === 'GROUP_CONTAINER' ||
       hasChildren
     );
   });
 
-  select.innerHTML = '<option value="">-- None (Standalone Unit) --</option>' + composites.map(p => `
+  select.innerHTML = '<option value="">-- None (Top-Level Work Center) --</option>' + divisions.map(p => `
     <option value="${escapeHtml(p.stage_key)}" ${p.stage_key === selectedParentKey ? 'selected' : ''}>
       ${escapeHtml(p.name)} (${escapeHtml(p.stage_key)})
     </option>
@@ -1565,29 +1570,26 @@ function handleParentGroupChange(parentKey) {
   const badgeEl = document.getElementById('unit-form-badge');
   const iconEl = document.getElementById('unit-form-icon');
   const categorySelect = document.getElementById('unit-category-input');
+  if (categorySelect && categorySelect.value !== 'DIVISION') {
+    categorySelect.value = 'WORK_CENTER';
+  }
   if (parentKey) {
-    if (categorySelect && categorySelect.value === 'STANDALONE_UNIT') {
-      categorySelect.value = 'SUBUNIT';
-    }
     const parent = stagesList.find(s => s.stage_key === parentKey);
     const parentName = parent ? parent.name : parentKey;
-    if (iconEl) iconEl.innerText = '🧩';
+    if (iconEl) iconEl.innerText = '⚙️';
     if (badgeEl) {
       badgeEl.innerHTML = `
-        <span class="px-2.5 py-0.5 rounded font-bold text-xs bg-purple-100 text-purple-800 border border-purple-200">
-          🧩 Subunit under ${escapeHtml(parentName)}
+        <span class="px-2.5 py-0.5 rounded font-bold text-xs bg-indigo-100 text-indigo-800 border border-indigo-200">
+          ⚙️ Work Center in ${escapeHtml(parentName)}
         </span>
       `;
     }
   } else {
-    if (categorySelect && categorySelect.value === 'SUBUNIT') {
-      categorySelect.value = 'STANDALONE_UNIT';
-    }
     if (iconEl) iconEl.innerText = '⚙️';
     if (badgeEl) {
       badgeEl.innerHTML = `
         <span class="px-2.5 py-0.5 rounded font-bold text-xs bg-slate-100 text-slate-800 border border-slate-200">
-          ⚙️ Standalone Unit
+          ⚙️ Work Center
         </span>
       `;
     }
@@ -1604,16 +1606,16 @@ function renderGroupMembers(stageKey) {
     return;
   }
 
-  const memberUnits = stagesList
+  const workCenters = stagesList
     .filter(s => s.parent_stage_key === stageKey)
     .sort(compareStagesByOrder);
   section.classList.remove('hidden');
 
-  if (memberUnits.length === 0) {
+  if (workCenters.length === 0) {
     container.innerHTML = `
       <div class="p-4 text-center bg-slate-50 rounded-xl border border-dashed border-gray-300">
-        <p class="text-xs text-gray-500 font-medium">No Subunits currently assigned under "${escapeHtml(stageKey)}".</p>
-        <p class="text-[11px] text-gray-400 mt-0.5">Click "Add Subunit" above to create functional Subunits inside this Composite Unit.</p>
+        <p class="text-xs text-gray-500 font-medium">No Work Centers currently assigned under "${escapeHtml(stageKey)}".</p>
+        <p class="text-[11px] text-gray-400 mt-0.5">Click "Add Work Center" above to create functional Work Centers inside this Division.</p>
       </div>
     `;
     return;
@@ -1622,26 +1624,26 @@ function renderGroupMembers(stageKey) {
   const parentStage = stagesList.find(s => s.stage_key === stageKey);
   const parentReturnCtx = parentStage ? `parent:${parentStage.id}` : 'overview';
 
-  container.innerHTML = memberUnits.map((unit, idx) => {
-    const bomCount = unit.is_first_operational_unit ? 'Master BoM' : `${(unit.source_stages || []).length} source(s)`;
+  container.innerHTML = workCenters.map((unit, idx) => {
+    const bomCount = (unit.is_first_work_center || unit.is_first_operational_unit) ? 'Master BoM' : `${(unit.source_stages || []).length} source(s)`;
     const outCount = (unit.output_items || []).length || (unit.output_product_name ? 1 : 0);
     const propsCount = (unit.assigned_parameters || []).length;
     const isFirst = idx === 0;
-    const isLast = idx === memberUnits.length - 1;
+    const isLast = idx === workCenters.length - 1;
     const seqNum = unit.sequence_num || (idx + 1);
     const unitTip = escapeHtml(unit.description || unit.name);
     return `
       <div class="flex items-center justify-between p-3 bg-slate-50 hover:bg-slate-100 rounded-xl border border-gray-200 transition-colors" title="${unitTip}">
         <div class="flex items-center space-x-3">
-          <div class="flex flex-col space-y-0.5 bg-white p-0.5 rounded-md border border-gray-200 text-[10px]" title="Reorder Subunit">
+          <div class="flex flex-col space-y-0.5 bg-white p-0.5 rounded-md border border-gray-200 text-[10px]" title="Reorder Work Center">
             <button type="button" onclick="reorderStage(event, '${unit.id}', 'up')"
                     class="px-1 py-0.2 hover:bg-indigo-50 rounded transition-colors ${isFirst ? 'opacity-30 cursor-not-allowed text-gray-400' : 'text-gray-700 hover:text-indigo-600 font-bold'}"
-                    ${isFirst ? 'disabled' : ''} title="Move Subunit Up">▲</button>
+                    ${isFirst ? 'disabled' : ''} title="Move Work Center Up">▲</button>
             <button type="button" onclick="reorderStage(event, '${unit.id}', 'down')"
                     class="px-1 py-0.2 hover:bg-indigo-50 rounded transition-colors ${isLast ? 'opacity-30 cursor-not-allowed text-gray-400' : 'text-gray-700 hover:text-indigo-600 font-bold'}"
-                    ${isLast ? 'disabled' : ''} title="Move Subunit Down">▼</button>
+                    ${isLast ? 'disabled' : ''} title="Move Work Center Down">▼</button>
           </div>
-          <span class="w-7 h-7 rounded-full bg-gradient-to-br from-teal-600 to-indigo-600 text-white text-xs font-extrabold flex items-center justify-center shadow-xs shrink-0" title="Stage ${seqNum}">
+          <span class="w-7 h-7 rounded-full bg-gradient-to-br from-teal-600 to-indigo-600 text-white text-xs font-extrabold flex items-center justify-center shadow-xs shrink-0" title="Work Center ${seqNum}">
             ${seqNum}
           </span>
           <div>
@@ -1660,7 +1662,7 @@ function renderGroupMembers(stageKey) {
         </div>
         <div class="flex items-center space-x-2">
           <button type="button" onclick="showUnitCustomizationView('${unit.id}', '${escapeHtml(parentReturnCtx)}')" class="px-2.5 py-1 text-xs font-semibold text-indigo-700 bg-white hover:bg-indigo-50 border border-indigo-200 rounded-lg shadow-2xs">
-            Edit Subunit →
+            Edit Work Center →
           </button>
         </div>
       </div>
@@ -1669,16 +1671,16 @@ function renderGroupMembers(stageKey) {
 }
 
 async function handleAddUnitIntoCurrentGroup() {
-  const compositeKey = document.getElementById('stage-key-input')?.value.trim().toUpperCase();
-  const compositeId = document.getElementById('stage-orig-id')?.value.trim();
+  const divisionKey = document.getElementById('stage-key-input')?.value.trim().toUpperCase();
+  const divisionId = document.getElementById('stage-orig-id')?.value.trim();
   await openAddStagePage();
-  if (compositeId) {
-    currentCustomizationContext = `parent:${compositeId}`;
+  if (divisionId) {
+    currentCustomizationContext = `parent:${divisionId}`;
   }
-  handleUnitCategoryChange('SUBUNIT');
-  if (compositeKey) {
-    populateParentStageSelect(compositeKey);
-    handleParentGroupChange(compositeKey);
+  handleUnitCategoryChange('WORK_CENTER');
+  if (divisionKey) {
+    populateParentStageSelect(divisionKey);
+    handleParentGroupChange(divisionKey);
   }
 }
 
@@ -1690,12 +1692,9 @@ function onStageRoleChange(role) {
 }
 
 function handleUnitCategoryChange(category) {
-  let normCat = 'STANDALONE_UNIT';
-  if (category === 'COMPOSITE_UNIT' || category === 'GROUP' || category === 'PARENT') {
-    normCat = 'COMPOSITE_UNIT';
-  } else if (category === 'SUBUNIT' || category === 'SUB_UNIT' || category === 'CHILD' || category === 'CHILD_ONLY') {
-    normCat = 'SUBUNIT';
-  }
+  const upperCat = String(category || '').toUpperCase();
+  const isDivision = (upperCat === 'DIVISION' || upperCat === 'COMPOSITE_UNIT' || upperCat === 'GROUP' || upperCat === 'PARENT');
+  const normCat = isDivision ? 'DIVISION' : 'WORK_CENTER';
   const categorySelect = document.getElementById('unit-category-input');
   if (categorySelect && categorySelect.value !== normCat) {
     categorySelect.value = normCat;
@@ -1712,8 +1711,8 @@ function handleUnitCategoryChange(category) {
 
   const currentKey = document.getElementById('stage-key-input')?.value.trim().toUpperCase();
 
-  if (normCat === 'COMPOSITE_UNIT') {
-    // Composite Units coordinate Subunits: no widgets, no inputs, no outputs, no properties, no parent
+  if (isDivision) {
+    // Divisions coordinate Work Centers: no widgets, no inputs, no outputs, no parameters, no parent
     if (parentNotice) parentNotice.classList.remove('hidden');
     if (parentContainer) parentContainer.classList.add('hidden');
     if (roleCapRow) roleCapRow.classList.add('hidden');
@@ -1730,26 +1729,12 @@ function handleUnitCategoryChange(category) {
     if (badgeEl) {
       badgeEl.innerHTML = `
         <span class="px-2.5 py-0.5 rounded font-bold text-xs bg-amber-100 text-amber-900 border border-amber-300">
-          🏛️ Composite Unit
+          🏛️ Division
         </span>
       `;
     }
-  } else if (normCat === 'STANDALONE_UNIT') {
-    // STANDALONE_UNIT: independent unit — hide parent selection dropdown, show all widgets & specs
-    if (parentNotice) parentNotice.classList.add('hidden');
-    if (groupMembersSection) groupMembersSection.classList.add('hidden');
-    if (parentContainer) parentContainer.classList.add('hidden');
-    if (roleCapRow) roleCapRow.classList.remove('hidden');
-    if (inputsSection) inputsSection.classList.remove('hidden');
-    if (outputSection) outputSection.classList.remove('hidden');
-    if (widgetsSection) widgetsSection.classList.remove('hidden');
-    if (propertiesSection) propertiesSection.classList.remove('hidden');
-
-    const parentSelect = document.getElementById('stage-parent-input');
-    if (parentSelect) parentSelect.value = '';
-    handleParentGroupChange('');
   } else {
-    // SUBUNIT: belongs to a Composite Unit — show parent selection dropdown and all widgets & specs
+    // WORK_CENTER: can be top-level (no parent Division) or belong to a Division — show optional Parent Division & all specs
     if (parentNotice) parentNotice.classList.add('hidden');
     if (groupMembersSection) groupMembersSection.classList.add('hidden');
     if (parentContainer) parentContainer.classList.remove('hidden');
@@ -1768,19 +1753,19 @@ function handleUnitCategoryChange(category) {
 
 function populateUnitForm(stage) {
   const hasChildren = stagesList.some(ch => ch.parent_stage_key === stage.stage_key);
-  let category = stage.unit_category;
+  let category = String(stage.unit_category || '').toUpperCase();
   if (
+    stage.is_division ||
     stage.is_composite_unit ||
-    category in {'COMPOSITE_UNIT': 1, 'GROUP': 1, 'PARENT': 1} ||
+    category in {'DIVISION': 1, 'COMPOSITE_UNIT': 1, 'GROUP': 1, 'PARENT': 1} ||
+    stage.assembly_type === 'DIVISION' ||
     stage.assembly_type === 'COMPOSITE_UNIT' ||
     stage.assembly_type === 'GROUP_CONTAINER' ||
     hasChildren
   ) {
-    category = 'COMPOSITE_UNIT';
-  } else if (stage.is_subunit || category === 'SUBUNIT' || Boolean(stage.parent_stage_key)) {
-    category = 'SUBUNIT';
+    category = 'DIVISION';
   } else {
-    category = 'STANDALONE_UNIT';
+    category = 'WORK_CENTER';
   }
 
   document.getElementById('stage-orig-id').value = stage.id;
@@ -1793,7 +1778,7 @@ function populateUnitForm(stage) {
 
   // Set category UI state
   handleUnitCategoryChange(category);
-  if (category === 'SUBUNIT') {
+  if (category === 'WORK_CENTER') {
     populateParentStageSelect(stage.parent_stage_key || '');
     handleParentGroupChange(stage.parent_stage_key || '');
   }
@@ -1806,14 +1791,14 @@ function populateUnitForm(stage) {
     if (isReceive) rcvNotice.classList.remove('hidden');
     else rcvNotice.classList.add('hidden');
   }
-  if (outputSection && category !== 'COMPOSITE_UNIT') {
+  if (outputSection && category !== 'DIVISION') {
     if (isReceive) outputSection.classList.add('hidden');
     else outputSection.classList.remove('hidden');
   }
 
   // Output Products List
   currentStageOutputs = Array.isArray(stage.output_items) ? JSON.parse(JSON.stringify(stage.output_items)) : [];
-  if (currentStageOutputs.length === 0 && (stage.output_product_code || stage.output_product_name) && category !== 'COMPOSITE_UNIT') {
+  if (currentStageOutputs.length === 0 && (stage.output_product_code || stage.output_product_name) && category !== 'DIVISION') {
     currentStageOutputs = [{
       item_code: stage.output_product_code || '',
       name: stage.output_product_name || stage.output_product_code || '',
@@ -2549,7 +2534,7 @@ function renderStageSourcesChecklist(filterText = '') {
 
   listEl.innerHTML = candidates.map(s => {
     const checked = currentStageSources.includes(s.stage_key);
-    const parentLabel = s.parent_stage_key ? `<span class="text-[10px] text-gray-400">in ${escapeHtml(s.parent_stage_key)}</span>` : `<span class="text-[10px] text-blue-500">Standalone</span>`;
+    const parentLabel = s.parent_stage_key ? `<span class="text-[10px] text-gray-400">in ${escapeHtml(s.parent_stage_key)}</span>` : `<span class="text-[10px] text-blue-500">Top-Level</span>`;
     return `
       <label class="flex items-center justify-between px-3 py-2 bg-white hover:bg-indigo-50/50 cursor-pointer transition-colors">
         <div class="flex items-center space-x-2.5 min-w-0">
@@ -2679,21 +2664,20 @@ async function saveStageCustomization(event) {
   const origId = document.getElementById('stage-orig-id').value;
   const stageKey = document.getElementById('stage-key-input').value.trim().toUpperCase();
   const stageName = document.getElementById('stage-name-input').value.trim();
-  const unitCategory = document.getElementById('unit-category-input')?.value || 'STANDALONE_UNIT';
-  const isComposite = (unitCategory === 'COMPOSITE_UNIT' || unitCategory === 'GROUP' || unitCategory === 'PARENT');
-  const isStandalone = (unitCategory === 'STANDALONE_UNIT' || unitCategory === 'STANDALONE');
+  const unitCategory = document.getElementById('unit-category-input')?.value || 'WORK_CENTER';
+  const isDivision = (unitCategory === 'DIVISION' || unitCategory === 'COMPOSITE_UNIT' || unitCategory === 'GROUP' || unitCategory === 'PARENT');
   const seq = parseInt(document.getElementById('stage-sequence-input').value, 10) || 10;
-  const parentKey = (isComposite || isStandalone) ? '' : (document.getElementById('stage-parent-input')?.value?.trim() || '');
+  const parentKey = isDivision ? '' : (document.getElementById('stage-parent-input')?.value?.trim() || '');
   const desc = document.getElementById('stage-desc-input')?.value.trim() || '';
 
   if (!stageKey || !stageName) {
-    showToast('Unit Code and Name are required', 'error');
+    showToast('Code and Name are required', 'error');
     return;
   }
 
   const checkedProps = [];
   const mutableProps = [];
-  if (!isComposite) {
+  if (!isDivision) {
     document.querySelectorAll('input[name="stage_property_checkbox"]:checked').forEach(cb => {
       checkedProps.push(cb.value);
     });
@@ -2704,24 +2688,24 @@ async function saveStageCustomization(event) {
     });
   }
 
-  // Strict validation: Composite Unit cannot define sources, outputs, or property specs
-  if (isComposite) {
+  // Strict validation: Division cannot define sources, outputs, or parameter specs
+  if (isDivision) {
     const hasProps = document.querySelectorAll('input[name="stage_property_checkbox"]:checked').length > 0;
     if (currentStageSources.length > 0 || currentStageOutputs.length > 0 || hasProps) {
-      showToast('Composite Units coordinate Subunits and cannot define source units, outputs, or parameter tracking specifications.', 'error');
+      showToast('Divisions coordinate Work Centers and cannot define source units, outputs, or parameter tracking specifications.', 'error');
       return;
     }
   }
 
-  const firstOutput = (!isComposite && currentStageOutputs.length > 0) ? currentStageOutputs[0] : null;
-  const outputCompId = firstOutput ? firstOutput.item_code : (!isComposite ? (document.getElementById('stage-output-comp')?.value || '') : '');
+  const firstOutput = (!isDivision && currentStageOutputs.length > 0) ? currentStageOutputs[0] : null;
+  const outputCompId = firstOutput ? firstOutput.item_code : (!isDivision ? (document.getElementById('stage-output-comp')?.value || '') : '');
   let outputCompName = firstOutput ? firstOutput.name : '';
   if (!outputCompName && outputCompId) {
     const comp = masterBomList.find(c => c.component_id === outputCompId);
     outputCompName = comp ? comp.component_name : outputCompId;
   }
 
-  const widgetsConfig = isComposite ? {} : {
+  const widgetsConfig = isDivision ? {} : {
     tag_printer: {
       enabled: document.getElementById('widget-printer-enable')?.checked ?? true,
       label_size: document.getElementById('widget-printer-size')?.value || 'standard_sticker',
@@ -2744,9 +2728,9 @@ async function saveStageCustomization(event) {
     }
   };
 
-  const resolvedCategory = isComposite ? 'COMPOSITE_UNIT' : (parentKey ? 'SUBUNIT' : 'STANDALONE_UNIT');
-  const selectedRole = isComposite ? '' : (document.getElementById('stage-role-input')?.value || 'GENERAL');
-  const allowDropFaulty = isComposite ? false : Boolean(document.getElementById('stage-allow-drop-faulty')?.checked);
+  const resolvedCategory = isDivision ? 'DIVISION' : 'WORK_CENTER';
+  const selectedRole = isDivision ? '' : (document.getElementById('stage-role-input')?.value || 'GENERAL');
+  const allowDropFaulty = isDivision ? false : Boolean(document.getElementById('stage-allow-drop-faulty')?.checked);
   const payload = {
     pu_id: currentPuId,
     stage_key: stageKey,
@@ -2758,15 +2742,16 @@ async function saveStageCustomization(event) {
     stage_role: selectedRole,
     allow_drop_faulty: allowDropFaulty,
     assembly_type: resolvedCategory,
-    is_subassembly: resolvedCategory === 'SUBUNIT',
-    parent_stage_key: isComposite ? '' : parentKey,
+    is_subassembly: !isDivision && Boolean(parentKey),
+    parent_stage_key: isDivision ? '' : parentKey,
+    parent_division_key: isDivision ? '' : parentKey,
     bom_inputs: [],
-    source_stages: (isComposite || currentEditingIsFirstUnit) ? [] : currentStageSources,
-    output_items: isComposite ? [] : currentStageOutputs,
-    output_product_code: isComposite ? '' : outputCompId,
-    output_product_name: isComposite ? '' : outputCompName,
-    assigned_parameters: isComposite ? [] : checkedProps,
-    mutable_parameters: isComposite ? [] : mutableProps,
+    source_stages: (isDivision || currentEditingIsFirstUnit) ? [] : currentStageSources,
+    output_items: isDivision ? [] : currentStageOutputs,
+    output_product_code: isDivision ? '' : outputCompId,
+    output_product_name: isDivision ? '' : outputCompName,
+    assigned_parameters: isDivision ? [] : checkedProps,
+    mutable_parameters: isDivision ? [] : mutableProps,
     enabled_widgets: widgetsConfig
   };
 
@@ -2775,15 +2760,15 @@ async function saveStageCustomization(event) {
     if (origId) {
       const updRes = await SettingsAPI.updateCustomizationStage(origId, payload);
       savedStageId = (updRes && updRes.data && updRes.data.id) || origId;
-      showToast(`Unit '${stageName}' updated successfully`, 'success');
+      showToast(`${isDivision ? 'Division' : 'Work Center'} '${stageName}' updated successfully`, 'success');
     } else {
       const crtRes = await SettingsAPI.createCustomizationStage(payload, currentPuId);
       savedStageId = crtRes && crtRes.data && crtRes.data.id;
-      showToast(`Unit '${stageName}' created successfully`, 'success');
+      showToast(`${isDivision ? 'Division' : 'Work Center'} '${stageName}' created successfully`, 'success');
     }
-    // If Admin chose a PDF file on a Standalone Unit or Subunit, upload it automatically
+    // If Admin chose a PDF file on a Work Center, upload it automatically
     const pdfInput = document.getElementById('widget-instructions-file');
-    const pendingPdf = !isComposite && pdfInput && pdfInput.files && pdfInput.files[0];
+    const pendingPdf = !isDivision && pdfInput && pdfInput.files && pdfInput.files[0];
     if (pendingPdf && savedStageId) {
       const titleVal = document.getElementById('widget-instructions-title')?.value.trim() || 'Workstation Instructions';
       const enableFlag = document.getElementById('widget-instructions-enable')?.checked ?? true;
@@ -2796,6 +2781,143 @@ async function saveStageCustomization(event) {
   } catch (err) {
     console.error('Failed to save stage:', err);
     showToast(err.message, 'error');
+  }
+}
+
+// =========================================================================
+// CSV BULK UPLOAD CONTROLLERS (Master BoM Components & Recorded Parameters)
+// =========================================================================
+
+function _escapeCsvHtml(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function openBomCsvModal() {
+  document.getElementById('settings-csv-mode').value = 'bom';
+  document.getElementById('settings-csv-modal-title').textContent = 'Upload Master BoM Components (CSV)';
+  document.getElementById('settings-csv-modal-subtitle').textContent = 'Import new components or update existing BoM definitions for this Production Unit.';
+  document.getElementById('settings-csv-columns-hint').innerHTML = `
+    <div><strong class="text-slate-800">Required:</strong> <code class="px-1 py-0.5 rounded bg-indigo-50 text-indigo-800 font-mono">component_id</code>, <code class="px-1 py-0.5 rounded bg-indigo-50 text-indigo-800 font-mono">component_name</code></div>
+    <div class="mt-1"><strong class="text-slate-800">Optional:</strong> <code class="font-mono">category</code>, <code class="font-mono">is_traceable</code> (true/false), <code class="font-mono">unit</code> (default PCS), <code class="font-mono">supplier</code>, <code class="font-mono">description</code>, <code class="font-mono">is_active</code> (true/false)</div>
+  `;
+  const fileEl = document.getElementById('settings-csv-file-input');
+  if (fileEl) fileEl.value = '';
+  document.getElementById('settings-csv-error-box')?.classList.add('hidden');
+  document.getElementById('modal-settings-csv-import')?.classList.remove('hidden');
+}
+
+function openParamsCsvModal() {
+  document.getElementById('settings-csv-mode').value = 'parameters';
+  document.getElementById('settings-csv-modal-title').textContent = 'Upload Recorded Parameters (CSV)';
+  document.getElementById('settings-csv-modal-subtitle').textContent = 'Import new parameters or update existing parameter definitions for this Production Unit.';
+  document.getElementById('settings-csv-columns-hint').innerHTML = `
+    <div><strong class="text-slate-800">Required:</strong> <code class="px-1 py-0.5 rounded bg-emerald-50 text-emerald-800 font-mono">property_key</code>, <code class="px-1 py-0.5 rounded bg-emerald-50 text-emerald-800 font-mono">property_name</code></div>
+    <div class="mt-1"><strong class="text-slate-800">Optional:</strong> <code class="font-mono">data_type</code> (TEXT|NUMERIC|BOOLEAN|SELECT), <code class="font-mono">unit</code>, <code class="font-mono">options</code> (pipe-separated for SELECT, e.g. OK|Damaged), <code class="font-mono">default_value</code>, <code class="font-mono">is_required</code>, <code class="font-mono">is_critical</code>, <code class="font-mono">description</code></div>
+  `;
+  const fileEl = document.getElementById('settings-csv-file-input');
+  if (fileEl) fileEl.value = '';
+  document.getElementById('settings-csv-error-box')?.classList.add('hidden');
+  document.getElementById('modal-settings-csv-import')?.classList.remove('hidden');
+}
+
+function closeSettingsCsvModal() {
+  document.getElementById('modal-settings-csv-import')?.classList.add('hidden');
+}
+
+function downloadSettingsCsvSample() {
+  const mode = document.getElementById('settings-csv-mode')?.value || 'bom';
+  let filename = 'master_bom_template.csv';
+  let content = '';
+  if (mode === 'bom') {
+    filename = 'master_bom_template.csv';
+    content = [
+      'component_id,component_name,category,is_traceable,unit,supplier,description,is_active',
+      'COMP-RAW-001,Precision Machined Housing,Mechanical,true,PCS,Acme CNC Ltd,Serialized anodized aluminum housing,true',
+      'COMP-CON-001,M3x8 Stainless Screw,Fastener,false,PCS,Nordic Fasteners,Batch-tracked mounting hardware,true'
+    ].join('\n');
+  } else {
+    filename = 'recorded_parameters_template.csv';
+    content = [
+      'property_key,property_name,data_type,unit,options,default_value,is_required,is_critical,description',
+      'po_number,PO Number,TEXT,,, ,true,false,Purchase Order reference number',
+      'fill_weight_mg,Fill Weight,NUMERIC,mg,, ,true,true,Measured fill weight in milligrams',
+      'physical_condition,Physical Condition,SELECT,,OK|Damaged,OK,true,true,Incoming visual inspection status',
+      'seal_verified,Seal Verified,BOOLEAN,,, ,true,true,Confirm tamper seal integrity'
+    ].join('\n').replace(/, ,/g, ',,');
+  }
+  const blob = new Blob([content + '\n'], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+async function submitSettingsCsvImport(event) {
+  event.preventDefault();
+  const mode = document.getElementById('settings-csv-mode')?.value || 'bom';
+  const fileInput = document.getElementById('settings-csv-file-input');
+  const file = fileInput && fileInput.files && fileInput.files[0];
+  const errBox = document.getElementById('settings-csv-error-box');
+  const errSummary = document.getElementById('settings-csv-error-summary');
+  const errTbody = document.getElementById('settings-csv-error-tbody');
+  const submitBtn = document.getElementById('btn-submit-settings-csv');
+
+  if (!file) {
+    showToast('Please select a CSV file to upload.', 'error');
+    return;
+  }
+
+  if (errBox) errBox.classList.add('hidden');
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = '<span>⏳</span><span>Validating &amp; Uploading...</span>';
+  }
+
+  try {
+    const res = mode === 'bom'
+      ? await SettingsAPI.importMasterBomCsv(file, currentPuId)
+      : await SettingsAPI.importComponentPropertiesCsv(file, currentPuId);
+
+    const msg = (res && res.data && res.data.message) || 'CSV imported successfully.';
+    showToast(msg, 'success');
+    closeSettingsCsvModal();
+
+    if (mode === 'bom') {
+      await loadMasterBomComponents(bomSearchQuery);
+      setBomSectionExpanded('traceable', true);
+      setBomSectionExpanded('nontraceable', true);
+    } else {
+      await loadComponentProperties();
+      setParametersSectionExpanded(true);
+    }
+  } catch (err) {
+    const errs = Array.isArray(err.errors) ? err.errors : [];
+    if (errBox && errSummary && errTbody) {
+      errSummary.textContent = err.message || 'CSV validation failed.';
+      errTbody.innerHTML = (errs.length > 0 ? errs : [{ row: 1, field: 'file', error: err.message }]).map(e => `
+        <tr>
+          <td class="py-1.5 px-2.5 font-mono font-bold">${_escapeCsvHtml(e.row || '-')}</td>
+          <td class="py-1.5 px-2.5 font-mono">${_escapeCsvHtml(e.component_id || e.property_key || '-')}</td>
+          <td class="py-1.5 px-2.5 font-mono text-rose-700">${_escapeCsvHtml(e.field || '-')}</td>
+          <td class="py-1.5 px-2.5">${_escapeCsvHtml(e.error || 'Invalid value')}</td>
+        </tr>
+      `).join('');
+      errBox.classList.remove('hidden');
+    }
+    showToast(err.message || 'CSV upload failed.', 'error');
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = '<span>📤</span><span>Validate &amp; Upload CSV</span>';
+    }
   }
 }
 

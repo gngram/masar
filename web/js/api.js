@@ -83,6 +83,8 @@ async function apiFetch(endpoint, options = {}) {
       const errMsg = data.error || data.message || `HTTP error ${response.status}`;
       const err = new Error(errMsg);
       err.status = response.status;
+      err.data = data;
+      err.errors = Array.isArray(data.errors) ? data.errors : [];
       throw err;
     }
     return data;
@@ -202,20 +204,47 @@ const SettingsAPI = {
   deleteMasterBomComponent: (componentId) => apiFetch(`/settings/bom-components/${encodeURIComponent(componentId)}`, {
     method: 'DELETE'
   }),
+  importMasterBomCsv: (file, puId = '') => {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (puId) fd.append('pu_id', puId);
+    return apiFetch('/settings/bom-components/import-csv', {
+      method: 'POST',
+      body: fd
+    });
+  },
 
-  // Master Component Properties Superset
-  listComponentProperties: () => apiFetch('/settings/component-properties'),
-  createComponentProperty: (prop) => apiFetch('/settings/component-properties', {
+  // Master Component Properties Superset (scoped per Production Unit when puId is provided)
+  listComponentProperties: (puId = '') => {
+    const qs = puId ? `?pu_id=${encodeURIComponent(puId)}` : '';
+    return apiFetch(`/settings/component-properties${qs}`);
+  },
+  createComponentProperty: (prop, puId = '') => apiFetch('/settings/component-properties', {
     method: 'POST',
-    body: prop
+    body: puId ? { ...prop, pu_id: puId } : prop
   }),
-  updateComponentProperty: (propertyKey, prop) => apiFetch(`/settings/component-properties/${encodeURIComponent(propertyKey)}`, {
-    method: 'PUT',
-    body: prop
-  }),
-  deleteComponentProperty: (propertyKey) => apiFetch(`/settings/component-properties/${encodeURIComponent(propertyKey)}`, {
-    method: 'DELETE'
-  }),
+  updateComponentProperty: (propertyKey, prop, puId = '') => {
+    const qs = puId ? `?pu_id=${encodeURIComponent(puId)}` : '';
+    return apiFetch(`/settings/component-properties/${encodeURIComponent(propertyKey)}${qs}`, {
+      method: 'PUT',
+      body: puId ? { ...prop, pu_id: puId } : prop
+    });
+  },
+  deleteComponentProperty: (propertyKey, puId = '') => {
+    const qs = puId ? `?pu_id=${encodeURIComponent(puId)}` : '';
+    return apiFetch(`/settings/component-properties/${encodeURIComponent(propertyKey)}${qs}`, {
+      method: 'DELETE'
+    });
+  },
+  importComponentPropertiesCsv: (file, puId = '') => {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (puId) fd.append('pu_id', puId);
+    return apiFetch('/settings/component-properties/import-csv', {
+      method: 'POST',
+      body: fd
+    });
+  },
 
   // Stage & Workflow Customization
   listCustomizationStages: (puId) => apiFetch(puId ? `/settings/stages?pu_id=${encodeURIComponent(puId)}` : '/settings/stages'),
@@ -416,17 +445,29 @@ const AuthAPI = {
     method: 'DELETE'
   }),
 
-  // Composite Unit Subunits (with backward-compatible sub-assemblies aliases)
-  listSubunits: (puId) => apiFetch(`/auth/production-units/${puId}/subunits`),
-  createSubunit: (puId, subunit) => apiFetch(`/auth/production-units/${puId}/subunits`, {
+  // Division Work Centers (with backward-compatible subunits/sub-assemblies aliases)
+  listWorkCenters: (puId) => apiFetch(`/auth/production-units/${puId}/work-centers`),
+  createWorkCenter: (puId, workCenter) => apiFetch(`/auth/production-units/${puId}/work-centers`, {
+    method: 'POST',
+    body: workCenter
+  }),
+  updateWorkCenter: (puId, stageKey, workCenter) => apiFetch(`/auth/production-units/${puId}/work-centers/${encodeURIComponent(stageKey)}`, {
+    method: 'PUT',
+    body: workCenter
+  }),
+  deleteWorkCenter: (puId, stageKey) => apiFetch(`/auth/production-units/${puId}/work-centers/${encodeURIComponent(stageKey)}`, {
+    method: 'DELETE'
+  }),
+  listSubunits: (puId) => apiFetch(`/auth/production-units/${puId}/work-centers`),
+  createSubunit: (puId, subunit) => apiFetch(`/auth/production-units/${puId}/work-centers`, {
     method: 'POST',
     body: subunit
   }),
-  updateSubunit: (puId, stageKey, subunit) => apiFetch(`/auth/production-units/${puId}/subunits/${encodeURIComponent(stageKey)}`, {
+  updateSubunit: (puId, stageKey, subunit) => apiFetch(`/auth/production-units/${puId}/work-centers/${encodeURIComponent(stageKey)}`, {
     method: 'PUT',
     body: subunit
   }),
-  deleteSubunit: (puId, stageKey) => apiFetch(`/auth/production-units/${puId}/subunits/${encodeURIComponent(stageKey)}`, {
+  deleteSubunit: (puId, stageKey) => apiFetch(`/auth/production-units/${puId}/work-centers/${encodeURIComponent(stageKey)}`, {
     method: 'DELETE'
   }),
   listSubAssemblies: (puId) => apiFetch(`/auth/production-units/${puId}/sub-assemblies`),
@@ -468,6 +509,19 @@ const AuthAPI = {
   // Workstation Instructions PDF Slides Metadata
   getStageInstructionsSlides: (puId, stageKey) => apiFetch(
     `/auth/production-units/${encodeURIComponent(puId)}/stages/${encodeURIComponent(stageKey)}/instructions-pdf/slides`
-  )
+  ),
+
+  // Received BoM Lot CSV Import (verified strictly against stored Master BoM)
+  importStageBomLotCsv: (puId, stageKey, file) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return apiFetch(
+      `/auth/production-units/${encodeURIComponent(puId)}/stages/${encodeURIComponent(stageKey)}/import-bom-lot-csv`,
+      {
+        method: 'POST',
+        body: fd
+      }
+    );
+  }
 };
 

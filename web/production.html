@@ -78,7 +78,7 @@
             <div id="prod-total-available" class="text-2xl font-extrabold text-indigo-700 mt-1">--</div>
             <div class="text-[11px] text-gray-500 mt-1">Across all units</div>
           </div>
-          <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm cursor-help" title="Operational units and subunits configured in this Production Unit">
+          <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm cursor-help" title="Work Centers configured in this Production Unit">
             <span class="text-[10px] uppercase font-bold text-slate-500 tracking-wider">Operational Units</span>
             <div id="prod-total-stages" class="text-2xl font-extrabold text-gray-900 mt-1">--</div>
             <div class="text-[11px] text-gray-500 mt-1">Configured stages</div>
@@ -117,17 +117,17 @@
           </div>
         </div>
 
-        <!-- 2. Operational Units Status (Expandable Card with Flat Unit/Subunit Table) -->
+        <!-- 2. Work Centers Status (Expandable Card with Flat Work Center Table) -->
         <div class="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
           <button type="button"
                   onclick="toggleOperationalStatusCard()"
                   class="w-full p-3.5 bg-gradient-to-r from-slate-50 to-indigo-50/60 hover:from-indigo-50/60 hover:to-indigo-100/50 border-b border-gray-200 flex flex-wrap justify-between items-center gap-2 text-xs text-left transition-colors cursor-pointer select-none">
             <div class="flex items-center space-x-2.5">
               <span id="caret-op-status-card" class="text-xs font-bold text-indigo-700 inline-block w-4 text-center">▶</span>
-              <span class="font-bold text-gray-900 cursor-help" title="Click to expand or collapse Operational Units Status">
-                Operational Units Status
+              <span class="font-bold text-gray-900 cursor-help" title="Click to expand or collapse Work Centers Status">
+                Work Centers Status
               </span>
-              <span id="prod-unit-count" class="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">-- units</span>
+              <span id="prod-unit-count" class="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">-- work centers</span>
             </div>
             <span id="hint-op-status-card" class="text-[11px] font-medium text-indigo-700/80">Click to expand</span>
           </button>
@@ -136,15 +136,15 @@
               <thead>
                 <tr class="bg-gray-100/70 border-b border-gray-200 text-gray-600 font-semibold uppercase text-[10px] tracking-wider">
                   <th class="py-2.5 px-3 w-10">#</th>
-                  <th class="py-2.5 px-3">Unit / Subunit</th>
-                  <th class="py-2.5 px-3">Group</th>
+                  <th class="py-2.5 px-3">Work Center</th>
+                  <th class="py-2.5 px-3">Division</th>
                   <th class="py-2.5 px-3 text-center">Available Components</th>
                   <th class="py-2.5 px-3 text-center">In Progress / Reserved</th>
                   <th class="py-2.5 px-3 text-center">Faulty</th>
                 </tr>
               </thead>
               <tbody id="prod-availability-body" class="divide-y divide-gray-100">
-                <tr><td colspan="6" class="py-6 text-center text-gray-400">Loading operational units status...</td></tr>
+                <tr><td colspan="6" class="py-6 text-center text-gray-400">Loading work centers status...</td></tr>
               </tbody>
             </table>
           </div>
