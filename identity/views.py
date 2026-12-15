@@ -10,8 +10,15 @@ from rest_framework import status
 from identity.models import (
     ProductionUnit, TenantUser,
     UserRole, PipelineStage, WorkUnitCategory, StageRole,
-    StageFinishedProduct, ApiToken, AuditEvent, TrackingParameter,
+    StageFinishedProduct, ComponentPdfAttachment, ApiToken, AuditEvent, TrackingParameter,
     ProcuredComponent, MasterBomComponent, ContactInquiry
+)
+from identity.parameter_pdf import (
+    extract_pdf_refs_from_dicts,
+    link_pdf_attachments_to_product,
+    resolve_component_pdf_abspath,
+    save_component_parameter_pdf,
+    serialize_component_pdf_attachment,
 )
 
 
@@ -71,7 +78,29 @@ def _resolve_component_is_traceable(pu, product_code, payload=None, imm_fields=N
     return True
 
 
-def _extract_non_traceable_values(imm_fields, param_values, raw_qty=None):
+def _parse_qty(val, default=1.0):
+    try:
+        if val is None or val == '':
+            return default
+        if isinstance(val, dict) and 'value' in val:
+            val = val.get('value')
+        parsed = float(str(val).strip())
+        return parsed if parsed >= 0 else default
+    except (ValueError, TypeError):
+        return default
+
+
+def _format_qty(val):
+    try:
+        f = float(val)
+    except (ValueError, TypeError):
+        return '1'
+    if abs(f - round(f)) < 1e-9:
+        return str(int(round(f)))
+    return f"{f:.4f}".rstrip('0').rstrip('.')
+
+
+def _extract_non_traceable_values(imm_fields, param_values, raw_qty=None, extra_param_keys=None):
     imm = imm_fields if isinstance(imm_fields, dict) else {}
     pvals = param_values if isinstance(param_values, dict) else {}
 
@@ -116,9 +145,21 @@ def _extract_non_traceable_values(imm_fields, param_values, raw_qty=None):
         clean_imm['batch_lot'] = batch_lot
     if po_number:
         clean_imm['po_number'] = po_number
-    for sys_key in ('source_item_code', 'source_item_name', 'source_product_id', 'source_stage_key'):
-        if imm.get(sys_key):
+    for sys_key in ('source_item_code', 'source_item_name', 'source_product_id', 'source_stage_key', 'initial_quantity', 'consumptions'):
+        if imm.get(sys_key) not in (None, ''):
             clean_imm[sys_key] = imm[sys_key]
+
+    # On downstream stages (e.g. IQC / Store), preserve assigned stage parameters on the batch
+    if extra_param_keys:
+        disallowed = {'serial_number', 'internal_component_id', 'batch_lot', 'po_number', 'quantity'}
+        for raw_k in extra_param_keys:
+            k = str(raw_k or '').strip()
+            if not k or k.lower() in disallowed:
+                continue
+            val = _unpack(pvals.get(k)) or _unpack(imm.get(k))
+            if val:
+                clean_params[k] = val
+                clean_imm[k] = val
 
     return clean_imm, clean_params
 
@@ -1031,6 +1072,20 @@ def _workstation_forbidden_response(request, pu_id, stage_key):
     )
 
 
+def _user_can_view_pu(request, pu_id):
+    """Return True if the requester is authenticated to view resources belonging to `pu_id`."""
+    if getattr(request, 'auth_mode', None) == 'invalid-token':
+        return False
+    if getattr(request, 'auth_mode', None) == 'dev-bypass' and getattr(request, 'current_user', None) is None:
+        return True
+    if _is_admin_user(request, pu_id):
+        return True
+    user = getattr(request, 'current_user', None)
+    if not user or not user.is_active:
+        return False
+    return UserRole.objects.filter(user=user, production_unit_id=pu_id).exists()
+
+
 def _user_can_work_in_stage(request, pu_id, stage_key):
     """Strictly check whether the current user is allowed to perform work/write actions
     in `stage_key` of `pu_id`. Read-only viewing of finished products/status/BoM is allowed
@@ -1266,13 +1321,26 @@ class StageAvailableInputsView(APIView):
         is_first_wc = (stage.is_work_center and stage.stage_key == first_wc_key)
 
         if is_first_wc:
-            # First operational unit: Master BoM is the sole valid input source
+            # First operational unit: Master BoM procured components (exclude in-house outputs of downstream Work Centers)
+            downstream_output_codes = set()
+            for ds in PipelineStage.objects.filter(production_unit=pu).exclude(stage_key=stage.stage_key):
+                out_code = str(ds.output_product_code or '').strip().upper()
+                if out_code:
+                    downstream_output_codes.add(out_code)
+                for oi in (ds.output_items or []):
+                    if isinstance(oi, dict):
+                        oi_code = str(oi.get('item_code') or oi.get('code') or '').strip().upper()
+                        if oi_code:
+                            downstream_output_codes.add(oi_code)
+
             items = []
             master_qs = MasterBomComponent.objects.filter(
                 models.Q(production_unit=pu) | models.Q(production_unit__isnull=True),
                 is_active=True
             ).order_by('component_name', 'component_id')
             for mc in master_qs:
+                if str(mc.component_id or '').strip().upper() in downstream_output_codes:
+                    continue
                 if q and q not in (mc.component_name or '').lower() and q not in (mc.component_id or '').lower() and q not in (mc.category or '').lower():
                     continue
                 items.append({
@@ -1316,6 +1384,10 @@ class StageAvailableInputsView(APIView):
         for p in upstream_prods:
             imm = p.immutable_fields if isinstance(p.immutable_fields, dict) else {}
             pvals = p.parameter_values if isinstance(p.parameter_values, dict) else {}
+            is_traceable = bool(imm.get('is_traceable', True))
+            qty_str = str(imm.get('Quantity') or imm.get('quantity') or pvals.get('quantity') or '1')
+            if not is_traceable and _parse_qty(qty_str, default=0.0) <= 0:
+                continue
             icid = imm.get('internal_component_id') or pvals.get('internal_component_id') or ''
             if q:
                 haystack = f"{p.product_name} {p.product_code} {p.serial_number} {icid}".lower()
@@ -1338,8 +1410,9 @@ class StageAvailableInputsView(APIView):
                 "inspection_status": p.inspection_status,
                 "manufacturer": str(imm.get('Manufacturer') or imm.get('manufacturer') or pvals.get('manufacturer') or ''),
                 "storage_location": str(imm.get('Storage Location') or imm.get('storage_location') or pvals.get('storage_location') or ''),
-                "quantity": str(imm.get('Quantity') or imm.get('quantity') or pvals.get('quantity') or '1'),
-                "is_traceable": bool(imm.get('is_traceable', True)),
+                "quantity": qty_str,
+                "initial_quantity": str(imm.get('initial_quantity') or qty_str),
+                "is_traceable": is_traceable,
                 "immutable_fields": imm,
                 "parameter_values": pvals,
                 "created_by": p.created_by,
@@ -1668,59 +1741,23 @@ class StageFinishedProductsView(APIView):
             imm_fields = dict(request.data.get('immutable_fields') or {})
             param_values = dict(request.data.get('parameter_values') or {})
             item_traceable = _resolve_component_is_traceable(pu, prod_code, request.data, imm_fields)
-
-            if not item_traceable:
-                imm_fields, param_values = _extract_non_traceable_values(
-                    imm_fields,
-                    param_values,
-                    raw_qty=request.data.get('quantity'),
-                )
-                icid = None
-                sn = _generate_non_traceable_batch_key(prod_code, param_values.get('batch_lot', ''))
-            else:
-                if needs_internal_id:
-                    supplied_icid = str(
-                        imm_fields.get('internal_component_id')
-                        or param_values.get('internal_component_id')
-                        or request.data.get('internal_component_id')
-                        or ''
-                    ).strip()
-                    if not supplied_icid:
-                        icid = _generate_unique_internal_component_id(pu, stage, stage_key)
-                    elif not supplied_icid.upper().startswith(widget_prefix):
-                        icid = f"{widget_prefix}{supplied_icid}"
-                    else:
-                        icid = supplied_icid
-                    imm_fields['internal_component_id'] = icid
-                    param_values['internal_component_id'] = icid
-                else:
-                    icid = None
-
-                raw_sn = str(request.data.get('serial_number') or '').strip()
-                if raw_sn:
-                    sn = raw_sn
-                elif icid:
-                    sn = icid
-                elif autotag_enabled:
-                    sn = _generate_unique_internal_component_id(pu, stage, stage_key)
-                else:
-                    sn = f"SN-{uuid.uuid4().hex[:8].upper()}"
-
-                # Prevent UNIQUE constraint collision when carrying forward a serial from a previous stage
-                if StageFinishedProduct.objects.filter(serial_number=sn).exists():
-                    if raw_sn and not imm_fields.get('source_serial_number'):
-                        imm_fields['source_serial_number'] = raw_sn
-                    base_candidate = f"{sn}-{stage_key}"
-                    if not StageFinishedProduct.objects.filter(serial_number=base_candidate).exists():
-                        sn = base_candidate
-                    else:
-                        sn = _generate_unique_internal_component_id(pu, stage, stage_key) if autotag_enabled else f"{base_candidate}-{uuid.uuid4().hex[:4].upper()}"
+            first_wc_key = _get_first_work_center_key(pu)
+            is_downstream_stage = bool(first_wc_key and stage_key != first_wc_key)
 
             actor_id, _ = _get_request_actor(request)
             is_dev_bypass = bool(getattr(request, 'auth_mode', None) == 'dev-bypass' and getattr(request, 'current_user', None) is None)
 
             # Collect all upstream StageFinishedProduct IDs being consumed into this finished component
             raw_bom = list(request.data.get('bom_components') or [])
+            bom_requested_qty = {}
+            for bc in raw_bom:
+                if isinstance(bc, dict) and bc.get('source_product_id'):
+                    sid = str(bc['source_product_id']).strip()
+                    if bc.get('consume_quantity') not in (None, ''):
+                        bom_requested_qty[sid] = _parse_qty(bc.get('consume_quantity'), default=1.0)
+                    elif bc.get('quantity_used') not in (None, ''):
+                        bom_requested_qty[sid] = _parse_qty(bc.get('quantity_used'), default=1.0)
+
             consume_ids = []
             for rid in (request.data.get('reserved_product_ids') or []):
                 s_rid = str(rid).strip()
@@ -1768,6 +1805,145 @@ class StageFinishedProductsView(APIView):
                         )
                     upstream_to_consume.append(up)
 
+            # Validate bulk consumable quantities before mutating anything
+            bulk_consumption_plan = {}
+            for up in upstream_to_consume:
+                up_id_str = str(up.id)
+                up_imm = up.immutable_fields if isinstance(up.immutable_fields, dict) else {}
+                up_pvals = up.parameter_values if isinstance(up.parameter_values, dict) else {}
+                up_is_traceable = bool(up_imm.get('is_traceable', True))
+                if not up_is_traceable:
+                    avail_qty = _parse_qty(up_imm.get('Quantity') or up_imm.get('quantity') or up_pvals.get('quantity'), default=1.0)
+                    # Pass-through bulk lot move (e.g. PEN-01.01 -> PEN-01.02 -> PEN-01.03): move full/requested lot qty
+                    is_bulk_passthrough = (
+                        not item_traceable
+                        and len(upstream_to_consume) == 1
+                        and up_id_str not in bom_requested_qty
+                    )
+                    if is_bulk_passthrough:
+                        req_use = _parse_qty(request.data.get('quantity') or imm_fields.get('quantity') or param_values.get('quantity'), default=avail_qty)
+                    else:
+                        req_use = bom_requested_qty.get(up_id_str, 1.0)
+                    if req_use <= 0:
+                        req_use = 1.0
+                    if req_use > avail_qty + 1e-9:
+                        return JsonResponse(
+                            {"error": f"Requested quantity ({_format_qty(req_use)}) for bulk lot '{up.product_name}' ({up.serial_number}) exceeds available quantity ({_format_qty(avail_qty)})."},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+                    bulk_consumption_plan[up_id_str] = (avail_qty, req_use)
+
+            # Evaluate current-stage submitted parameters for faultiness BEFORE merging upstream historical parameters
+            current_stage_imm = dict(imm_fields)
+            current_stage_params = dict(param_values)
+
+            if not item_traceable:
+                extra_keys = stage_params if (is_downstream_stage or upstream_to_consume) else None
+                imm_fields, param_values = _extract_non_traceable_values(
+                    imm_fields,
+                    param_values,
+                    raw_qty=request.data.get('quantity'),
+                    extra_param_keys=extra_keys,
+                )
+                current_stage_imm = dict(imm_fields)
+                current_stage_params = dict(param_values)
+                icid = None
+                sn = _generate_non_traceable_batch_key(prod_code, param_values.get('batch_lot', ''))
+            else:
+                if needs_internal_id:
+                    supplied_icid = str(
+                        imm_fields.get('internal_component_id')
+                        or param_values.get('internal_component_id')
+                        or request.data.get('internal_component_id')
+                        or ''
+                    ).strip()
+                    if not supplied_icid:
+                        icid = _generate_unique_internal_component_id(pu, stage, stage_key)
+                    elif not supplied_icid.upper().startswith(widget_prefix):
+                        icid = f"{widget_prefix}{supplied_icid}"
+                    else:
+                        icid = supplied_icid
+                    imm_fields['internal_component_id'] = icid
+                    param_values['internal_component_id'] = icid
+                else:
+                    icid = None
+
+                raw_sn = str(request.data.get('serial_number') or '').strip()
+                # Preserve physical serial number automatically on single-item pass-through transitions
+                passthrough_sn = ''
+                if (
+                    not raw_sn
+                    and len(upstream_to_consume) == 1
+                    and str(upstream_to_consume[0].product_code or '').strip().upper() == str(prod_code or '').strip().upper()
+                    and bool((upstream_to_consume[0].immutable_fields or {}).get('is_traceable', True))
+                ):
+                    passthrough_sn = str(upstream_to_consume[0].serial_number or '').strip()
+
+                if raw_sn:
+                    sn = raw_sn
+                elif passthrough_sn and not needs_internal_id:
+                    sn = passthrough_sn
+                elif icid:
+                    sn = icid
+                elif autotag_enabled:
+                    sn = _generate_unique_internal_component_id(pu, stage, stage_key)
+                else:
+                    sn = f"SN-{uuid.uuid4().hex[:8].upper()}"
+
+                # Scope uniqueness to (production_unit, stage_key, serial_number) so physical pass-through
+                # serial numbers remain unchanged across sequential stages (e.g. PEN-01.01 -> PEN-01.02 -> PEN-01.03).
+                if StageFinishedProduct.objects.filter(production_unit=pu, stage_key=stage_key, serial_number=sn).exists():
+                    if raw_sn and not imm_fields.get('source_serial_number'):
+                        imm_fields['source_serial_number'] = raw_sn
+                    base_candidate = f"{sn}-{stage_key}"
+                    if not StageFinishedProduct.objects.filter(production_unit=pu, stage_key=stage_key, serial_number=base_candidate).exists():
+                        sn = base_candidate
+                    else:
+                        sn = _generate_unique_internal_component_id(pu, stage, stage_key) if autotag_enabled else f"{base_candidate}-{uuid.uuid4().hex[:4].upper()}"
+
+                # Aggregate upstream stage parameter history onto downstream & final product records
+                if upstream_to_consume:
+                    skip_carry_keys = {'internal_component_id', 'serial_number', 'quantity', 'po_number', 'batch_lot'}
+                    carried_params = {}
+                    for up in upstream_to_consume:
+                        up_pvals = up.parameter_values if isinstance(up.parameter_values, dict) else {}
+                        for pk, pv in up_pvals.items():
+                            if pk in skip_carry_keys or pv in (None, ''):
+                                continue
+                            if isinstance(pv, dict) and 'value' in pv:
+                                entry = dict(pv)
+                                if not entry.get('source_serial'):
+                                    entry['source_serial'] = up.serial_number
+                            else:
+                                entry = {
+                                    'value': str(pv),
+                                    'stage_key': up.stage_key,
+                                    'source_serial': up.serial_number,
+                                    'recorded_by': up.created_by or 'Operator',
+                                    'recorded_at': up.created_at.isoformat() if up.created_at else '',
+                                }
+                            target_key = pk
+                            if target_key in carried_params and carried_params[target_key].get('value') != entry.get('value'):
+                                stage_candidate = f"{up.stage_key}.{pk}"
+                                if (
+                                    stage_candidate not in carried_params
+                                    and carried_params[target_key].get('stage_key') != up.stage_key
+                                ):
+                                    target_key = stage_candidate
+                                else:
+                                    sn_part = (entry.get('source_serial') or up.serial_number or str(up.id)[:8]).strip()
+                                    sn_candidate = f"{up.stage_key}.{sn_part}.{pk}"
+                                    suffix = 2
+                                    target_key = sn_candidate
+                                    while target_key in carried_params and carried_params[target_key].get('value') != entry.get('value'):
+                                        target_key = f"{sn_candidate}.{suffix}"
+                                        suffix += 1
+                            carried_params[target_key] = entry
+                    # Current stage's own parameters always take precedence over carried-forward values
+                    merged_params = dict(carried_params)
+                    merged_params.update(param_values)
+                    param_values = merged_params
+
             # Build canonical attached BoM list (merging any non-consumed Master BoM entries + consumed upstream items)
             attached_bom = []
             seen_source_ids = set()
@@ -1775,6 +1951,10 @@ class StageFinishedProductsView(APIView):
                 up_id_str = str(up.id)
                 seen_source_ids.add(up_id_str)
                 up_imm = up.immutable_fields if isinstance(up.immutable_fields, dict) else {}
+                if up_id_str in bulk_consumption_plan:
+                    used_qty_str = _format_qty(bulk_consumption_plan[up_id_str][1])
+                else:
+                    used_qty_str = str(up_imm.get('Quantity') or up_imm.get('quantity') or '1')
                 attached_bom.append({
                     "source_product_id": up_id_str,
                     "item_code": up.product_code,
@@ -1785,7 +1965,7 @@ class StageFinishedProductsView(APIView):
                     "internal_component_id": up_imm.get('internal_component_id', ''),
                     "source_stage_key": up.stage_key,
                     "source_type": "PREVIOUS_STAGE",
-                    "quantity": str(up_imm.get('Quantity') or up_imm.get('quantity') or '1'),
+                    "quantity": used_qty_str,
                 })
             for bc in raw_bom:
                 if not isinstance(bc, dict):
@@ -1809,8 +1989,8 @@ class StageFinishedProductsView(APIView):
             req_insp_status = request.data.get('inspection_status', 'OK')
             req_defect_reason = request.data.get('defect_reason', '')
 
-            if item_traceable:
-                derived_faulty, derived_reason = _derive_faulty_from_fields(imm_fields, param_values)
+            if item_traceable or is_downstream_stage:
+                derived_faulty, derived_reason = _derive_faulty_from_fields(current_stage_imm, current_stage_params)
                 if derived_faulty:
                     req_insp_status = 'FAULTY'
                     if req_status in ('AVAILABLE', '', None):
@@ -1833,10 +2013,60 @@ class StageFinishedProductsView(APIView):
                 parameter_values=param_values,
                 created_by=user_name
             )
+            link_pdf_attachments_to_product(pu, p, imm_fields, param_values)
 
-            # Mark all used upstream components as CONSUMED so they are removed from all active lists
+            # Mark traceable upstream components as CONSUMED, and partially deduct untraced bulk lots
             now_ts = timezone.now()
+            fully_consumed_count = 0
             for up in upstream_to_consume:
+                up_id_str = str(up.id)
+                if up_id_str in bulk_consumption_plan:
+                    avail_qty, used_qty = bulk_consumption_plan[up_id_str]
+                    remaining_qty = max(0.0, avail_qty - used_qty)
+                    up_imm = dict(up.immutable_fields or {})
+                    up_pvals = dict(up.parameter_values or {})
+                    if not up_imm.get('initial_quantity'):
+                        up_imm['initial_quantity'] = _format_qty(avail_qty)
+                    consumptions = list(up_imm.get('consumptions') or [])
+                    consumptions.append({
+                        'product_id': str(p.id),
+                        'serial_number': p.serial_number,
+                        'stage_key': stage_key,
+                        'quantity_used': _format_qty(used_qty),
+                        'consumed_at': now_ts.isoformat(),
+                        'consumed_by': user_name,
+                    })
+                    up_imm['consumptions'] = consumptions
+                    rem_str = _format_qty(remaining_qty)
+                    up_imm['quantity'] = rem_str
+                    up_imm['Quantity'] = rem_str
+                    up_pvals['quantity'] = rem_str
+                    up.immutable_fields = up_imm
+                    up.parameter_values = up_pvals
+                    up.reserved_by = ''
+                    up.reserved_by_name = ''
+                    up.reserved_for_stage = ''
+                    up.reserved_at = None
+                    if remaining_qty > 1e-9:
+                        up.status = 'AVAILABLE'
+                        up.save(update_fields=[
+                            'status', 'immutable_fields', 'parameter_values',
+                            'reserved_by', 'reserved_by_name', 'reserved_for_stage', 'reserved_at',
+                        ])
+                        continue
+                    # Exhausted bulk lot -> mark CONSUMED
+                    up.status = 'CONSUMED'
+                    up.consumed_by_product_id = p.id
+                    up.consumed_in_stage = stage_key
+                    up.consumed_at = now_ts
+                    up.save(update_fields=[
+                        'status', 'immutable_fields', 'parameter_values',
+                        'consumed_by_product_id', 'consumed_in_stage', 'consumed_at',
+                        'reserved_by', 'reserved_by_name', 'reserved_for_stage', 'reserved_at',
+                    ])
+                    fully_consumed_count += 1
+                    continue
+
                 up.status = 'CONSUMED'
                 up.consumed_by_product_id = p.id
                 up.consumed_in_stage = stage_key
@@ -1849,6 +2079,7 @@ class StageFinishedProductsView(APIView):
                     'status', 'consumed_by_product_id', 'consumed_in_stage', 'consumed_at',
                     'reserved_by', 'reserved_by_name', 'reserved_for_stage', 'reserved_at',
                 ])
+                fully_consumed_count += 1
 
             _log_audit(
                 user_name,
@@ -1871,6 +2102,7 @@ class StageFinishedProductsView(APIView):
             "is_traceable": item_traceable,
             "internal_component_id": imm_fields.get('internal_component_id', ''),
             "consumed_count": len(upstream_to_consume),
+            "fully_consumed_count": fully_consumed_count,
             "bom_count": len(attached_bom),
         }, status=status.HTTP_201_CREATED)
 
@@ -1883,9 +2115,9 @@ class FinishedProductDetailView(APIView):
                 p_uuid = uuid.UUID(str(product_id))
                 p = query.filter(id=p_uuid).first()
             except (ValueError, TypeError):
-                p = query.filter(serial_number=str(product_id)).first()
+                p = query.filter(serial_number=str(product_id)).order_by('-created_at').first()
         if not p and 'serial_number' in request.query_params:
-            p = query.filter(serial_number=request.query_params['serial_number']).first()
+            p = query.filter(serial_number=request.query_params['serial_number']).order_by('-created_at').first()
         if not p:
             return JsonResponse({"error": "Product not found"}, status=status.HTTP_404_NOT_FOUND)
 
@@ -1933,6 +2165,7 @@ class FinishedProductDetailView(APIView):
                 stage_key=stage_key or p.stage_key,
             ).first()
             mutable_keys = set(stage_obj.mutable_parameters or []) if stage_obj else set()
+            assigned_keys = {str(ak).strip().lower() for ak in (stage_obj.assigned_parameters or [])} if stage_obj else set()
             existing_imm = dict(p.immutable_fields or {})
             for k, v in request.data['properties'].items():
                 norm_k = k.strip().lower().replace(' ', '_')
@@ -1944,9 +2177,10 @@ class FinishedProductDetailView(APIView):
                 if mutable_keys and k not in mutable_keys and norm_k not in mutable_keys and k in existing_imm and existing_imm.get(k) not in ('', None):
                     continue
                 existing_imm[k] = v
-                if not is_non_traceable and norm_k in ('physical_condition', 'test_status', 'inventory_status'):
+                if not is_non_traceable and (norm_k in ('physical_condition', 'test_status', 'inventory_status') or k.lower() in assigned_keys or norm_k in assigned_keys):
                     pvals = dict(p.parameter_values or {})
-                    pvals[norm_k] = v
+                    target_pkey = k if k.lower() in assigned_keys else norm_k
+                    pvals[target_pkey] = v
                     p.parameter_values = pvals
             if is_non_traceable:
                 merged_pv = dict(p.parameter_values or {})
@@ -1975,6 +2209,9 @@ class FinishedProductDetailView(APIView):
                 if not p.defect_reason:
                     p.defect_reason = derived_reason
         p.save()
+        pu_obj = ProductionUnit.objects.filter(id=pu_id).first()
+        if pu_obj:
+            link_pdf_attachments_to_product(pu_obj, p, p.immutable_fields, p.parameter_values)
         return JsonResponse({"id": str(p.id), "message": "Updated product"})
 
 class FinishedProductBoMView(APIView):
@@ -1987,6 +2224,51 @@ class FinishedProductBoMView(APIView):
             s.stage_key: s.name
             for s in PipelineStage.objects.filter(production_unit_id=pu_id)
         }
+
+        def _collect_all_pdfs(prod_obj, nodes, stage_map):
+            all_pdfs = []
+            seen_ids = set()
+
+            def _add_from_list(pdf_list, src_code, src_name, src_serial, src_stage_key):
+                for att in (pdf_list or []):
+                    aid = att.get('id')
+                    if not aid or aid in seen_ids:
+                        continue
+                    seen_ids.add(aid)
+                    all_pdfs.append({
+                        "param_key": att.get('param_key', ''),
+                        "id": aid,
+                        "filename": att.get('filename', 'document.pdf'),
+                        "ref": att.get('ref') or f"pdf:{aid}:{att.get('filename', 'document.pdf')}",
+                        "source_product_code": src_code,
+                        "source_product_name": src_name,
+                        "source_serial": src_serial,
+                        "source_stage_key": src_stage_key,
+                        "source_stage_name": stage_map.get(src_stage_key, src_stage_key or ''),
+                    })
+
+            _add_from_list(
+                extract_pdf_refs_from_dicts(prod_obj.immutable_fields, prod_obj.parameter_values),
+                prod_obj.product_code,
+                prod_obj.product_name,
+                prod_obj.serial_number,
+                prod_obj.stage_key,
+            )
+
+            def _walk(node_list):
+                for n in (node_list or []):
+                    _add_from_list(
+                        n.get('pdf_attachments', []),
+                        n.get('item_code', ''),
+                        n.get('component_name') or n.get('name') or '',
+                        n.get('serial_number') or n.get('allocated_serial_number') or '',
+                        n.get('source_stage_key', ''),
+                    )
+                    if n.get('children'):
+                        _walk(n['children'])
+
+            _walk(nodes)
+            return all_pdfs
 
         def _expand_bom(prod_obj, visited):
             entries = []
@@ -2007,6 +2289,11 @@ class FinishedProductBoMView(APIView):
                     "source_stage_key": src_stage,
                     "source_stage_name": stage_name_map.get(src_stage, src_stage or 'Master BoM'),
                     "quantity": str(item.get('quantity') or '1'),
+                    "status": "",
+                    "inspection_status": "",
+                    "parameter_values": {},
+                    "immutable_fields": {},
+                    "pdf_attachments": [],
                     "children": [],
                 }
                 if src_id and src_id not in visited:
@@ -2017,6 +2304,15 @@ class FinishedProductBoMView(APIView):
                         ).first()
                         if child_prod:
                             visited.add(src_id)
+                            entry["status"] = child_prod.status
+                            entry["inspection_status"] = child_prod.inspection_status
+                            entry["created_by"] = child_prod.created_by
+                            entry["created_at"] = child_prod.created_at.isoformat() if child_prod.created_at else None
+                            entry["parameter_values"] = child_prod.parameter_values or {}
+                            entry["immutable_fields"] = child_prod.immutable_fields or {}
+                            entry["pdf_attachments"] = extract_pdf_refs_from_dicts(
+                                child_prod.immutable_fields, child_prod.parameter_values
+                            )
                             entry["children"] = _expand_bom(child_prod, visited)
                     except (ValueError, TypeError):
                         pass
@@ -2024,6 +2320,7 @@ class FinishedProductBoMView(APIView):
             return entries
 
         expanded_bom = _expand_bom(p, {str(p.id)})
+        all_pdf_attachments = _collect_all_pdfs(p, expanded_bom, stage_name_map)
         product_data = {
             "id": str(p.id),
             "stage_key": p.stage_key,
@@ -2033,8 +2330,11 @@ class FinishedProductBoMView(APIView):
             "serial_number": p.serial_number,
             "status": p.status,
             "inspection_status": p.inspection_status,
+            "defect_reason": p.defect_reason,
             "immutable_fields": p.immutable_fields or {},
             "parameter_values": p.parameter_values or {},
+            "pdf_attachments": extract_pdf_refs_from_dicts(p.immutable_fields, p.parameter_values),
+            "all_pdf_attachments": all_pdf_attachments,
             "created_by": p.created_by,
             "created_at": p.created_at.isoformat() if p.created_at else None,
         }
@@ -2042,6 +2342,7 @@ class FinishedProductBoMView(APIView):
             "product": product_data,
             "bom": expanded_bom,
             "bom_components": expanded_bom,
+            "all_pdf_attachments": all_pdf_attachments,
         })
 
 class CustomRolesView(APIView):
@@ -2517,7 +2818,7 @@ class DropFaultyProductView(APIView):
                 or _is_incoming_inspection_stage(req_stage_obj, effective_stage_key)
             ):
                 return JsonResponse(
-                    {"error": f"Dropping faulty components is only permitted in Incoming Inspection stages (not '{p.stage_key}')."},
+                    {"error": f"Dropping faulty components is only permitted in Incoming Inspection or QA Testing stages (not '{p.stage_key}')."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -2579,8 +2880,10 @@ class DropFaultyProductView(APIView):
                 },
             )
 
+        stage_role_str = (stage_obj.resolve_stage_role() if stage_obj else '')
+        drop_context = "QA testing" if stage_role_str == StageRole.TEST else "incoming inspection"
         return JsonResponse({
-            "message": f"Faulty component '{p.product_name}' ({p.serial_number}) dropped from incoming inspection.",
+            "message": f"Faulty component '{p.product_name}' ({p.serial_number}) dropped from {drop_context}.",
             "id": str(p.id),
             "serial_number": p.serial_number,
             "stage_key": p.stage_key,
@@ -3088,6 +3391,496 @@ class StageBomLotCsvImportView(APIView):
             },
             status=status.HTTP_201_CREATED if created_count > 0 else status.HTTP_200_OK,
         )
+
+
+class StageParameterPdfUploadView(APIView):
+    """POST /api/v1/auth/production-units/<pu_id>/stages/<stage_key>/parameter-pdfs
+
+    Allows an assigned workstation operator to upload a PDF document to attach to a
+    PDF-type Recorded Parameter on a component in this Work Center.
+    """
+    from rest_framework.parsers import MultiPartParser, FormParser
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request, pu_id, stage_key):
+        if not _user_can_work_in_stage(request, pu_id, stage_key):
+            return _workstation_forbidden_response(request, pu_id, stage_key)
+
+        pu = ProductionUnit.objects.filter(id=pu_id).first()
+        if not pu:
+            return JsonResponse({"success": False, "error": "Production Unit not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        stage = PipelineStage.objects.filter(production_unit=pu, stage_key=stage_key).first()
+        if not stage:
+            return JsonResponse({"success": False, "error": "Work Center not found"}, status=status.HTTP_404_NOT_FOUND)
+        if stage.is_division:
+            return JsonResponse(
+                {"success": False, "error": "Divisions cannot hold component parameter attachments. Open a Work Center."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        uploaded_file = request.FILES.get('file') or request.FILES.get('pdf')
+        param_key = (request.data.get('param_key') or '').strip()
+        product_id = (request.data.get('product_id') or '').strip()
+
+        product = None
+        if product_id:
+            try:
+                product = StageFinishedProduct.objects.filter(
+                    production_unit=pu, id=uuid.UUID(product_id)
+                ).first()
+            except (ValueError, TypeError):
+                product = None
+
+        user = getattr(request, 'current_user', None)
+        actor = (getattr(user, 'full_name', '') or getattr(user, 'email', '') or 'Operator') if user else 'Operator'
+
+        try:
+            att = save_component_parameter_pdf(
+                pu=pu,
+                stage_key=stage_key,
+                param_key=param_key,
+                uploaded_file=uploaded_file,
+                actor=actor,
+                product=product,
+            )
+        except ValueError as exc:
+            return JsonResponse({"success": False, "error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        _log_audit(
+            actor=actor,
+            action='COMPONENT_PARAMETER_PDF_UPLOADED',
+            entity_type='ComponentPdfAttachment',
+            entity_id=str(att.id),
+            production_unit_id=pu.id,
+            details={
+                "stage_key": stage_key,
+                "param_key": att.param_key,
+                "filename": att.filename,
+                "size_bytes": att.size_bytes,
+                "product_id": str(product.id) if product else None,
+            },
+        )
+        data = serialize_component_pdf_attachment(att)
+        return JsonResponse({"success": True, "attachment": data, "data": data}, status=status.HTTP_201_CREATED)
+
+
+class ComponentParameterPdfDownloadView(APIView):
+    """GET /api/v1/auth/production-units/<pu_id>/parameter-pdfs/<attachment_id>
+
+    Streams a stored component PDF attachment inline (or as download when ?download=1)
+    to any authenticated user authorized for this Production Unit.
+    """
+
+    def get(self, request, pu_id, attachment_id):
+        from django.http import FileResponse
+
+        if not _user_can_view_pu(request, pu_id):
+            return JsonResponse(
+                {"success": False, "error": "You are not authorized to access attachments for this Production Unit."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        att = ComponentPdfAttachment.objects.filter(
+            production_unit_id=pu_id, id=attachment_id
+        ).first()
+        if not att:
+            return JsonResponse({"success": False, "error": "PDF attachment not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        pdf_path = resolve_component_pdf_abspath(att)
+        if not pdf_path or not pdf_path.is_file():
+            return JsonResponse({"success": False, "error": "PDF file is missing on disk."}, status=status.HTTP_404_NOT_FOUND)
+
+        disposition = 'attachment' if str(request.query_params.get('download', '')).lower() in ('1', 'true', 'yes') else 'inline'
+        resp = FileResponse(open(pdf_path, 'rb'), content_type='application/pdf')
+        resp['Content-Disposition'] = f'{disposition}; filename="{att.filename}"'
+        resp['X-Content-Type-Options'] = 'nosniff'
+        resp['Cache-Control'] = 'private, no-store'
+        return resp
+
+
+class StageReplaceInputComponentView(APIView):
+    """POST /api/v1/auth/production-units/<pu_id>/stages/<stage_key>/replace-input/<product_id>
+
+    Atomically returns a reserved/selected upstream input component to its originating
+    Work Center marked as FAULTY (REJECTED) and reserves a fresh conforming replacement
+    component of the same product_code from that originating Work Center for the current
+    workstation user.
+    """
+
+    def post(self, request, pu_id, stage_key, product_id):
+        if not _user_can_work_in_stage(request, pu_id, stage_key):
+            return _workstation_forbidden_response(request, pu_id, stage_key)
+
+        pu = ProductionUnit.objects.filter(id=pu_id).first()
+        stage = PipelineStage.objects.filter(production_unit=pu, stage_key=stage_key).first() if pu else None
+        if not pu or not stage:
+            return JsonResponse({"error": "Production unit or Work Center not found."}, status=status.HTTP_404_NOT_FOUND)
+        if stage.is_division:
+            return JsonResponse({"error": "Divisions cannot replace workstation input components."}, status=status.HTTP_400_BAD_REQUEST)
+
+        source_stage_objs = _get_source_stage_objects(pu, stage)
+        source_keys = {s.stage_key for s in source_stage_objs}
+        stage_name_map = {s.stage_key: s.name for s in PipelineStage.objects.filter(production_unit=pu)}
+
+        actor_id, actor_name = _get_request_actor(request)
+        is_dev_bypass = (
+            getattr(request, 'auth_mode', None) == 'dev-bypass'
+            and getattr(request, 'current_user', None) is None
+        )
+        defect_reason = str(request.data.get('defect_reason') or '').strip()
+        if not defect_reason:
+            defect_reason = f"Returned as faulty during replacement from {stage.name or stage_key}"
+        replacement_id_raw = str(request.data.get('replacement_product_id') or '').strip()
+
+        with transaction.atomic():
+            old_comp = StageFinishedProduct.objects.select_for_update().filter(
+                production_unit=pu, id=product_id
+            ).first()
+            if not old_comp:
+                return JsonResponse({"error": "Input component not found."}, status=status.HTTP_404_NOT_FOUND)
+
+            if source_keys and old_comp.stage_key not in source_keys:
+                return JsonResponse(
+                    {"error": f"Component from '{old_comp.stage_key}' is not a configured source input for '{stage_key}'."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if old_comp.status in ('CONSUMED', 'DROPPED'):
+                return JsonResponse(
+                    {"error": f"Component '{old_comp.serial_number}' is already {old_comp.status} and cannot be replaced."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if old_comp.status == 'RESERVED' and not is_dev_bypass:
+                if (old_comp.reserved_by or '').strip().lower() != actor_id:
+                    return JsonResponse(
+                        {"error": f"Component is reserved by {old_comp.reserved_by_name or old_comp.reserved_by}."},
+                        status=status.HTTP_403_FORBIDDEN,
+                    )
+
+            origin_stage_key = old_comp.stage_key
+            origin_stage_name = stage_name_map.get(origin_stage_key, origin_stage_key)
+
+            # Locate a conforming replacement from the originating Work Center
+            candidate_qs = StageFinishedProduct.objects.select_for_update().filter(
+                production_unit=pu,
+                stage_key=origin_stage_key,
+                product_code=old_comp.product_code,
+                status='AVAILABLE',
+            ).exclude(id=old_comp.id).exclude(inspection_status='FAULTY').order_by('created_at', 'id')
+
+            new_comp = None
+            if replacement_id_raw:
+                try:
+                    rep_uuid = uuid.UUID(replacement_id_raw)
+                except (ValueError, TypeError):
+                    return JsonResponse({"error": "Invalid replacement_product_id."}, status=status.HTTP_400_BAD_REQUEST)
+                picked = candidate_qs.filter(id=rep_uuid).first()
+                if not picked or _is_product_faulty(picked):
+                    return JsonResponse(
+                        {"error": f"Selected replacement is not available or conforming in '{origin_stage_name}'."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                new_comp = picked
+            else:
+                for cand in candidate_qs:
+                    if not _is_product_faulty(cand):
+                        new_comp = cand
+                        break
+
+            if not new_comp:
+                return JsonResponse(
+                    {
+                        "error": (
+                            f"No conforming replacement for '{old_comp.product_name}' ({old_comp.product_code}) "
+                            f"is currently available in originating Work Center '{origin_stage_name}'."
+                        )
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+            now = timezone.now()
+            now_iso = now.isoformat()
+
+            # 1. Mark returned component as FAULTY in its originating Work Center
+            old_imm = dict(old_comp.immutable_fields or {})
+            history = list(old_imm.get('rework_history') or [])
+            history.append({
+                "action": "RETURNED_FAULTY",
+                "from_stage": stage_key,
+                "from_stage_name": stage.name or stage_key,
+                "origin_stage": origin_stage_key,
+                "by": actor_name,
+                "at": now_iso,
+                "reason": defect_reason,
+                "replaced_by_product_id": str(new_comp.id),
+                "replaced_by_serial": new_comp.serial_number,
+            })
+            old_imm['rework_history'] = history
+            old_imm['returned_from_stage'] = stage_key
+            old_imm['returned_from_stage_name'] = stage.name or stage_key
+            old_imm['returned_by'] = actor_name
+            old_imm['returned_at'] = now_iso
+            old_imm['replaced_by_product_id'] = str(new_comp.id)
+            old_imm['replaced_by_serial'] = new_comp.serial_number
+
+            old_comp.status = 'REJECTED'
+            old_comp.inspection_status = 'FAULTY'
+            old_comp.defect_reason = defect_reason
+            old_comp.immutable_fields = old_imm
+            old_comp.reserved_by = ''
+            old_comp.reserved_by_name = ''
+            old_comp.reserved_for_stage = ''
+            old_comp.reserved_at = None
+            old_comp.save(update_fields=[
+                'status', 'inspection_status', 'defect_reason', 'immutable_fields',
+                'reserved_by', 'reserved_by_name', 'reserved_for_stage', 'reserved_at',
+            ])
+
+            # 2. Reserve the replacement component for this user & stage
+            new_comp.status = 'RESERVED'
+            new_comp.reserved_by = actor_id
+            new_comp.reserved_by_name = actor_name
+            new_comp.reserved_for_stage = stage_key
+            new_comp.reserved_at = now
+            new_comp.save(update_fields=[
+                'status', 'reserved_by', 'reserved_by_name', 'reserved_for_stage', 'reserved_at',
+            ])
+
+            _log_audit(
+                actor_name,
+                'INPUT_COMPONENT_REPLACED',
+                'StageFinishedProduct',
+                old_comp.id,
+                production_unit_id=pu.id,
+                details={
+                    "requesting_stage": stage_key,
+                    "originating_stage": origin_stage_key,
+                    "returned_product_id": str(old_comp.id),
+                    "returned_serial": old_comp.serial_number,
+                    "replacement_product_id": str(new_comp.id),
+                    "replacement_serial": new_comp.serial_number,
+                    "defect_reason": defect_reason,
+                },
+            )
+
+        new_imm = new_comp.immutable_fields if isinstance(new_comp.immutable_fields, dict) else {}
+        new_pvals = new_comp.parameter_values if isinstance(new_comp.parameter_values, dict) else {}
+        new_qty = str(new_imm.get('Quantity') or new_imm.get('quantity') or new_pvals.get('quantity') or '1')
+        new_icid = new_imm.get('internal_component_id') or new_pvals.get('internal_component_id') or ''
+
+        replacement_item = {
+            "id": str(new_comp.id),
+            "item_code": new_comp.product_code,
+            "name": new_comp.product_name,
+            "serial_number": new_comp.serial_number,
+            "internal_component_id": str(new_icid),
+            "stage_key": new_comp.stage_key,
+            "stage_name": origin_stage_name,
+            "status": new_comp.status,
+            "inspection_status": new_comp.inspection_status,
+            "manufacturer": str(new_imm.get('Manufacturer') or new_imm.get('manufacturer') or new_pvals.get('manufacturer') or ''),
+            "storage_location": str(new_imm.get('Storage Location') or new_imm.get('storage_location') or new_pvals.get('storage_location') or ''),
+            "quantity": new_qty,
+            "initial_quantity": str(new_imm.get('initial_quantity') or new_qty),
+            "is_traceable": bool(new_imm.get('is_traceable', True)),
+            "immutable_fields": new_imm,
+            "parameter_values": new_pvals,
+            "created_by": new_comp.created_by,
+            "created_at": new_comp.created_at.isoformat() if new_comp.created_at else None,
+            "reserved_by": new_comp.reserved_by or '',
+            "reserved_by_name": new_comp.reserved_by_name or '',
+            "reserved_for_stage": new_comp.reserved_for_stage or '',
+            "reserved_at": new_comp.reserved_at.isoformat() if new_comp.reserved_at else None,
+            "reserved_by_me": True,
+            "can_reserve": False,
+            "can_use": True,
+            "source_type": "PREVIOUS_STAGE",
+        }
+
+        return JsonResponse({
+            "success": True,
+            "message": (
+                f"Returned {old_comp.serial_number} as FAULTY to {origin_stage_name} "
+                f"and reserved replacement {new_comp.serial_number}."
+            ),
+            "returned": {
+                "id": str(old_comp.id),
+                "serial_number": old_comp.serial_number,
+                "product_code": old_comp.product_code,
+                "product_name": old_comp.product_name,
+                "stage_key": origin_stage_key,
+                "stage_name": origin_stage_name,
+                "status": old_comp.status,
+                "inspection_status": old_comp.inspection_status,
+                "defect_reason": old_comp.defect_reason,
+            },
+            "replacement": replacement_item,
+        })
+
+
+class ResolveFaultyProductView(APIView):
+    """POST /api/v1/auth/production-units/<pu_id>/stages/<stage_key>/products/<product_id>/resolve-faulty
+    POST /api/v1/auth/production-units/<pu_id>/products/<product_id>/resolve-faulty
+
+    Allows workstation users assigned to the component's originating Work Center to either:
+      - action='FIX': repair/rework the faulty component and restore it to AVAILABLE / OK, OR
+      - action='KEEP_FAULTY': confirm and keep the component marked as FAULTY (REJECTED) with notes.
+    """
+
+    def post(self, request, pu_id, product_id, stage_key=None):
+        pu = ProductionUnit.objects.filter(id=pu_id).first()
+        if not pu:
+            return JsonResponse({"error": "Production unit not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        action = str(request.data.get('action') or '').strip().upper()
+        if action not in ('FIX', 'KEEP_FAULTY'):
+            return JsonResponse(
+                {"error": "Invalid action. Must be 'FIX' or 'KEEP_FAULTY'."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        notes = str(request.data.get('notes') or request.data.get('resolution_notes') or '').strip()
+        _, actor_name = _get_request_actor(request)
+
+        with transaction.atomic():
+            prod = StageFinishedProduct.objects.select_for_update().filter(
+                production_unit=pu, id=product_id
+            ).first()
+            if not prod:
+                return JsonResponse({"error": "Component not found."}, status=status.HTTP_404_NOT_FOUND)
+
+            # Enforce RBAC strictly against the component's own originating Work Center
+            target_stage_key = prod.stage_key
+            if stage_key and str(stage_key).strip().upper() != str(prod.stage_key).strip().upper():
+                return JsonResponse(
+                    {"error": f"Component '{prod.serial_number}' belongs to Work Center '{prod.stage_key}', not '{stage_key}'."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if not _user_can_work_in_stage(request, pu_id, target_stage_key):
+                return _workstation_forbidden_response(request, pu_id, target_stage_key)
+
+            if prod.status in ('DROPPED', 'CONSUMED'):
+                return JsonResponse(
+                    {"error": f"Component '{prod.serial_number}' is already {prod.status} and cannot be modified."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if not _is_product_faulty(prod):
+                return JsonResponse(
+                    {"error": f"Component '{prod.serial_number}' is not marked as faulty."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            now_iso = timezone.now().isoformat()
+            imm = dict(prod.immutable_fields or {})
+            pvals = dict(prod.parameter_values or {})
+            history = list(imm.get('rework_history') or [])
+            prev_reason = prod.defect_reason or ''
+
+            if action == 'FIX':
+                # Clear faulty status & any derived-faulty parameter markers so unit is usable downstream again
+                for bad_key, good_val in (
+                    ('physical_condition', 'OK'),
+                    ('test_status', 'PASS'),
+                    ('inventory_status', 'OK'),
+                ):
+                    for d in (imm, pvals):
+                        for k in list(d.keys()):
+                            if str(k).strip().lower() == bad_key:
+                                cur = d[k]
+                                raw_v = str(cur.get('value') if isinstance(cur, dict) else cur or '').strip().lower()
+                                if raw_v in ('damaged', 'fail', 'failed', 'faulty', 'rejected', 'ng', 'not ok'):
+                                    if isinstance(cur, dict):
+                                        updated_entry = dict(cur)
+                                        updated_entry['value'] = good_val
+                                        d[k] = updated_entry
+                                    else:
+                                        d[k] = good_val
+
+                history.append({
+                    "action": "FIXED",
+                    "stage_key": prod.stage_key,
+                    "by": actor_name,
+                    "at": now_iso,
+                    "notes": notes or "Reworked and verified OK",
+                    "previous_defect_reason": prev_reason,
+                })
+                imm['rework_history'] = history
+                imm['last_fixed_by'] = actor_name
+                imm['last_fixed_at'] = now_iso
+                imm['last_fix_notes'] = notes or "Reworked and verified OK"
+                imm.pop('faulty_confirmed', None)
+
+                prod.inspection_status = 'OK'
+                prod.status = 'AVAILABLE'
+                prod.defect_reason = ''
+                prod.immutable_fields = imm
+                prod.parameter_values = pvals
+                prod.save(update_fields=[
+                    'inspection_status', 'status', 'defect_reason', 'immutable_fields', 'parameter_values',
+                ])
+
+                _log_audit(
+                    actor_name,
+                    'FAULTY_COMPONENT_FIXED',
+                    'StageFinishedProduct',
+                    prod.id,
+                    production_unit_id=pu.id,
+                    details={
+                        "stage_key": prod.stage_key,
+                        "serial_number": prod.serial_number,
+                        "notes": notes,
+                        "previous_defect_reason": prev_reason,
+                    },
+                )
+                msg = f"Component '{prod.serial_number}' marked as FIXED and returned to AVAILABLE stock."
+            else:
+                # KEEP_FAULTY: confirm faulty disposition and record optional updated notes
+                history.append({
+                    "action": "KEPT_FAULTY",
+                    "stage_key": prod.stage_key,
+                    "by": actor_name,
+                    "at": now_iso,
+                    "notes": notes or prev_reason or "Confirmed faulty",
+                })
+                imm['rework_history'] = history
+                imm['faulty_confirmed'] = True
+                imm['faulty_confirmed_by'] = actor_name
+                imm['faulty_confirmed_at'] = now_iso
+
+                prod.inspection_status = 'FAULTY'
+                prod.status = 'REJECTED'
+                if notes:
+                    prod.defect_reason = notes
+                prod.immutable_fields = imm
+                prod.save(update_fields=['inspection_status', 'status', 'defect_reason', 'immutable_fields'])
+
+                _log_audit(
+                    actor_name,
+                    'FAULTY_COMPONENT_CONFIRMED',
+                    'StageFinishedProduct',
+                    prod.id,
+                    production_unit_id=pu.id,
+                    details={
+                        "stage_key": prod.stage_key,
+                        "serial_number": prod.serial_number,
+                        "defect_reason": prod.defect_reason,
+                    },
+                )
+                msg = f"Component '{prod.serial_number}' kept as FAULTY."
+
+        return JsonResponse({
+            "success": True,
+            "id": str(prod.id),
+            "serial_number": prod.serial_number,
+            "stage_key": prod.stage_key,
+            "status": prod.status,
+            "inspection_status": prod.inspection_status,
+            "defect_reason": prod.defect_reason,
+            "action": action,
+            "message": msg,
+        })
+
+
 
 
 

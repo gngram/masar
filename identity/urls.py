@@ -40,6 +40,7 @@ urlpatterns = [
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/available-inputs', views.StageAvailableInputsView.as_view(), name='stage_available_inputs'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/reserve/<uuid:product_id>', views.StageReserveComponentView.as_view(), name='stage_reserve_component'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/release/<uuid:product_id>', views.StageReleaseComponentView.as_view(), name='stage_release_component'),
+    path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/replace-input/<uuid:product_id>', views.StageReplaceInputComponentView.as_view(), name='stage_replace_input_component'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/products', views.StageFinishedProductsView.as_view(), name='stage_products'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/import-bom-lot-csv', views.StageBomLotCsvImportView.as_view(), name='stage_import_bom_lot_csv'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/products/<uuid:product_id>', views.FinishedProductDetailView.as_view(), name='stage_product_detail'),
@@ -75,6 +76,10 @@ urlpatterns = [
     path('auth/production-units/<uuid:pu_id>/products/<uuid:product_id>/drop', views.DropFaultyProductView.as_view(), name='drop_faulty_product'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/products/<uuid:product_id>/drop', views.DropFaultyProductView.as_view(), name='stage_drop_faulty_product'),
 
+    # Resolve / Fix or Keep Faulty component in its respective Work Center
+    path('auth/production-units/<uuid:pu_id>/products/<uuid:product_id>/resolve-faulty', views.ResolveFaultyProductView.as_view(), name='resolve_faulty_product'),
+    path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/products/<uuid:product_id>/resolve-faulty', views.ResolveFaultyProductView.as_view(), name='stage_resolve_faulty_product'),
+
     # Parameter carry-forward across units
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/record-parameters', views.RecordStageParametersView.as_view(), name='stage_record_parameters'),
 
@@ -82,6 +87,10 @@ urlpatterns = [
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/instructions-pdf', views.StageInstructionsPdfByKeyView.as_view(), name='stage_instructions_pdf_by_key'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/instructions-pdf/slides', views.StageInstructionsSlidesMetaView.as_view(), name='stage_instructions_slides_meta'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/instructions-pdf/slides/<int:slide_num>', views.StageInstructionsSlideImageView.as_view(), name='stage_instructions_slide_image'),
+
+    # Component PDF Parameter Attachment Upload & Download APIs
+    path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/parameter-pdfs', views.StageParameterPdfUploadView.as_view(), name='stage_parameter_pdf_upload'),
+    path('auth/production-units/<uuid:pu_id>/parameter-pdfs/<uuid:attachment_id>', views.ComponentParameterPdfDownloadView.as_view(), name='component_parameter_pdf_download'),
 
     # Public product inquiry submission (About page)
     path('public/contact', views.PublicContactInquiryView.as_view(), name='public_contact_inquiry'),

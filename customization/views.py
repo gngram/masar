@@ -258,7 +258,7 @@ class ComponentPropertyDefinitionListView(APIView):
         if len(pname) > 128:
             return api_response(success=False, error="Property Name cannot exceed 128 characters", status_code=status.HTTP_400_BAD_REQUEST)
 
-        valid_types = ['TEXT', 'NUMERIC', 'BOOLEAN', 'SELECT']
+        valid_types = ['TEXT', 'NUMERIC', 'BOOLEAN', 'SELECT', 'RADIO', 'PDF']
         if data_type not in valid_types:
             data_type = 'TEXT'
 
@@ -325,7 +325,7 @@ class ComponentPropertyDefinitionDetailView(APIView):
 
         if 'data_type' in request.data:
             dt = request.data.get('data_type', '').strip().upper()
-            if dt in ['TEXT', 'NUMERIC', 'BOOLEAN', 'SELECT']:
+            if dt in ['TEXT', 'NUMERIC', 'BOOLEAN', 'SELECT', 'RADIO', 'PDF']:
                 prop.data_type = dt
 
         if 'is_required' in request.data:

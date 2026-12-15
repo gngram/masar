@@ -93,10 +93,10 @@ PEN-CON-INK,Archival Blue Ballpoint Ink (Bulk),Consumable,false,ML,KromaChem Ink
 | :--- | :---: | :--- | :--- | :--- |
 | `property_key` *(alias: `param_key`)* | **Yes** | Lowercase `a-z`, `0-9`, `_` (max 64 chars, unique in CSV) | — | Unique machine key for the parameter within the Production Unit. |
 | `property_name` *(alias: `name`)* | **Yes** | Text (max 128 chars) | — | Display label shown in workstations and reports. |
-| `data_type` | No | `TEXT`, `NUMERIC`, `BOOLEAN`, `SELECT` | `TEXT` | Data validation type enforced during parameter entry. |
+| `data_type` | No | `TEXT`, `NUMERIC`, `BOOLEAN`, `SELECT`, `RADIO`, `PDF` | `TEXT` | Data validation type enforced during parameter entry (`RADIO` renders tickable single-choice options; `PDF` allows attaching a `.pdf` document up to 25 MB to components). |
 | `unit` | No | Text (max 64 chars) | `""` | Engineering unit (e.g., `mg`, `mm`, `N`, `dB`). |
-| `options` | Conditional | Pipe-separated `\|` list (e.g., `OK\|Damaged`) | `""` | **Required when `data_type` is `SELECT`** (at least 1 option). |
-| `default_value` | No | Text (max 255 chars) | `""` | Default value; if `SELECT` and non-empty, must be one of `options`. |
+| `options` | Conditional | Pipe-separated `\|` list (e.g., `analyzing\|working\|ready`) | `""` | **Required when `data_type` is `SELECT` or `RADIO`** (at least 1 option). |
+| `default_value` | No | Text (max 255 chars) | `""` | Default value; if `SELECT`/`RADIO` and non-empty, must be one of `options`. |
 | `is_required` | No | `true`/`false`, `yes`/`no`, `1`/`0` | `false` | Whether operators must record this parameter. |
 | `is_critical` | No | `true`/`false`, `yes`/`no`, `1`/`0` | `false` | Flags parameter as quality-critical. |
 | `description` | No | Text | `""` | Measurement guidance or acceptance criteria. |
@@ -106,6 +106,8 @@ PEN-CON-INK,Archival Blue Ballpoint Ink (Bulk),Consumable,false,ML,KromaChem Ink
 property_key,property_name,data_type,unit,options,default_value,is_required,is_critical,description
 ink_fill_weight_mg,Ink Fill Weight,NUMERIC,mg,,,true,true,Target net ink weight 650-700 mg
 physical_condition,Physical Condition,SELECT,,OK|Damaged,OK,true,true,Visual condition at incoming inspection
+work_status,Work Status,RADIO,,analyzing|working|ready,analyzing,true,false,Tick current unit processing status
+mill_cert_pdf,Mill Certificate (PDF),PDF,,,,false,true,Attach supplier mill certificate or CoC PDF
 grease_seal_ok,Silicone Grease Seal Verified,BOOLEAN,,,,true,true,Confirm bubble-free anti-backflow grease plug
 ```
 

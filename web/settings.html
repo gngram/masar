@@ -897,6 +897,8 @@
               <option value="NUMERIC">NUMERIC (Value / Metric)</option>
               <option value="BOOLEAN">BOOLEAN (Yes / No)</option>
               <option value="SELECT">SELECT (Dropdown Options)</option>
+              <option value="RADIO">RADIO (Tick Option — e.g. analyzing, working, ready)</option>
+              <option value="PDF">PDF (PDF Attachment — e.g. CoC, Test Report, Mill Cert)</option>
             </select>
           </div>
           <div class="flex flex-col justify-end">
@@ -908,12 +910,12 @@
         </div>
         <div id="comp-prop-options-container" class="hidden">
           <label class="block font-semibold text-gray-700 mb-1">
-            Dropdown Options <span class="text-rose-500">*</span>
+            <span id="comp-prop-options-label">Dropdown Options</span> <span class="text-rose-500">*</span>
             <span class="text-[10px] text-gray-400 font-normal">(Comma or newline-separated)</span>
           </label>
-          <textarea id="comp-prop-options" rows="2" placeholder="e.g. Pass, Fail, Rework or Tier 1, Tier 2, Tier 3"
+          <textarea id="comp-prop-options" rows="2" placeholder="e.g. analyzing, working, ready"
                     class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:outline-none font-mono text-xs"></textarea>
-          <p class="text-[10px] text-gray-400 mt-0.5">Enter choices separated by commas or new lines. Operators will pick from a dropdown containing these options during stage entry.</p>
+          <p id="comp-prop-options-help" class="text-[10px] text-gray-400 mt-0.5">Enter choices separated by commas or new lines. Operators will pick from these options during stage entry.</p>
         </div>
         <div>
           <label class="block font-semibold text-gray-700 mb-1">Description <span class="text-gray-400 font-normal">(Optional)</span></label>
@@ -1002,10 +1004,10 @@
     </div>
   </footer>
 
-  <script src="js/api.js?v=20261214a"></script>
+  <script src="js/api.js?v=20261215a"></script>
   <script src="js/layout.js?v=20261210s"></script>
   <script src="js/app.js?v=20261206"></script>
-  <script src="js/settings.js?v=20261214a"></script>
+  <script src="js/settings.js?v=20261215a"></script>
   <script>
     function switchSettingsTab(tab, preserveSubView = false) {
       const normalized = tab === 'properties' ? 'parameters' : tab;

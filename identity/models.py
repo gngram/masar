@@ -77,7 +77,7 @@ class TrackingParameter(models.Model):
     param_key = models.CharField(max_length=64)
     name = models.CharField(max_length=255)
     unit = models.CharField(max_length=64, blank=True, default='')
-    data_type = models.CharField(max_length=32, default='NUMERIC')  # NUMERIC, TEXT, BOOLEAN, SELECT
+    data_type = models.CharField(max_length=32, default='NUMERIC')  # NUMERIC, TEXT, BOOLEAN, SELECT, RADIO, PDF
     default_value = models.CharField(max_length=255, blank=True, default='')
     is_critical = models.BooleanField(default=False)
     is_required = models.BooleanField(default=False)
@@ -358,13 +358,14 @@ class PipelineStage(models.Model):
     def resolve_allow_drop_faulty(self) -> bool:
         """Return True if faulty components can be dropped at this stage.
         Explicit allow_drop_faulty always takes precedence; falls back to stage_role/legacy when None.
+        Incoming Inspection and QA Testing stages allow dropping faulty/rejected units by default.
         """
         if self.allow_drop_faulty is not None:
             return bool(self.allow_drop_faulty)
         explicit_role = (self.stage_role or '').strip().upper()
         if explicit_role in StageRole.VALID:
-            return explicit_role == StageRole.INCOMING_INSPECTION
-        return self.resolve_stage_role() in (StageRole.INCOMING_INSPECTION, StageRole.INTAKE)
+            return explicit_role in (StageRole.INCOMING_INSPECTION, StageRole.TEST)
+        return self.resolve_stage_role() in (StageRole.INCOMING_INSPECTION, StageRole.INTAKE, StageRole.TEST)
 
     def get_work_centers(self):
         """Return ordered child Work Centers coordinated by this Division."""
@@ -381,7 +382,7 @@ class StageFinishedProduct(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     production_unit = models.ForeignKey(ProductionUnit, on_delete=models.CASCADE, related_name='finished_products')
     stage_key = models.CharField(max_length=64)
-    serial_number = models.CharField(max_length=128, unique=True)
+    serial_number = models.CharField(max_length=128, db_index=True)
     product_code = models.CharField(max_length=64)
     product_name = models.CharField(max_length=255)
     status = models.CharField(max_length=32, default='AVAILABLE')
@@ -403,11 +404,53 @@ class StageFinishedProduct(models.Model):
 
     class Meta:
         db_table = 'pu_stage_finished_products'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['production_unit', 'stage_key', 'serial_number'],
+                name='sfp_unique_pu_stage_serial',
+            ),
+        ]
         indexes = [
             models.Index(fields=['production_unit', 'stage_key', 'status'], name='sfp_pu_stage_status_idx'),
             models.Index(fields=['product_code'], name='sfp_product_code_idx'),
             models.Index(fields=['consumed_by_product_id'], name='sfp_consumed_by_idx'),
         ]
+
+class ComponentPdfAttachment(models.Model):
+    """PDF document attached to a component/product via a PDF-type Recorded Parameter."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    production_unit = models.ForeignKey(
+        ProductionUnit,
+        on_delete=models.CASCADE,
+        related_name='component_pdf_attachments',
+    )
+    product = models.ForeignKey(
+        StageFinishedProduct,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='pdf_attachments',
+    )
+    stage_key = models.CharField(max_length=64, blank=True, default='')
+    param_key = models.CharField(max_length=64)
+    filename = models.CharField(max_length=255)
+    storage_path = models.CharField(max_length=500)
+    size_bytes = models.PositiveIntegerField(default=0)
+    sha256 = models.CharField(max_length=64, blank=True, default='')
+    uploaded_by = models.CharField(max_length=255, blank=True, default='')
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'pu_component_pdf_attachments'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['production_unit', 'product'], name='cpdf_pu_product_idx'),
+            models.Index(fields=['production_unit', 'stage_key', 'param_key'], name='cpdf_pu_stage_param_idx'),
+        ]
+
+    def __str__(self):
+        return f"{self.param_key}: {self.filename} ({self.id})"
+
 
 class ApiToken(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

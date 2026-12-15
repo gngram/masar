@@ -1277,3 +1277,611 @@ class CustomizationTests(TestCase):
         self.assertEqual(ink_lot.parameter_values.get('quantity'), '750')
         self.assertEqual(StageFinishedProduct.objects.filter(production_unit=self.pu).count(), 3)
 
+    def test_radio_tick_option_parameter_lifecycle(self):
+        """Verify RADIO tick-option parameters (e.g. status: analyzing, working, ready) across
+        Settings API, CSV bulk upload, workstation product creation, and Edit Properties sync.
+        """
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from identity.models import PipelineStage, StageFinishedProduct, TrackingParameter
+
+        # 1. Define a RADIO parameter via Settings API
+        res_create = self.client.post(
+            '/api/v1/settings/component-properties',
+            {
+                'pu_id': str(self.pu.id),
+                'property_key': 'status',
+                'property_name': 'Status',
+                'data_type': 'RADIO',
+                'options': ['analyzing', 'working', 'ready'],
+                'default_value': 'analyzing',
+                'is_required': True,
+                'description': 'Tick current work status',
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(res_create.status_code, 201)
+        created = res_create.json()['data']
+        self.assertEqual(created['data_type'], 'RADIO')
+        self.assertEqual(created['options'], ['analyzing', 'working', 'ready'])
+
+        # 2. Import another RADIO parameter via CSV + reject RADIO without options
+        csv_ok = (
+            "property_key,property_name,data_type,options,default_value,is_required\n"
+            "review_state,Review State,RADIO,analyzing|working|ready,analyzing,true\n"
+        ).encode('utf-8')
+        res_csv = self.client.post(
+            '/api/v1/settings/component-properties/import-csv',
+            {'pu_id': str(self.pu.id), 'file': SimpleUploadedFile('radio.csv', csv_ok, content_type='text/csv')},
+        )
+        self.assertEqual(res_csv.status_code, 201)
+        p_csv = TrackingParameter.objects.get(production_unit=self.pu, param_key='review_state', param_type='COMPONENT_PROPERTY')
+        self.assertEqual(p_csv.data_type, 'RADIO')
+        self.assertEqual(p_csv.options, ['analyzing', 'working', 'ready'])
+
+        csv_bad = (
+            "property_key,property_name,data_type,options,default_value\n"
+            "empty_radio,Empty Radio,RADIO,,\n"
+        ).encode('utf-8')
+        res_bad = self.client.post(
+            '/api/v1/settings/component-properties/import-csv',
+            {'pu_id': str(self.pu.id), 'file': SimpleUploadedFile('bad_radio.csv', csv_bad, content_type='text/csv')},
+        )
+        self.assertEqual(res_bad.status_code, 400)
+
+        # 3. Assign RADIO parameter to UNIT-01.01, record product as 'analyzing', then tick 'working' -> 'ready' via Edit
+        stage = PipelineStage.objects.get(production_unit=self.pu, stage_key='UNIT-01.01')
+        stage.assigned_parameters = ['status']
+        stage.save(update_fields=['assigned_parameters'])
+
+        r_sp = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/stages/UNIT-01.01/parameters').json()
+        sp_map = {p['param_key']: p for p in r_sp['parameters']}
+        self.assertEqual(sp_map['status']['data_type'], 'RADIO')
+        self.assertEqual(sp_map['status']['options'], ['analyzing', 'working', 'ready'])
+
+        r_prod = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/UNIT-01.01/products',
+            {
+                'product_code': 'DEMO-01',
+                'product_name': 'Demo Item',
+                'serial_number': 'SN-RADIO-001',
+                'immutable_fields': {'status': 'analyzing'},
+                'parameter_values': {'status': 'analyzing'},
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(r_prod.status_code, 201)
+        pid = r_prod.json()['id']
+
+        for next_state in ('working', 'ready'):
+            r_upd = self.client.put(
+                f'/api/v1/auth/production-units/{self.pu.id}/stages/UNIT-01.01/products/{pid}',
+                {'properties': {'status': next_state}},
+                content_type='application/json',
+            )
+            self.assertEqual(r_upd.status_code, 200)
+            obj = StageFinishedProduct.objects.get(id=pid)
+            self.assertEqual(obj.immutable_fields.get('status'), next_state)
+            self.assertEqual(obj.parameter_values.get('status'), next_state)
+
+    def test_pdf_attachment_parameter_lifecycle(self):
+        """Verify PDF parameter type across Settings API, CSV import, secure workstation upload,
+        product linking, Edit replacement, RBAC (workstation-only upload, PU-scoped download),
+        and carry-forward across stages.
+        """
+        import shutil
+        import tempfile
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.test import override_settings
+        from identity.models import (
+            AuditEvent,
+            ComponentPdfAttachment,
+            PipelineStage,
+            ProductionUnit,
+            StageFinishedProduct,
+            TenantUser,
+            TrackingParameter,
+            UserRole,
+        )
+
+        temp_data_dir = tempfile.mkdtemp(prefix='masar_param_pdf_test_')
+        try:
+            with override_settings(DATA_DIR=temp_data_dir):
+                # 1. Define a PDF parameter via Settings API and another via CSV
+                res_create = self.client.post(
+                    '/api/v1/settings/component-properties',
+                    {
+                        'pu_id': str(self.pu.id),
+                        'property_key': 'mill_cert_pdf',
+                        'property_name': 'Mill Certificate (PDF)',
+                        'data_type': 'PDF',
+                        'is_required': False,
+                        'description': 'Attach supplier 3.1 mill certificate PDF',
+                    },
+                    content_type='application/json',
+                )
+                self.assertEqual(res_create.status_code, 201)
+                self.assertEqual(res_create.json()['data']['data_type'], 'PDF')
+
+                csv_pdf = (
+                    "property_key,property_name,data_type,is_required,description\n"
+                    "test_report_pdf,Test Report PDF,PDF,false,QA lab report PDF\n"
+                ).encode('utf-8')
+                res_csv = self.client.post(
+                    '/api/v1/settings/component-properties/import-csv',
+                    {'pu_id': str(self.pu.id), 'file': SimpleUploadedFile('pdf_param.csv', csv_pdf, content_type='text/csv')},
+                )
+                self.assertEqual(res_csv.status_code, 201)
+                self.assertEqual(
+                    TrackingParameter.objects.get(
+                        production_unit=self.pu, param_key='test_report_pdf', param_type='COMPONENT_PROPERTY'
+                    ).data_type,
+                    'PDF',
+                )
+
+                # Assign PDF parameter to UNIT-01.01
+                st_in = PipelineStage.objects.get(production_unit=self.pu, stage_key='UNIT-01.01')
+                st_in.assigned_parameters = ['mill_cert_pdf']
+                st_in.save(update_fields=['assigned_parameters'])
+
+                # 2. Set up users: PU Admin, assigned operator, unassigned operator in another PU
+                admin = TenantUser.objects.create(email='ppdf.admin@tii.ae', full_name='PDF Admin', is_active=True)
+                admin.set_password('Pass1234!')
+                admin.save()
+                UserRole.objects.create(user=admin, role='PU_ADMIN', production_unit=self.pu)
+
+                op = TenantUser.objects.create(email='ppdf.op@tii.ae', full_name='PDF Operator', is_active=True)
+                op.set_password('Pass1234!')
+                op.save()
+                UserRole.objects.create(user=op, role='Operator:UNIT-01.01', production_unit=self.pu)
+
+                other_pu = ProductionUnit.objects.create(code='PU_OTHER_PDF', name='Other PU')
+                outsider = TenantUser.objects.create(email='ppdf.out@tii.ae', full_name='Outsider', is_active=True)
+                outsider.set_password('Pass1234!')
+                outsider.save()
+                UserRole.objects.create(user=outsider, role='Operator:UNIT-01.01', production_unit=other_pu)
+
+                def login(email, pwd):
+                    r = self.client.post('/api/v1/identity/login', {'email': email, 'password': pwd}, content_type='application/json')
+                    self.assertEqual(r.status_code, 200)
+                    return {'HTTP_AUTHORIZATION': f"Bearer {r.json()['token']}"}
+
+                admin_hdr = login('ppdf.admin@tii.ae', 'Pass1234!')
+                op_hdr = login('ppdf.op@tii.ae', 'Pass1234!')
+                out_hdr = login('ppdf.out@tii.ae', 'Pass1234!')
+
+                valid_pdf = b'%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n'
+                upload_url = f'/api/v1/auth/production-units/{self.pu.id}/stages/UNIT-01.01/parameter-pdfs'
+
+                # Admin cannot upload on workstation (403)
+                r_admin_forbid = self.client.post(
+                    upload_url,
+                    {'param_key': 'mill_cert_pdf', 'file': SimpleUploadedFile('cert.pdf', valid_pdf, content_type='application/pdf')},
+                    **admin_hdr,
+                )
+                self.assertEqual(r_admin_forbid.status_code, 403)
+
+                # Invalid non-PDF signature rejected (400)
+                r_bad_sig = self.client.post(
+                    upload_url,
+                    {'param_key': 'mill_cert_pdf', 'file': SimpleUploadedFile('fake.pdf', b'NOT A PDF', content_type='application/pdf')},
+                    **op_hdr,
+                )
+                self.assertEqual(r_bad_sig.status_code, 400)
+
+                # Invalid extension rejected (400)
+                r_bad_ext = self.client.post(
+                    upload_url,
+                    {'param_key': 'mill_cert_pdf', 'file': SimpleUploadedFile('cert.txt', valid_pdf, content_type='text/plain')},
+                    **op_hdr,
+                )
+                self.assertEqual(r_bad_ext.status_code, 400)
+
+                # 3. Assigned operator uploads valid PDF
+                r_up = self.client.post(
+                    upload_url,
+                    {'param_key': 'mill_cert_pdf', 'file': SimpleUploadedFile('Heat_42_Cert.pdf', valid_pdf, content_type='application/pdf')},
+                    **op_hdr,
+                )
+                self.assertEqual(r_up.status_code, 201)
+                att_data = r_up.json()['attachment']
+                att_id = att_data['id']
+                att_ref = att_data['ref']
+                self.assertEqual(att_data['filename'], 'Heat_42_Cert.pdf')
+                self.assertEqual(att_ref, f'pdf:{att_id}:Heat_42_Cert.pdf')
+                self.assertTrue(AuditEvent.objects.filter(action='COMPONENT_PARAMETER_PDF_UPLOADED', entity_id=att_id).exists())
+
+                # 4. Operator creates component with attached PDF ref -> attachment links to product
+                r_prod = self.client.post(
+                    f'/api/v1/auth/production-units/{self.pu.id}/stages/UNIT-01.01/products',
+                    {
+                        'product_code': 'PLATE-01',
+                        'product_name': 'Armour Steel Plate',
+                        'serial_number': 'SN-PDF-001',
+                        'immutable_fields': {'mill_cert_pdf': att_ref},
+                        'parameter_values': {'mill_cert_pdf': att_ref},
+                    },
+                    content_type='application/json',
+                    **op_hdr,
+                )
+                self.assertEqual(r_prod.status_code, 201)
+                prod_id = r_prod.json()['id']
+
+                att_obj = ComponentPdfAttachment.objects.get(id=att_id)
+                self.assertEqual(str(att_obj.product_id), prod_id)
+
+                # 5. PU operator and PU admin can view/download PDF; cross-PU outsider is blocked (403)
+                dl_url = f'/api/v1/auth/production-units/{self.pu.id}/parameter-pdfs/{att_id}'
+                for hdr in (op_hdr, admin_hdr):
+                    r_dl = self.client.get(dl_url, **hdr)
+                    self.assertEqual(r_dl.status_code, 200)
+                    self.assertEqual(r_dl['Content-Type'], 'application/pdf')
+                    self.assertIn('inline; filename="Heat_42_Cert.pdf"', r_dl['Content-Disposition'])
+                    self.assertEqual(b''.join(r_dl.streaming_content), valid_pdf)
+
+                r_dl_att = self.client.get(f'{dl_url}?download=1', **op_hdr)
+                self.assertEqual(r_dl_att.status_code, 200)
+                self.assertIn('attachment; filename="Heat_42_Cert.pdf"', r_dl_att['Content-Disposition'])
+
+                r_out = self.client.get(dl_url, **out_hdr)
+                self.assertEqual(r_out.status_code, 403)
+
+                # 6. Operator uploads replacement PDF and updates product via Edit modal PUT
+                valid_pdf_v2 = b'%PDF-1.4\n%Rev2\n%%EOF\n'
+                r_up2 = self.client.post(
+                    upload_url,
+                    {
+                        'param_key': 'mill_cert_pdf',
+                        'product_id': prod_id,
+                        'file': SimpleUploadedFile('Heat_42_Cert_Rev2.pdf', valid_pdf_v2, content_type='application/pdf'),
+                    },
+                    **op_hdr,
+                )
+                self.assertEqual(r_up2.status_code, 201)
+                att2_ref = r_up2.json()['attachment']['ref']
+
+                r_edit = self.client.put(
+                    f'/api/v1/auth/production-units/{self.pu.id}/stages/UNIT-01.01/products/{prod_id}',
+                    {'properties': {'mill_cert_pdf': att2_ref}},
+                    content_type='application/json',
+                    **op_hdr,
+                )
+                self.assertEqual(r_edit.status_code, 200)
+                prod_obj = StageFinishedProduct.objects.get(id=prod_id)
+                self.assertEqual(prod_obj.immutable_fields.get('mill_cert_pdf'), att2_ref)
+                self.assertEqual(prod_obj.parameter_values.get('mill_cert_pdf'), att2_ref)
+
+                # 7. Create 2 more components in the SAME stage each with their own mill_cert_pdf,
+                #    then assemble all 3 in a downstream stage -> verify zero collisions in carry-forward & BoM tree
+                extra_prod_ids = [prod_id]
+                expected_pdf_refs = {att2_ref}
+                for idx_extra in (2, 3):
+                    pdf_i = f'%PDF-1.4\n%Plate{idx_extra}\n%%EOF\n'.encode('utf-8')
+                    r_upi = self.client.post(
+                        upload_url,
+                        {'param_key': 'mill_cert_pdf', 'file': SimpleUploadedFile(f'Plate_{idx_extra}_Cert.pdf', pdf_i, content_type='application/pdf')},
+                        **op_hdr,
+                    )
+                    self.assertEqual(r_upi.status_code, 201)
+                    ref_i = r_upi.json()['attachment']['ref']
+                    expected_pdf_refs.add(ref_i)
+                    r_pi = self.client.post(
+                        f'/api/v1/auth/production-units/{self.pu.id}/stages/UNIT-01.01/products',
+                        {
+                            'product_code': 'PLATE-01',
+                            'product_name': 'Armour Steel Plate',
+                            'serial_number': f'SN-PDF-00{idx_extra}',
+                            'immutable_fields': {'mill_cert_pdf': ref_i},
+                            'parameter_values': {'mill_cert_pdf': ref_i},
+                        },
+                        content_type='application/json',
+                        **op_hdr,
+                    )
+                    self.assertEqual(r_pi.status_code, 201)
+                    extra_prod_ids.append(r_pi.json()['id'])
+
+                # Configure downstream Work Center UNIT-02 with source_stages=['UNIT-01.01'] and operator
+                st_down = PipelineStage.objects.get(production_unit=self.pu, stage_key='UNIT-02')
+                st_down.source_stages = ['UNIT-01.01']
+                st_down.save(update_fields=['source_stages'])
+
+                op_down = TenantUser.objects.create(email='ppdf.down@tii.ae', full_name='Downstream Operator', is_active=True)
+                op_down.set_password('Pass1234!')
+                op_down.save()
+                UserRole.objects.create(user=op_down, role='Operator:UNIT-02', production_unit=self.pu)
+                down_hdr = login('ppdf.down@tii.ae', 'Pass1234!')
+
+                # Downstream available-inputs exposes all 3 components with their PDFs
+                r_avail = self.client.get(
+                    f'/api/v1/auth/production-units/{self.pu.id}/stages/UNIT-02/available-inputs',
+                    **down_hdr,
+                )
+                self.assertEqual(r_avail.status_code, 200)
+                avail_refs = {
+                    it.get('parameter_values', {}).get('mill_cert_pdf')
+                    for it in r_avail.json()['items']
+                }
+                self.assertEqual(avail_refs, expected_pdf_refs)
+
+                # Reserve all 3 and assemble into 1 downstream assembly
+                for pid_x in extra_prod_ids:
+                    r_res = self.client.post(
+                        f'/api/v1/auth/production-units/{self.pu.id}/stages/UNIT-02/reserve/{pid_x}',
+                        **down_hdr,
+                    )
+                    self.assertEqual(r_res.status_code, 200)
+
+                r_assy = self.client.post(
+                    f'/api/v1/auth/production-units/{self.pu.id}/stages/UNIT-02/products',
+                    {
+                        'product_code': 'SHELTER-KIT-01',
+                        'product_name': 'Assembled Plate Kit',
+                        'serial_number': 'SN-KIT-001',
+                        'reserved_product_ids': extra_prod_ids,
+                        'immutable_fields': {},
+                        'parameter_values': {},
+                    },
+                    content_type='application/json',
+                    **down_hdr,
+                )
+                self.assertEqual(r_assy.status_code, 201)
+                assy_id = r_assy.json()['id']
+
+                assy_obj = StageFinishedProduct.objects.get(id=assy_id)
+                carried_values = {
+                    (v.get('value') if isinstance(v, dict) else v)
+                    for v in (assy_obj.parameter_values or {}).values()
+                }
+                self.assertTrue(expected_pdf_refs.issubset(carried_values))
+
+                # Verify BoM API returns pdf_attachments on every child BoM node & on parent product
+                r_bom = self.client.get(
+                    f'/api/v1/auth/production-units/{self.pu.id}/products/{assy_id}/bom',
+                    **down_hdr,
+                )
+                self.assertEqual(r_bom.status_code, 200)
+                bom_body = r_bom.json()
+                parent_pdf_refs = {a['ref'] for a in bom_body['product']['pdf_attachments']}
+                self.assertEqual(parent_pdf_refs, expected_pdf_refs)
+                child_pdf_refs = {
+                    a['ref']
+                    for node in bom_body['bom']
+                    for a in node.get('pdf_attachments', [])
+                }
+                self.assertEqual(child_pdf_refs, expected_pdf_refs)
+
+                # Downstream operator can download every child PDF
+                for node in bom_body['bom']:
+                    for a in node['pdf_attachments']:
+                        r_dl_child = self.client.get(
+                            f"/api/v1/auth/production-units/{self.pu.id}/parameter-pdfs/{a['id']}",
+                            **down_hdr,
+                        )
+                        self.assertEqual(r_dl_child.status_code, 200)
+                        self.assertEqual(r_dl_child['Content-Type'], 'application/pdf')
+        finally:
+            shutil.rmtree(temp_data_dir, ignore_errors=True)
+
+    def test_input_component_info_replace_and_work_center_faulty_fix(self):
+        """Verify:
+        1) Component Info (BoM API) returns all recorded parameters & aggregates PDFs from nested sub-components.
+        2) Replacing a reserved input atomically returns the old item as FAULTY to its originating Work Center
+           and reserves a conforming replacement from that originating Work Center.
+        3) Only operators in the component's respective originating Work Center can KEEP_FAULTY or FIX it back to AVAILABLE.
+        """
+        import shutil
+        import tempfile
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.test import override_settings
+        from identity.models import (
+            AuditEvent,
+            PipelineStage,
+            StageFinishedProduct,
+            TenantUser,
+            UserRole,
+        )
+
+        temp_data_dir = tempfile.mkdtemp(prefix='masar_replace_fix_test_')
+        try:
+            with override_settings(DATA_DIR=temp_data_dir):
+                # Set up 3 sequential Work Centers: WC_RAW -> WC_SUB -> WC_FINAL
+                PipelineStage.objects.create(
+                    production_unit=self.pu, stage_key='WC_RAW', name='Raw Material Intake',
+                    sequence_num=10, unit_category='WORK_CENTER', assigned_parameters=['mill_cert_pdf'],
+                )
+                PipelineStage.objects.create(
+                    production_unit=self.pu, stage_key='WC_SUB', name='Sub-Assembly Cell',
+                    sequence_num=11, unit_category='WORK_CENTER', source_stages=['WC_RAW'],
+                )
+                PipelineStage.objects.create(
+                    production_unit=self.pu, stage_key='WC_FINAL', name='Final Integration',
+                    sequence_num=12, unit_category='WORK_CENTER', source_stages=['WC_SUB'],
+                )
+
+                def mk_user(email, role_str):
+                    u = TenantUser.objects.create(email=email, full_name=email.split('@')[0], is_active=True)
+                    u.set_password('Pass1234!')
+                    u.save()
+                    UserRole.objects.create(user=u, role=role_str, production_unit=self.pu)
+                    r = self.client.post('/api/v1/identity/login', {'email': email, 'password': 'Pass1234!'}, content_type='application/json')
+                    self.assertEqual(r.status_code, 200)
+                    return {'HTTP_AUTHORIZATION': f"Bearer {r.json()['token']}"}
+
+                admin_hdr = mk_user('rep.admin@tii.ae', 'PU_ADMIN')
+                raw_hdr = mk_user('rep.raw@tii.ae', 'Operator:WC_RAW')
+                sub_hdr = mk_user('rep.sub@tii.ae', 'Operator:WC_SUB')
+                final_hdr = mk_user('rep.final@tii.ae', 'Operator:WC_FINAL')
+
+                # 1. Stage 1 (WC_RAW): Upload PDF and create 2 raw components (RAW-01, RAW-02)
+                pdf_bytes = b'%PDF-1.4\n%SubcomponentCert\n%%EOF\n'
+                r_up = self.client.post(
+                    f'/api/v1/auth/production-units/{self.pu.id}/stages/WC_RAW/parameter-pdfs',
+                    {'param_key': 'mill_cert_pdf', 'file': SimpleUploadedFile('Raw_Cert_01.pdf', pdf_bytes, content_type='application/pdf')},
+                    **raw_hdr,
+                )
+                self.assertEqual(r_up.status_code, 201)
+                cert_att = r_up.json()['attachment']
+
+                raw_ids = []
+                for idx in (1, 2):
+                    r_raw = self.client.post(
+                        f'/api/v1/auth/production-units/{self.pu.id}/stages/WC_RAW/products',
+                        {
+                            'product_code': 'RAW-PLATE',
+                            'product_name': 'Steel Plate',
+                            'serial_number': f'RAW-0{idx}',
+                            'immutable_fields': {'mill_cert_pdf': cert_att['ref'], 'heat_number': f'HEAT-0{idx}'},
+                            'parameter_values': {'mill_cert_pdf': cert_att['ref'], 'heat_number': f'HEAT-0{idx}'},
+                        },
+                        content_type='application/json',
+                        **raw_hdr,
+                    )
+                    self.assertEqual(r_raw.status_code, 201)
+                    raw_ids.append(r_raw.json()['id'])
+
+                # 2. Stage 2 (WC_SUB): Reserve & consume each raw plate into 2 sub-assemblies (SUB-01, SUB-02)
+                sub_ids = []
+                for idx, rid in enumerate(raw_ids, start=1):
+                    self.assertEqual(
+                        self.client.post(f'/api/v1/auth/production-units/{self.pu.id}/stages/WC_SUB/reserve/{rid}', **sub_hdr).status_code,
+                        200,
+                    )
+                    r_sub = self.client.post(
+                        f'/api/v1/auth/production-units/{self.pu.id}/stages/WC_SUB/products',
+                        {
+                            'product_code': 'SUB-FRAME',
+                            'product_name': 'Welded Frame Sub-Assembly',
+                            'serial_number': f'SUB-0{idx}',
+                            'reserved_product_ids': [rid],
+                            'immutable_fields': {'weld_grade': 'ISO-5817-B'},
+                            'parameter_values': {'weld_grade': 'ISO-5817-B'},
+                        },
+                        content_type='application/json',
+                        **sub_hdr,
+                    )
+                    self.assertEqual(r_sub.status_code, 201)
+                    sub_ids.append(r_sub.json()['id'])
+
+                # 3. Stage 3 (WC_FINAL): Operator inspects Component Info (BoM API) on SUB-01
+                #    -> must expose all parameters recorded till now + sub-component PDF downloadable by final operator
+                r_info = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/products/{sub_ids[0]}/bom', **final_hdr)
+                self.assertEqual(r_info.status_code, 200)
+                info_body = r_info.json()
+                self.assertEqual(info_body['product']['parameter_values']['weld_grade'], 'ISO-5817-B')
+                self.assertEqual(len(info_body['bom']), 1)
+                self.assertEqual(info_body['bom'][0]['serial_number'], 'RAW-01')
+                self.assertEqual(info_body['bom'][0]['parameter_values']['heat_number'], 'HEAT-01')
+                all_pdfs = info_body['all_pdf_attachments']
+                self.assertEqual(len(all_pdfs), 1)
+                self.assertEqual(all_pdfs[0]['id'], cert_att['id'])
+                r_dl = self.client.get(
+                    f"/api/v1/auth/production-units/{self.pu.id}/parameter-pdfs/{all_pdfs[0]['id']}",
+                    **final_hdr,
+                )
+                self.assertEqual(r_dl.status_code, 200)
+                self.assertEqual(b''.join(r_dl.streaming_content), pdf_bytes)
+
+                # 4. Stage 3 (WC_FINAL): Operator reserves SUB-01, then replaces it -> SUB-01 becomes FAULTY in WC_SUB, SUB-02 reserved!
+                self.assertEqual(
+                    self.client.post(f'/api/v1/auth/production-units/{self.pu.id}/stages/WC_FINAL/reserve/{sub_ids[0]}', **final_hdr).status_code,
+                    200,
+                )
+
+                replace_url = f'/api/v1/auth/production-units/{self.pu.id}/stages/WC_FINAL/replace-input/{sub_ids[0]}'
+                # Admin cannot replace (403)
+                self.assertEqual(
+                    self.client.post(replace_url, {'defect_reason': 'Cracked weld'}, content_type='application/json', **admin_hdr).status_code,
+                    403,
+                )
+                # Final operator replaces SUB-01
+                r_rep = self.client.post(
+                    replace_url,
+                    {'defect_reason': 'Cracked corner weld'},
+                    content_type='application/json',
+                    **final_hdr,
+                )
+                self.assertEqual(r_rep.status_code, 200)
+                rep_body = r_rep.json()
+                self.assertEqual(rep_body['returned']['serial_number'], 'SUB-01')
+                self.assertEqual(rep_body['returned']['inspection_status'], 'FAULTY')
+                self.assertEqual(rep_body['replacement']['id'], sub_ids[1])
+                self.assertEqual(rep_body['replacement']['serial_number'], 'SUB-02')
+                self.assertEqual(rep_body['replacement']['status'], 'RESERVED')
+                self.assertTrue(AuditEvent.objects.filter(action='INPUT_COMPONENT_REPLACED', entity_id=sub_ids[0]).exists())
+
+                sub1 = StageFinishedProduct.objects.get(id=sub_ids[0])
+                sub2 = StageFinishedProduct.objects.get(id=sub_ids[1])
+                self.assertEqual(sub1.inspection_status, 'FAULTY')
+                self.assertEqual(sub1.status, 'REJECTED')
+                self.assertEqual(sub1.defect_reason, 'Cracked corner weld')
+                self.assertEqual(sub1.reserved_by, '')
+                self.assertEqual(sub1.immutable_fields.get('returned_from_stage'), 'WC_FINAL')
+                self.assertEqual(sub2.status, 'RESERVED')
+                self.assertEqual(sub2.reserved_for_stage, 'WC_FINAL')
+
+                # Replacing SUB-02 now when 0 conforming units remain in WC_SUB -> 409 Conflict
+                r_empty = self.client.post(
+                    f'/api/v1/auth/production-units/{self.pu.id}/stages/WC_FINAL/replace-input/{sub_ids[1]}',
+                    {'defect_reason': 'Bent flange'},
+                    content_type='application/json',
+                    **final_hdr,
+                )
+                self.assertEqual(r_empty.status_code, 409)
+
+                # 5. Originating Work Center (WC_SUB) operator can KEEP_FAULTY or FIX SUB-01; other stages/admins are forbidden (403)
+                resolve_url = f'/api/v1/auth/production-units/{self.pu.id}/stages/WC_SUB/products/{sub_ids[0]}/resolve-faulty'
+                self.assertEqual(
+                    self.client.post(resolve_url, {'action': 'FIX', 'notes': 'Unauthorized'}, content_type='application/json', **final_hdr).status_code,
+                    403,
+                )
+                self.assertEqual(
+                    self.client.post(resolve_url, {'action': 'FIX', 'notes': 'Admin'}, content_type='application/json', **admin_hdr).status_code,
+                    403,
+                )
+
+                # WC_SUB keeps it as FAULTY first
+                r_keep = self.client.post(
+                    resolve_url,
+                    {'action': 'KEEP_FAULTY', 'notes': 'Confirmed weld crack; awaiting rework fixture'},
+                    content_type='application/json',
+                    **sub_hdr,
+                )
+                self.assertEqual(r_keep.status_code, 200)
+                sub1.refresh_from_db()
+                self.assertEqual(sub1.inspection_status, 'FAULTY')
+                self.assertEqual(sub1.status, 'REJECTED')
+                self.assertTrue(sub1.immutable_fields.get('faulty_confirmed'))
+                self.assertEqual(sub1.defect_reason, 'Confirmed weld crack; awaiting rework fixture')
+
+                # Still excluded from WC_FINAL available-inputs
+                r_avail_before = self.client.get(
+                    f'/api/v1/auth/production-units/{self.pu.id}/stages/WC_FINAL/available-inputs',
+                    **final_hdr,
+                ).json()
+                self.assertNotIn(sub_ids[0], [it['id'] for it in r_avail_before['items']])
+
+                # WC_SUB fixes SUB-01 -> restored to AVAILABLE / OK and immediately available again in WC_FINAL
+                r_fix = self.client.post(
+                    resolve_url,
+                    {'action': 'FIX', 'notes': 'Re-welded and dye-penetrant verified OK'},
+                    content_type='application/json',
+                    **sub_hdr,
+                )
+                self.assertEqual(r_fix.status_code, 200)
+                sub1.refresh_from_db()
+                self.assertEqual(sub1.inspection_status, 'OK')
+                self.assertEqual(sub1.status, 'AVAILABLE')
+                self.assertEqual(sub1.defect_reason, '')
+                actions_hist = [h['action'] for h in sub1.immutable_fields.get('rework_history', [])]
+                self.assertEqual(actions_hist, ['RETURNED_FAULTY', 'KEPT_FAULTY', 'FIXED'])
+                self.assertTrue(AuditEvent.objects.filter(action='FAULTY_COMPONENT_FIXED', entity_id=sub_ids[0]).exists())
+
+                r_avail_after = self.client.get(
+                    f'/api/v1/auth/production-units/{self.pu.id}/stages/WC_FINAL/available-inputs',
+                    **final_hdr,
+                ).json()
+                self.assertIn(sub_ids[0], [it['id'] for it in r_avail_after['items']])
+        finally:
+            shutil.rmtree(temp_data_dir, ignore_errors=True)
+
+
+

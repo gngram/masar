@@ -418,7 +418,9 @@ function renderComponentPropertiesTable() {
     TEXT: 'bg-slate-100 text-slate-800 border-slate-200',
     NUMERIC: 'bg-blue-50 text-blue-800 border-blue-200',
     BOOLEAN: 'bg-purple-50 text-purple-800 border-purple-200',
-    SELECT: 'bg-emerald-50 text-emerald-800 border-emerald-200'
+    SELECT: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    RADIO: 'bg-teal-50 text-teal-800 border-teal-200',
+    PDF: 'bg-rose-50 text-rose-800 border-rose-200'
   };
 
   tbody.innerHTML = filtered.map(prop => `
@@ -435,11 +437,15 @@ function renderComponentPropertiesTable() {
         <span class="px-2 py-0.5 rounded text-[10px] font-bold border ${typeBadges[prop.data_type] || typeBadges.TEXT}">
           ${prop.data_type}
         </span>
-        ${(prop.data_type === 'SELECT' && Array.isArray(prop.options) && prop.options.length > 0) ? `
+        ${((prop.data_type === 'SELECT' || prop.data_type === 'RADIO') && Array.isArray(prop.options) && prop.options.length > 0) ? `
           <div class="mt-1 flex flex-wrap gap-1 max-w-xs">
-            ${prop.options.map(o => `<span class="px-1.5 py-0.2 rounded text-[9px] bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono">${o}</span>`).join('')}
+            ${prop.options.map(o => `<span class="px-1.5 py-0.2 rounded text-[9px] ${prop.data_type === 'RADIO' ? 'bg-teal-50 text-teal-800 border border-teal-200' : 'bg-emerald-50 text-emerald-800 border border-emerald-200'} font-mono">${prop.data_type === 'RADIO' ? '☑ ' : ''}${o}</span>`).join('')}
           </div>
-        ` : ''}
+        ` : (prop.data_type === 'PDF' ? `
+          <div class="mt-1">
+            <span class="px-1.5 py-0.2 rounded text-[9px] bg-rose-50 text-rose-700 border border-rose-200 font-mono">📎 .pdf file upload (max 25 MB)</span>
+          </div>
+        ` : '')}
       </td>
       <td class="py-2.5 px-4">
         ${prop.is_required ? `
@@ -469,9 +475,19 @@ function renderComponentPropertiesTable() {
 
 function onPropTypeChange(type) {
   const container = document.getElementById('comp-prop-options-container');
+  const lbl = document.getElementById('comp-prop-options-label');
+  const help = document.getElementById('comp-prop-options-help');
+  const ta = document.getElementById('comp-prop-options');
   if (!container) return;
-  if (type === 'SELECT') {
+  if (type === 'SELECT' || type === 'RADIO') {
     container.classList.remove('hidden');
+    if (lbl) lbl.textContent = type === 'RADIO' ? 'Tickable Options' : 'Dropdown Options';
+    if (ta) ta.placeholder = type === 'RADIO' ? 'e.g. analyzing, working, ready' : 'e.g. Pass, Fail, Rework';
+    if (help) {
+      help.textContent = type === 'RADIO'
+        ? 'Enter choices separated by commas or new lines. Operators will tick one option (e.g. analyzing, working, ready) during stage entry or update.'
+        : 'Enter choices separated by commas or new lines. Operators will pick from a dropdown containing these options during stage entry.';
+    }
   } else {
     container.classList.add('hidden');
   }
@@ -531,14 +547,14 @@ async function saveComponentProperty(event) {
   }
 
   let options = [];
-  if (ptype === 'SELECT') {
+  if (ptype === 'SELECT' || ptype === 'RADIO') {
     const rawOptions = (document.getElementById('comp-prop-options').value || '').trim();
     options = rawOptions
       .split(/[,\n]/)
       .map(o => o.trim())
       .filter(o => o.length > 0);
     if (options.length === 0) {
-      showToast('Please provide at least one available option for SELECT data type (separated by comma or newline)', 'error');
+      showToast(`Please provide at least one available option for ${ptype} data type (separated by comma or newline)`, 'error');
       return;
     }
   }
@@ -2816,7 +2832,7 @@ function openParamsCsvModal() {
   document.getElementById('settings-csv-modal-subtitle').textContent = 'Import new parameters or update existing parameter definitions for this Production Unit.';
   document.getElementById('settings-csv-columns-hint').innerHTML = `
     <div><strong class="text-slate-800">Required:</strong> <code class="px-1 py-0.5 rounded bg-emerald-50 text-emerald-800 font-mono">property_key</code>, <code class="px-1 py-0.5 rounded bg-emerald-50 text-emerald-800 font-mono">property_name</code></div>
-    <div class="mt-1"><strong class="text-slate-800">Optional:</strong> <code class="font-mono">data_type</code> (TEXT|NUMERIC|BOOLEAN|SELECT), <code class="font-mono">unit</code>, <code class="font-mono">options</code> (pipe-separated for SELECT, e.g. OK|Damaged), <code class="font-mono">default_value</code>, <code class="font-mono">is_required</code>, <code class="font-mono">is_critical</code>, <code class="font-mono">description</code></div>
+    <div class="mt-1"><strong class="text-slate-800">Optional:</strong> <code class="font-mono">data_type</code> (TEXT|NUMERIC|BOOLEAN|SELECT|RADIO|PDF), <code class="font-mono">unit</code>, <code class="font-mono">options</code> (pipe-separated for SELECT/RADIO, e.g. analyzing|working|ready), <code class="font-mono">default_value</code>, <code class="font-mono">is_required</code>, <code class="font-mono">is_critical</code>, <code class="font-mono">description</code></div>
   `;
   const fileEl = document.getElementById('settings-csv-file-input');
   if (fileEl) fileEl.value = '';
@@ -2846,6 +2862,8 @@ function downloadSettingsCsvSample() {
       'po_number,PO Number,TEXT,,, ,true,false,Purchase Order reference number',
       'fill_weight_mg,Fill Weight,NUMERIC,mg,, ,true,true,Measured fill weight in milligrams',
       'physical_condition,Physical Condition,SELECT,,OK|Damaged,OK,true,true,Incoming visual inspection status',
+      'work_status,Work Status,RADIO,,analyzing|working|ready,analyzing,true,false,Tick current processing status',
+      'certificate_pdf,Certificate / Report (PDF),PDF,,, ,false,false,Attach CoC or inspection report PDF document',
       'seal_verified,Seal Verified,BOOLEAN,,, ,true,true,Confirm tamper seal integrity'
     ].join('\n').replace(/, ,/g, ',,');
   }

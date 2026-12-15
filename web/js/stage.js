@@ -13,6 +13,7 @@ const StagePage = {
   procuredComponents: [],
   assignedParameters: [],
   currentInspectionFilter: 'ALL',
+  pendingGeneratedTag: null,
 
   init: async function() {
     const token = localStorage.getItem('masar_token');
@@ -136,7 +137,7 @@ const StagePage = {
       if (st.is_incoming_inspection === true) return true;
       if (st.is_incoming_inspection === false) return false;
       const roleUpper = String(st.stage_role || '').toUpperCase().trim();
-      if (roleUpper) return roleUpper === 'INCOMING_INSPECTION' || roleUpper === 'INTAKE';
+      if (roleUpper) return roleUpper === 'INCOMING_INSPECTION' || roleUpper === 'INTAKE' || roleUpper === 'TEST';
     }
     const keyUpper = String((st && st.stage_key) || this.currentStageKey || '').toUpperCase().trim();
     const parentUpper = String((st && st.parent_stage_key) || '').toUpperCase().trim();
@@ -242,6 +243,7 @@ const StagePage = {
           if (canWork) {
             widgetsSection.classList.remove('hidden');
             this.initWidgetsDeck();
+            this._prefetchAvailableInputsForScanner();
           } else {
             widgetsSection.classList.add('hidden');
           }
@@ -265,7 +267,7 @@ const StagePage = {
     const st = this.currentStage;
     if (!st) return;
 
-    const descTooltip = st.description || 'Quality gate checklist, component integrity testing, and cleanroom procedure verification.';
+    const descTooltip = st.description || 'Quality gate checklist, component integrity testing, and standard operating procedure verification.';
 
     const heroCard = document.getElementById('stage-hero-card');
     if (heroCard) heroCard.title = descTooltip;
@@ -326,8 +328,26 @@ const StagePage = {
       const resp = await AuthAPI.listFinishedProducts(this.currentPU.id, this.currentStageKey);
       this.finishedProducts = resp.products || [];
       this.renderProductsRegistry();
+      if (this.canWorkInCurrentStage()) {
+        this._prefetchAvailableInputsForScanner();
+      }
     } catch (err) {
       console.error('Failed to load finished products:', err);
+    }
+  },
+
+  _prefetchAvailableInputsForScanner: async function() {
+    if (!this.currentPU || !this.currentStageKey) return;
+    try {
+      const resp = (typeof AuthAPI !== 'undefined' && typeof AuthAPI.getStageAvailableInputs === 'function')
+        ? await AuthAPI.getStageAvailableInputs(this.currentPU.id, this.currentStageKey)
+        : await apiFetch(`/auth/production-units/${this.currentPU.id}/stages/${encodeURIComponent(this.currentStageKey)}/available-inputs`);
+      if (resp && Array.isArray(resp.items)) {
+        this.availableInputItems = resp.items;
+        this.availableInputSource = resp.input_source || this.availableInputSource || 'BOM';
+      }
+    } catch (err) {
+      // Non-blocking background prefetch for Tag Scanner verification
     }
   },
 
@@ -355,7 +375,7 @@ const StagePage = {
           immContainer.innerHTML = entries.map(([k, v]) => `
             <div class="p-2 bg-white rounded border border-gray-200">
               <span class="text-gray-500 font-bold block text-[10px]">${this._escapeHtml(k.replace(/_/g, ' '))}:</span>
-              <span class="font-mono text-gray-900 font-bold text-xs">${this._escapeHtml(v)}</span>
+              <span class="font-mono text-gray-900 font-bold text-xs">${this._formatDisplayParamValue(v)}</span>
             </div>
           `).join('');
         }
@@ -369,6 +389,11 @@ const StagePage = {
           const snVal = item.allocated_serial_number || item.serial_number || '';
           const srcLabel = item.source_stage_name || item.source_stage_key || 'Master BoM';
           const compName = item.component_name || item.name || item.item_code || 'Component';
+          const pdfList = Array.isArray(item.pdf_attachments) ? item.pdf_attachments : [];
+          const pdfRowHtml = pdfList.length > 0 ? `
+            <div class="mt-1.5 flex flex-wrap gap-1.5">
+              ${pdfList.map(att => this._formatDisplayParamValue(att.ref || `pdf:${att.id}:${att.filename}`)).join('')}
+            </div>` : '';
           return `
             <div style="${indentStyle}" class="${depth > 0 ? 'pl-3 bg-indigo-50/20' : 'bg-white'}">
               <div class="p-3 hover:bg-slate-50 transition-colors flex items-center justify-between gap-2">
@@ -381,6 +406,7 @@ const StagePage = {
                     <span class="font-mono text-gray-500 block text-[10px]">
                       Code: ${this._escapeHtml(item.item_code || 'N/A')} • Source: ${this._escapeHtml(srcLabel)} • Qty: ${this._escapeHtml(item.quantity || '1')}
                     </span>
+                    ${pdfRowHtml}
                   </div>
                 </div>
                 <div class="text-right shrink-0">
@@ -429,7 +455,7 @@ const StagePage = {
       const isFaulty = this.isProductFaulty(prod);
       const isPending = prod.status === 'PENDING_INSPECTION' || prod.inspection_status === 'PENDING';
       const poNum = imm.po_number || '—';
-      const supplier = imm.supplier || imm.Manufacturer || imm.manufacturer || 'Cleanroom Supplier';
+      const supplier = imm.supplier || imm.Manufacturer || imm.manufacturer || 'Approved Supplier';
       const createdDate = prod.created_at ? new Date(prod.created_at).toLocaleString() : '—';
       const stageName = prod.stage_key === 'RECEIVE' ? '1.1 Receive' : (prod.stage_key === 'VERIFY' ? '1.2 Verify' : (prod.stage_key === 'SCAN' ? '1.3 Scan' : (prod.stage_key === 'VERIFY_STORE' ? '1.2 Verify & Store' : prod.stage_key)));
 
@@ -443,7 +469,7 @@ const StagePage = {
       }
 
       const paramEntries = Object.entries(params);
-      let paramsTable = `<p class="text-gray-400 italic">No optical / electrical parameters recorded yet.</p>`;
+      let paramsTable = `<p class="text-gray-400 italic">No stage parameters recorded yet.</p>`;
       if (paramEntries.length > 0) {
         paramsTable = `
           <table class="w-full text-left border border-gray-200 rounded-lg overflow-hidden mt-1.5 text-xs">
@@ -456,14 +482,21 @@ const StagePage = {
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">
-              ${paramEntries.map(([k, v]) => `
+              ${paramEntries.map(([k, v]) => {
+                const isObj = (v && typeof v === 'object');
+                const valTxt = isObj ? (v.value ?? '') : v;
+                const unitTxt = isObj ? (v.unit || '') : '';
+                const stageTxt = isObj ? (v.stage_key || stageName) : stageName;
+                const byTxt = isObj ? (v.recorded_by || 'Operator') : 'Operator';
+                return `
                 <tr class="hover:bg-gray-50">
-                  <td class="py-1.5 px-2 font-bold text-gray-900">${k}</td>
-                  <td class="py-1.5 px-2 font-mono font-bold text-indigo-700">${v.value || v} ${v.unit || ''}</td>
-                  <td class="py-1.5 px-2 text-gray-500 font-mono text-[10px]">${v.stage_key || stageName}</td>
-                  <td class="py-1.5 px-2 text-gray-600">${v.recorded_by || 'Inspector'}</td>
+                  <td class="py-1.5 px-2 font-bold text-gray-900">${this._escapeHtml(k)}</td>
+                  <td class="py-1.5 px-2 font-mono font-bold text-indigo-700">${this._formatDisplayParamValue(valTxt, unitTxt)}</td>
+                  <td class="py-1.5 px-2 text-gray-500 font-mono text-[10px]">${this._escapeHtml(stageTxt)}</td>
+                  <td class="py-1.5 px-2 text-gray-600">${this._escapeHtml(byTxt)}</td>
                 </tr>
-              `).join('')}
+              `;
+              }).join('')}
             </tbody>
           </table>
         `;
@@ -531,7 +564,7 @@ const StagePage = {
                 </span>
               </div>
               <div>
-                <span class="text-gray-400 block text-[10px] uppercase font-bold">Current Cleanroom Stage</span>
+                <span class="text-gray-400 block text-[10px] uppercase font-bold">Current Work Center</span>
                 <span class="font-mono font-bold text-gray-800">${stageName}</span>
               </div>
               ${isFaulty ? `
@@ -552,7 +585,7 @@ const StagePage = {
             <div class="flex items-center justify-between text-[11px]">
               <div>
                 <span class="text-gray-500 font-bold">Storage Location:</span>
-                <span class="font-mono text-gray-800 font-bold ml-1">${imm['Storage Location'] || imm.storage_location || 'Cleanroom Storage'}</span>
+                <span class="font-mono text-gray-800 font-bold ml-1">${imm['Storage Location'] || imm.storage_location || 'Component Storage'}</span>
               </div>
               <div class="font-mono text-gray-400 text-[10px]">
                 UID: ${prod.id}
@@ -606,7 +639,17 @@ const StagePage = {
     }
   },
 
+  closeOverlayModal: function(modalId) {
+    const el = document.getElementById(modalId);
+    if (el) el.classList.add('hidden');
+    if (modalId === 'modal-input-component-info') {
+      this._compInfoHistory = [];
+    }
+  },
+
   closeModals: function() {
+    this.pendingGeneratedTag = null;
+    this._compInfoHistory = [];
     const modals = [
       'modal-edit-stage',
       'modal-interactive-bom',
@@ -621,7 +664,10 @@ const StagePage = {
       'modal-add-item-to-order',
       'modal-component-traceability',
       'modal-drop-faulty',
-      'modal-bom-lot-csv'
+      'modal-bom-lot-csv',
+      'modal-input-component-info',
+      'modal-replace-input',
+      'modal-resolve-faulty'
     ];
     modals.forEach(id => {
       const el = document.getElementById(id);
@@ -681,7 +727,7 @@ const StagePage = {
     const isLegacyVerifyStage = (stageKey === 'VERIFY' || stageKey === 'VERIFY_STORE' || stageKey === 'INSPECT');
     const faultyProducts = products.filter(p => this.isProductFaulty(p));
 
-    if (isLegacyVerifyStage || (isIncomingInspection && faultyProducts.length > 0)) {
+    if (isLegacyVerifyStage || faultyProducts.length > 0) {
       if (faultySection) faultySection.classList.remove('hidden');
       if (faultyBadge) faultyBadge.textContent = `${faultyProducts.length} Faulty`;
 
@@ -698,14 +744,24 @@ const StagePage = {
           faultyTbody.innerHTML = faultyProducts.map(p => {
             const imm = p.immutable_fields || {};
             const mfr = imm.Manufacturer || imm.manufacturer || '—';
-            const inspectedBy = p.created_by || 'QA Inspector';
-            const dateStr = p.created_at ? new Date(p.created_at).toLocaleString() : '—';
+            const inspectedBy = imm.returned_by || p.created_by || 'QA Inspector';
+            const dateStr = imm.returned_at
+              ? new Date(imm.returned_at).toLocaleString()
+              : (p.created_at ? new Date(p.created_at).toLocaleString() : '—');
+            const returnedTag = imm.returned_from_stage
+              ? `<div class="mt-1"><span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold">↩ Returned from ${this._escapeHtml(imm.returned_from_stage_name || imm.returned_from_stage)}</span></div>`
+              : '';
+            const confirmedTag = imm.faulty_confirmed
+              ? `<div class="mt-0.5 text-[10px] font-semibold text-rose-700">Confirmed Faulty by ${this._escapeHtml(imm.faulty_confirmed_by || 'Operator')}</div>`
+              : '';
             return `
               <tr class="hover:bg-rose-50/40 transition-colors">
                 <td class="py-2.5 px-3">
-                  <span class="font-mono font-bold text-rose-900 bg-rose-100/70 px-2 py-0.5 rounded border border-rose-300 text-[11px]">
+                  <button type="button" onclick="StagePage.openInputComponentInfoModal('${p.id}')"
+                          class="font-mono font-bold text-rose-900 bg-rose-100/70 hover:bg-rose-200/80 px-2 py-0.5 rounded border border-rose-300 text-[11px] transition-colors"
+                          title="Inspect recorded parameters & attached PDFs">
                     ${this._escapeHtml(p.serial_number)}
-                  </span>
+                  </button>
                 </td>
                 <td class="py-2.5 px-3">
                   <div class="font-bold text-gray-900">${this._escapeHtml(p.product_name)}</div>
@@ -713,6 +769,8 @@ const StagePage = {
                 </td>
                 <td class="py-2.5 px-3 max-w-sm">
                   <span class="font-bold text-rose-800 text-xs">${this._escapeHtml(p.defect_reason || 'Non-conforming item')}</span>
+                  ${returnedTag}
+                  ${confirmedTag}
                 </td>
                 <td class="py-2.5 px-3 text-center">
                   <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-200 text-rose-900 border border-rose-400">
@@ -729,16 +787,23 @@ const StagePage = {
                 </td>
                 <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
                   ${canWork ? `
-                    <button type="button" onclick="StagePage.openDropFaultyModal('${p.id}', 'stage')"
-                            class="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded text-xs font-bold transition-all inline-flex items-center space-x-1 shadow-sm"
-                            title="Drop this faulty component from incoming inspection">
-                      <span>🗑️</span><span>Drop</span>
+                    <button type="button" onclick="StagePage.openResolveFaultyModal('${p.id}')"
+                            class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold transition-all inline-flex items-center space-x-1 shadow-sm"
+                            title="Fix this faulty component or confirm it as faulty">
+                      <span>🔧</span><span>Fix / Disposition</span>
                     </button>
+                    ${isIncomingInspection ? `
+                      <button type="button" onclick="StagePage.openDropFaultyModal('${p.id}', 'stage')"
+                              class="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded text-xs font-bold transition-all inline-flex items-center space-x-1 shadow-sm"
+                              title="Drop / scrap this faulty component">
+                        <span>🗑️</span><span>Drop</span>
+                      </button>
+                    ` : ''}
                   ` : `
-                    <button type="button" onclick="StagePage.openComponentTraceabilityModal('${p.id}')"
+                    <button type="button" onclick="StagePage.openInputComponentInfoModal('${p.id}')"
                             class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded text-xs font-bold transition-all inline-flex items-center space-x-1"
-                            title="View traceability status (Read-only)">
-                      <span>🔍</span><span>Trace</span>
+                            title="View component info (Read-only)">
+                      <span>ℹ️</span><span>Info</span>
                     </button>
                   `}
                 </td>
@@ -886,8 +951,9 @@ const StagePage = {
       const recordedParamsCount = Object.keys(p.parameter_values || {}).length;
 
       const dynamicCells = dynamicFields.map(f => {
-        const val = imm[f] || '—';
-        return `<td class="py-2.5 px-3 font-medium text-gray-700">${val}</td>`;
+        const val = imm[f];
+        const rendered = val ? this._formatDisplayParamValue(val) : '—';
+        return `<td class="py-2.5 px-3 font-medium text-gray-700">${rendered}</td>`;
       }).join('');
 
       return `
@@ -940,19 +1006,13 @@ const StagePage = {
             <div class="text-[10px] text-gray-400 mt-0.5">${dateStr}</div>
           </td>
           <td class="py-2.5 px-3 text-right space-x-1 whitespace-nowrap">
-            ${canWork ? (stageKey === 'VERIFY' || stageKey === 'VERIFY_STORE' || stageKey === 'INSPECT' || isPending ? `
+            ${canWork && (stageKey === 'VERIFY' || stageKey === 'VERIFY_STORE' || stageKey === 'INSPECT' || isPending) ? `
               <button onclick="StagePage.openInspectActionModal('${p.id}')"
                       class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold transition-all inline-flex items-center space-x-1 shadow-sm"
                       title="Perform Quality Inspection & Categorize Traceability">
                 <span>🔍</span><span>Inspect</span>
               </button>
-            ` : `
-              <button onclick="StagePage.openInspectActionModal('${p.id}')"
-                      class="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded text-xs font-bold transition-all inline-flex items-center space-x-1"
-                      title="Perform Quality Inspection & Parameter Entry">
-                <span>🔍</span><span>Inspect</span>
-              </button>
-            `) : ''}
+            ` : ''}
             ${canWork ? `
               <button onclick="StagePage.openEditProductPropertiesModal('${p.id}')"
                       class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded text-xs font-bold transition-all inline-flex items-center space-x-1"
@@ -960,10 +1020,17 @@ const StagePage = {
                 <span>✏️</span><span>Edit</span>
               </button>
             ` : ''}
+            ${canWork && isFaulty ? `
+              <button type="button" onclick="StagePage.openResolveFaultyModal('${p.id}')"
+                      class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold transition-all inline-flex items-center space-x-1 shadow-sm"
+                      title="Fix this faulty component or keep it as faulty">
+                <span>🔧</span><span>Fix</span>
+              </button>
+            ` : ''}
             ${canWork && isIncomingInspection && isFaulty ? `
               <button type="button" onclick="StagePage.openDropFaultyModal('${p.id}', 'stage')"
                       class="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded text-xs font-bold transition-all inline-flex items-center space-x-1 shadow-sm"
-                      title="Drop this faulty component from incoming inspection">
+                      title="Drop / scrap this faulty component">
                 <span>🗑️</span><span>Drop</span>
               </button>
             ` : ''}
@@ -1322,8 +1389,8 @@ const StagePage = {
             properties: {
               'Manufacturer': mfr,
               'manufacturer': mfr,
-              'Storage Location': verdict === 'OK' ? 'Cleanroom Stock (Scan)' : 'Quarantine Inspection Bay',
-              'storage': verdict === 'OK' ? 'Cleanroom Stock (Scan)' : 'Quarantine Inspection Bay',
+              'Storage Location': verdict === 'OK' ? 'Approved Store' : 'Quarantine Bay',
+              'storage': verdict === 'OK' ? 'Approved Store' : 'Quarantine Bay',
               'inspected_by': inspector
             }
           });
@@ -1355,8 +1422,8 @@ const StagePage = {
           defect_reason: batchVerdict === 'FAULTY' ? batchDefect : '',
           recorded_by: inspector,
           properties: {
-            'Storage Location': batchVerdict === 'OK' ? 'Store Cleanroom' : 'Quarantine Inspection Bay',
-            'storage': batchVerdict === 'OK' ? 'Store Cleanroom' : 'Quarantine Inspection Bay'
+            'Storage Location': batchVerdict === 'OK' ? 'Approved Store' : 'Quarantine Bay',
+            'storage': batchVerdict === 'OK' ? 'Approved Store' : 'Quarantine Bay'
           }
         });
 
@@ -1599,14 +1666,14 @@ const StagePage = {
 
         return `
           <tr class="hover:bg-slate-50 transition-colors">
-            <td class="py-2.5 px-3 font-bold text-gray-900">${displayName}</td>
-            <td class="py-2.5 px-3 font-mono text-indigo-700">${key}</td>
-            <td class="py-2.5 px-3 font-mono font-bold text-gray-900 bg-indigo-50/50 rounded">${valStr} ${unit}</td>
+            <td class="py-2.5 px-3 font-bold text-gray-900">${this._escapeHtml(displayName)}</td>
+            <td class="py-2.5 px-3 font-mono text-indigo-700">${this._escapeHtml(key)}</td>
+            <td class="py-2.5 px-3 font-mono font-bold text-gray-900 bg-indigo-50/50 rounded">${this._formatDisplayParamValue(valStr, unit)}</td>
             <td class="py-2.5 px-3 font-bold text-amber-800">
-              <span class="px-2 py-0.5 rounded text-[10px] bg-amber-50 border border-amber-200">${stage}</span>
+              <span class="px-2 py-0.5 rounded text-[10px] bg-amber-50 border border-amber-200">${this._escapeHtml(stage)}</span>
             </td>
-            <td class="py-2.5 px-3 text-gray-700">${by}</td>
-            <td class="py-2.5 px-3 text-gray-400 text-[11px]">${timeStr}</td>
+            <td class="py-2.5 px-3 text-gray-700">${this._escapeHtml(by)}</td>
+            <td class="py-2.5 px-3 text-gray-400 text-[11px]">${this._escapeHtml(timeStr)}</td>
           </tr>
         `;
       }).join('');
@@ -1842,6 +1909,7 @@ const StagePage = {
                 ${traceBadge}
               </div>
               <div class="text-[10px] text-gray-500 mt-0.5 truncate">${subMeta}</div>
+              ${inputPdfChipsHtml}
             </div>
             <span class="shrink-0 text-xs font-bold text-indigo-600">Select →</span>
           </button>`;
@@ -1851,19 +1919,34 @@ const StagePage = {
       const isReserved = item.status === 'RESERVED';
       const isMine = Boolean(item.reserved_by_me);
       const isChecked = isMine && this.selectedReservedIds && this.selectedReservedIds.has(item.id);
+      const isBulkLot = (item.is_traceable === false);
+      const qtyBadge = isBulkLot
+        ? `<span class="px-1.5 py-0.5 rounded font-bold bg-amber-50 text-amber-800 border border-amber-200 text-[10px]">📦 Bulk Qty: ${this._escapeHtml(item.quantity || '1')}</span>`
+        : '';
       const subMeta = `From ${this._escapeHtml(item.stage_name || item.stage_key)} • Status: ${this._escapeHtml(item.status || 'AVAILABLE')}`;
+      const inputPdfChipsHtml = this._renderItemPdfChipsHtml(item);
 
+      const infoBtnHtml = `
+        <button type="button" onclick="event.stopPropagation(); StagePage.openInputComponentInfoModal('${item.id}')"
+                class="px-2 py-1 text-[10px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-colors"
+                title="View all recorded parameters & attached PDFs">
+          ℹ️ Info
+        </button>`;
       let rightControls = '';
       if (!isReserved) {
         rightControls = `
-          <button type="button" onclick="StagePage.reserveInputComponent('${item.id}')"
-                  class="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold shadow-xs transition-colors">
-            🔒 Reserve
-          </button>`;
+          <div class="flex items-center space-x-1.5">
+            ${infoBtnHtml}
+            <button type="button" onclick="StagePage.reserveInputComponent('${item.id}')"
+                    class="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold shadow-xs transition-colors">
+              🔒 Reserve
+            </button>
+          </div>`;
       } else if (isMine) {
         rightControls = `
-          <div class="flex items-center space-x-2">
-            <span class="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200 text-[10px] font-bold">✓ Reserved by You</span>
+          <div class="flex items-center space-x-1.5">
+            ${infoBtnHtml}
+            <span class="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200 text-[10px] font-bold">✓ Reserved</span>
             <button type="button" onclick="StagePage.releaseInputComponent('${item.id}')"
                     class="px-2 py-1 text-[10px] font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200 rounded-lg transition-colors">
               Release
@@ -1871,9 +1954,12 @@ const StagePage = {
           </div>`;
       } else {
         rightControls = `
-          <span class="px-2.5 py-1 rounded-lg bg-gray-100 text-gray-500 border border-gray-200 text-[10px] font-bold">
-            🔒 Reserved by ${this._escapeHtml(item.reserved_by_name || item.reserved_by || 'Another User')}
-          </span>`;
+          <div class="flex items-center space-x-1.5">
+            ${infoBtnHtml}
+            <span class="px-2.5 py-1 rounded-lg bg-gray-100 text-gray-500 border border-gray-200 text-[10px] font-bold">
+              🔒 Reserved by ${this._escapeHtml(item.reserved_by_name || item.reserved_by || 'Another User')}
+            </span>
+          </div>`;
       }
 
       return `
@@ -1892,8 +1978,10 @@ const StagePage = {
                 </span>
                 <span class="font-bold text-gray-900 text-xs truncate">${this._escapeHtml(item.name || item.item_code)}</span>
                 ${snBadge}
+                ${qtyBadge}
               </div>
               <div class="text-[10px] text-gray-500 mt-0.5 truncate">${subMeta}</div>
+              ${inputPdfChipsHtml}
             </div>
           </div>
           <div class="shrink-0">${rightControls}</div>
@@ -1910,6 +1998,307 @@ const StagePage = {
     if (pickerSec) pickerSec.classList.remove('hidden');
     this._updateContinueReservedButton();
     if (filterInp) setTimeout(() => filterInp.focus(), 50);
+  },
+
+  _parsePdfParamRef: function(val) {
+    if (val && typeof val === 'object' && 'value' in val) {
+      val = val.value;
+    }
+    const text = String(val ?? '').trim();
+    const m = text.match(/^pdf:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}):(.+)$/);
+    if (!m) return null;
+    return { id: m[1], filename: m[2] };
+  },
+
+  _renderItemPdfChipsHtml: function(item) {
+    if (!item || typeof item !== 'object') return '';
+    const seen = new Set();
+    const refs = [];
+    const scanObj = (obj) => {
+      if (!obj || typeof obj !== 'object') return;
+      Object.values(obj).forEach(v => {
+        const parsed = this._parsePdfParamRef(v);
+        if (parsed && !seen.has(parsed.id)) {
+          seen.add(parsed.id);
+          refs.push(parsed);
+        }
+      });
+    };
+    scanObj(item.parameter_values);
+    scanObj(item.immutable_fields);
+    if (refs.length === 0) return '';
+    const chips = refs.map(r => {
+      const encName = encodeURIComponent(r.filename);
+      const escName = this._escapeHtml(r.filename);
+      return `
+        <span class="inline-flex items-center space-x-1">
+          <button type="button" onclick="event.stopPropagation(); StagePage._openPdfAttachment('${r.id}', '${encName}', false)"
+                  class="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 text-[10px] font-bold transition-colors"
+                  title="View attached PDF: ${escName}">
+            <span>📄</span><span class="truncate max-w-[150px]">${escName}</span>
+          </button>
+          <button type="button" onclick="event.stopPropagation(); StagePage._openPdfAttachment('${r.id}', '${encName}', true)"
+                  class="px-1 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-[9px] font-bold transition-colors"
+                  title="Download ${escName}">⬇</button>
+        </span>`;
+    }).join('');
+    return `<div class="mt-1 flex flex-wrap gap-1.5">${chips}</div>`;
+  },
+
+  _openPdfAttachment: async function(attachmentId, encodedFilename, download = false) {
+    if (!this.currentPU || !attachmentId) return;
+    const filename = decodeURIComponent(encodedFilename || 'document.pdf');
+    try {
+      await AuthAPI.openComponentParameterPdf(this.currentPU.id, attachmentId, filename, Boolean(download));
+    } catch (err) {
+      console.error('Failed to open PDF attachment:', err);
+      showToast('Failed to open PDF: ' + err.message, 'error');
+    }
+  },
+
+  _formatDisplayParamValue: function(val, unit = '') {
+    const parsed = this._parsePdfParamRef(val);
+    if (parsed) {
+      const encName = encodeURIComponent(parsed.filename);
+      const escName = this._escapeHtml(parsed.filename);
+      return `
+        <span class="inline-flex items-center flex-wrap gap-1">
+          <button type="button" onclick="StagePage._openPdfAttachment('${parsed.id}', '${encName}', false)"
+                  class="inline-flex items-center space-x-1 px-2 py-0.5 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 text-[11px] font-sans font-bold transition-colors"
+                  title="Open attached PDF: ${escName}">
+            <span>📄</span><span class="truncate max-w-[180px]">${escName}</span>
+          </button>
+          <button type="button" onclick="StagePage._openPdfAttachment('${parsed.id}', '${encName}', true)"
+                  class="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-[10px] font-bold transition-colors"
+                  title="Download ${escName}">⬇</button>
+        </span>`;
+    }
+    const valStr = (val && typeof val === 'object' && 'value' in val) ? val.value : val;
+    const unitStr = unit ? ` ${this._escapeHtml(unit)}` : '';
+    return `${this._escapeHtml(valStr ?? '')}${unitStr}`;
+  },
+
+  _renderPdfControlInnerHtml: function(inputId, paramKey, val, readOnly, productId = '') {
+    const parsed = this._parsePdfParamRef(val);
+    const escId = this._escapeHtml(inputId);
+    const escKey = this._escapeHtml(paramKey);
+    const escProdId = this._escapeHtml(productId || '');
+
+    if (parsed) {
+      const encName = encodeURIComponent(parsed.filename);
+      const escName = this._escapeHtml(parsed.filename);
+      return `
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-rose-200 bg-rose-50/50">
+          <div class="flex items-center space-x-2 min-w-0">
+            <span class="text-base shrink-0">📄</span>
+            <span class="text-xs font-bold text-rose-900 truncate max-w-[220px]" title="${escName}">${escName}</span>
+            <span class="px-1.5 py-0.5 rounded bg-white text-rose-700 border border-rose-200 text-[9px] font-mono font-bold">PDF</span>
+          </div>
+          <div class="flex items-center space-x-1.5 shrink-0">
+            <button type="button" onclick="StagePage._openPdfAttachment('${parsed.id}', '${encName}', false)"
+                    class="px-2.5 py-1 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-md text-[11px] font-bold transition-colors">
+              View
+            </button>
+            <button type="button" onclick="StagePage._openPdfAttachment('${parsed.id}', '${encName}', true)"
+                    class="px-2 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-md text-[11px] font-bold transition-colors"
+                    title="Download PDF">
+              ⬇
+            </button>
+            ${!readOnly ? `
+              <label class="px-2.5 py-1 bg-white hover:bg-amber-50 text-amber-800 border border-amber-300 rounded-md text-[11px] font-bold cursor-pointer transition-colors">
+                <span>Replace</span>
+                <input type="file" accept="application/pdf,.pdf" class="sr-only"
+                       onchange="StagePage._onPdfParamFileChange('${escId}', '${escKey}', this, '${escProdId}')">
+              </label>
+              <button type="button" onclick="StagePage._clearPdfParamValue('${escId}', '${escKey}', '${escProdId}')"
+                      class="px-2 py-1 bg-white hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-md text-[11px] font-bold transition-colors"
+                      title="Remove PDF attachment">
+                ✕
+              </button>
+            ` : ''}
+          </div>
+        </div>`;
+    }
+
+    if (readOnly) {
+      return `
+        <div class="px-3 py-2 rounded-lg border border-gray-200 bg-slate-100 text-xs text-gray-400 italic">
+          No PDF document attached
+        </div>`;
+    }
+
+    return `
+      <label class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-dashed border-rose-300 bg-rose-50/30 hover:bg-rose-50 cursor-pointer transition-colors">
+        <span class="inline-flex items-center space-x-2 text-xs font-bold text-rose-800">
+          <span>📎</span><span>Attach PDF File...</span>
+        </span>
+        <span class="text-[10px] font-mono text-gray-500">.pdf (max 25 MB)</span>
+        <input type="file" accept="application/pdf,.pdf" class="sr-only"
+               onchange="StagePage._onPdfParamFileChange('${escId}', '${escKey}', this, '${escProdId}')">
+      </label>`;
+  },
+
+  _onPdfParamFileChange: async function(inputId, paramKey, fileInputEl, productId = '') {
+    const file = fileInputEl && fileInputEl.files && fileInputEl.files[0];
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.pdf')) {
+      showToast('Only PDF (.pdf) files can be attached.', 'error');
+      fileInputEl.value = '';
+      return;
+    }
+    if (file.size > 25 * 1024 * 1024) {
+      showToast('PDF file exceeds the maximum allowed size of 25 MB.', 'error');
+      fileInputEl.value = '';
+      return;
+    }
+
+    const hidden = document.getElementById(inputId);
+    const wrap = document.getElementById(`${inputId}__pdfwrap`);
+    const prevVal = hidden ? hidden.value : '';
+    if (wrap) {
+      wrap.innerHTML = `
+        <div class="flex items-center space-x-2 px-3 py-2 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-800 text-xs font-semibold">
+          <span class="inline-block w-3.5 h-3.5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin"></span>
+          <span>Uploading ${this._escapeHtml(file.name)}...</span>
+        </div>`;
+    }
+
+    try {
+      const resp = await AuthAPI.uploadStageParameterPdf(
+        this.currentPU.id,
+        this.currentStageKey,
+        paramKey,
+        file,
+        productId || ''
+      );
+      const att = resp.attachment || resp.data;
+      if (!att || !att.ref) {
+        throw new Error('Server did not return PDF attachment reference.');
+      }
+      if (hidden) hidden.value = att.ref;
+      if (wrap) {
+        wrap.innerHTML = this._renderPdfControlInnerHtml(inputId, paramKey, att.ref, false, productId);
+      }
+      showToast(`Attached PDF "${att.filename}"`, 'success');
+    } catch (err) {
+      console.error('PDF parameter upload failed:', err);
+      showToast('Failed to attach PDF: ' + err.message, 'error');
+      if (wrap) {
+        wrap.innerHTML = this._renderPdfControlInnerHtml(inputId, paramKey, prevVal, false, productId);
+      }
+    }
+  },
+
+  _clearPdfParamValue: function(inputId, paramKey, productId = '') {
+    const hidden = document.getElementById(inputId);
+    const wrap = document.getElementById(`${inputId}__pdfwrap`);
+    if (hidden) hidden.value = '';
+    if (wrap) {
+      wrap.innerHTML = this._renderPdfControlInnerHtml(inputId, paramKey, '', false, productId);
+    }
+  },
+
+  _onRadioTickSelect: function(hiddenInputId, radioEl) {
+    if (!radioEl) return;
+    const hidden = document.getElementById(hiddenInputId);
+    if (hidden) hidden.value = radioEl.value;
+    const group = radioEl.closest('[data-radio-tick-group]');
+    if (!group) return;
+    group.querySelectorAll('[data-radio-tick-pill]').forEach(pill => {
+      const inp = pill.querySelector('input[type="radio"]');
+      const box = pill.querySelector('[data-tick-box]');
+      const isChecked = Boolean(inp && inp.checked);
+      if (isChecked) {
+        pill.classList.remove('bg-white', 'border-gray-300', 'text-gray-700', 'hover:bg-slate-50');
+        pill.classList.add('bg-teal-50', 'border-teal-500', 'text-teal-900', 'ring-1', 'ring-teal-400', 'shadow-2xs');
+        if (box) {
+          box.classList.remove('bg-white', 'border-gray-300', 'text-transparent');
+          box.classList.add('bg-teal-600', 'border-teal-600', 'text-white');
+          box.textContent = '✓';
+        }
+      } else {
+        pill.classList.remove('bg-teal-50', 'border-teal-500', 'text-teal-900', 'ring-1', 'ring-teal-400', 'shadow-2xs');
+        pill.classList.add('bg-white', 'border-gray-300', 'text-gray-700', 'hover:bg-slate-50');
+        if (box) {
+          box.classList.remove('bg-teal-600', 'border-teal-600', 'text-white');
+          box.classList.add('bg-white', 'border-gray-300', 'text-transparent');
+          box.textContent = '✓';
+        }
+      }
+    });
+  },
+
+  _renderParameterControlHtml: function(p, inputId, initialVal, cfg = {}) {
+    const pKey = cfg.keyVal || p.param_key || '';
+    const pNameLbl = p.name || pKey;
+    const attrName = cfg.attrName || 'data-param-key';
+    const readOnly = Boolean(cfg.readOnly);
+    const focusRing = cfg.accent === 'amber' ? 'focus:ring-amber-500' : 'focus:ring-indigo-500';
+    const dType = String(p.data_type || 'TEXT').toUpperCase();
+    const opts = Array.isArray(p.options) ? p.options : [];
+    const initStr = String(initialVal ?? '');
+    const escKey = this._escapeHtml(pKey);
+    const escId = this._escapeHtml(inputId);
+
+    if (dType === 'PDF') {
+      const prodId = cfg.productId || '';
+      const innerHtml = this._renderPdfControlInnerHtml(inputId, pKey, initStr, readOnly, prodId);
+      return `
+        <input type="hidden" id="${escId}" ${attrName}="${escKey}" value="${this._escapeHtml(initStr)}">
+        <div id="${escId}__pdfwrap" data-pdf-param-wrap="1">${innerHtml}</div>`;
+    }
+
+    if (dType === 'RADIO' && opts.length > 0) {
+      const radioName = `${escId}__radio`;
+      const pillsHtml = opts.map((opt, oIdx) => {
+        const optStr = String(opt);
+        const isChecked = initStr.toLowerCase() === optStr.toLowerCase() && initStr !== '';
+        const pillCls = isChecked
+          ? 'bg-teal-50 border-teal-500 text-teal-900 ring-1 ring-teal-400 shadow-2xs'
+          : 'bg-white border-gray-300 text-gray-700 hover:bg-slate-50';
+        const boxCls = isChecked
+          ? 'bg-teal-600 border-teal-600 text-white'
+          : 'bg-white border-gray-300 text-transparent';
+        const roCls = readOnly ? 'opacity-65 cursor-not-allowed pointer-events-none' : 'cursor-pointer';
+        return `
+          <label data-radio-tick-pill class="inline-flex items-center space-x-2 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all select-none ${pillCls} ${roCls}">
+            <input type="radio" id="${escId}-opt-${oIdx}" name="${radioName}" value="${this._escapeHtml(optStr)}"
+                   ${isChecked ? 'checked' : ''} ${readOnly ? 'disabled' : ''}
+                   onchange="StagePage._onRadioTickSelect('${escId}', this)"
+                   class="sr-only">
+            <span data-tick-box class="w-4 h-4 rounded flex items-center justify-center border text-[11px] font-extrabold leading-none ${boxCls}">✓</span>
+            <span>${this._escapeHtml(optStr)}</span>
+          </label>`;
+      }).join('');
+      return `
+        <input type="hidden" id="${escId}" ${attrName}="${escKey}" value="${this._escapeHtml(initStr)}">
+        <div role="radiogroup" data-radio-tick-group class="flex flex-wrap gap-2 pt-0.5">${pillsHtml}</div>`;
+    }
+
+    const baseCls = `w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 ${focusRing} ${readOnly ? 'bg-slate-100 text-gray-500 cursor-not-allowed' : 'bg-white'}`;
+
+    if (opts.length > 0) {
+      const optHtml = ['<option value="">-- Select --</option>'].concat(
+        opts.map(opt => `<option value="${this._escapeHtml(opt)}" ${initStr === String(opt) ? 'selected' : ''}>${this._escapeHtml(opt)}</option>`)
+      ).join('');
+      return `<select id="${escId}" ${attrName}="${escKey}" ${readOnly ? 'disabled' : ''} class="${baseCls}">${optHtml}</select>`;
+    }
+    if (dType === 'BOOLEAN') {
+      const low = initStr.toLowerCase();
+      return `
+        <select id="${escId}" ${attrName}="${escKey}" ${readOnly ? 'disabled' : ''} class="${baseCls}">
+          <option value="">-- Select --</option>
+          <option value="Yes" ${low === 'yes' || low === 'true' ? 'selected' : ''}>Yes / Pass</option>
+          <option value="No" ${low === 'no' || low === 'false' ? 'selected' : ''}>No / Fail</option>
+        </select>`;
+    }
+    if (dType === 'NUMBER' || dType === 'NUMERIC') {
+      return `<input type="number" step="any" id="${escId}" ${attrName}="${escKey}" value="${this._escapeHtml(initStr)}" ${readOnly ? 'readonly' : ''} placeholder="Enter ${this._escapeHtml(pNameLbl)}" class="${baseCls}">`;
+    }
+    if (dType === 'DATE') {
+      return `<input type="date" id="${escId}" ${attrName}="${escKey}" value="${this._escapeHtml(initStr)}" ${readOnly ? 'readonly' : ''} class="${baseCls}">`;
+    }
+    return `<input type="text" id="${escId}" ${attrName}="${escKey}" value="${this._escapeHtml(initStr)}" ${readOnly ? 'readonly' : ''} placeholder="Enter ${this._escapeHtml(pNameLbl)}" class="${baseCls}">`;
   },
 
   selectAddProductInput: async function(itemIndex, multiItems = null) {
@@ -1949,19 +2338,8 @@ const StagePage = {
         selSnEl.classList.add('hidden');
       }
     }
-    if (bomChipsEl) {
-      if (this.selectedInputItems.length > 1) {
-        bomChipsEl.classList.remove('hidden');
-        bomChipsEl.innerHTML = this.selectedInputItems.map(it => `
-          <span class="px-2 py-0.5 rounded bg-white border border-indigo-200 text-[10px] font-mono text-indigo-800">
-            ${this._escapeHtml(it.item_code)} • ${this._escapeHtml(it.serial_number || it.name)}
-          </span>
-        `).join('');
-      } else {
-        bomChipsEl.classList.add('hidden');
-        bomChipsEl.innerHTML = '';
-      }
-    }
+    this._expandedInputGroups = new Set();
+    this._renderSelectedInputsTree();
 
     // Output Product Choice (for stages that define explicit outputs like assemblies/kits)
     const outputItems = (this.currentStage && Array.isArray(this.currentStage.output_items)) ? this.currentStage.output_items : [];
@@ -2004,14 +2382,31 @@ const StagePage = {
     const pStorage = document.getElementById('newprod-storage');
     const pMfg = document.getElementById('newprod-manufacturer');
 
+    const isPassThroughTraceable = (
+      this.selectedInputItems.length === 1
+      && item.source_type === 'PREVIOUS_STAGE'
+      && item.is_traceable !== false
+      && item.serial_number
+      && String(defaultOutCode || '').toUpperCase() === String(item.item_code || '').toUpperCase()
+    );
+
     if (pName) pName.value = defaultOutName;
     if (pCode) pCode.value = defaultOutCode;
-    if (pSerial) pSerial.value = '';
+    if (pSerial) {
+      if (this.pendingGeneratedTag) {
+        pSerial.value = this.pendingGeneratedTag;
+        this.pendingGeneratedTag = null;
+      } else if (isPassThroughTraceable) {
+        pSerial.value = item.serial_number;
+      } else {
+        pSerial.value = '';
+      }
+    }
     if (pQty) pQty.value = item.quantity || '1';
     if (pStorage) pStorage.value = item.storage_location || '';
     if (pMfg) pMfg.value = item.manufacturer || '';
 
-    // Render Stage Assigned Properties (TrackingParameters) OR Non-Traceable 3-Field Form
+    // Render Stage Assigned Properties (TrackingParameters) OR Non-Traceable Batch Form
     const isNonTraceable = (this.selectedInputItems.length === 1 && item.is_traceable === false);
     const ntSec = document.getElementById('newprod-nontraceable-section');
     const serialRow = document.getElementById('newprod-traceable-serial-row');
@@ -2023,22 +2418,50 @@ const StagePage = {
     const assignedParams = Array.isArray(this.assignedParameters) ? this.assignedParameters : [];
     const upstreamParams = (item.parameter_values && typeof item.parameter_values === 'object') ? item.parameter_values : {};
     const upstreamImm = (item.immutable_fields && typeof item.immutable_fields === 'object') ? item.immutable_fields : {};
+    const unwrapParamVal = (v) => (v && typeof v === 'object' && 'value' in v) ? v.value : v;
 
     if (isNonTraceable) {
       if (ntSec) ntSec.classList.remove('hidden');
       if (serialRow) serialRow.classList.add('hidden');
       if (commonMetaSec) commonMetaSec.classList.add('hidden');
-      if (paramsSec) paramsSec.classList.add('hidden');
-      if (paramsContainer) paramsContainer.innerHTML = '';
       if (dynSection) dynSection.classList.add('hidden');
       if (dynContainer) dynContainer.innerHTML = '';
 
       const ntBatchEl = document.getElementById('newprod-nt-batch');
       const ntPoEl = document.getElementById('newprod-nt-po');
       const ntQtyEl = document.getElementById('newprod-nt-qty');
-      if (ntBatchEl) ntBatchEl.value = upstreamParams.batch_lot || upstreamImm.batch_lot || '';
-      if (ntPoEl) ntPoEl.value = upstreamParams.po_number || upstreamImm.po_number || '';
-      if (ntQtyEl) ntQtyEl.value = upstreamParams.quantity || upstreamImm.quantity || item.quantity || '1';
+      if (ntBatchEl) ntBatchEl.value = unwrapParamVal(upstreamParams.batch_lot) || unwrapParamVal(upstreamImm.batch_lot) || '';
+      if (ntPoEl) ntPoEl.value = unwrapParamVal(upstreamParams.po_number) || unwrapParamVal(upstreamImm.po_number) || '';
+      if (ntQtyEl) ntQtyEl.value = unwrapParamVal(upstreamParams.quantity) || unwrapParamVal(upstreamImm.quantity) || item.quantity || '1';
+
+      // On downstream Work Centers (e.g. IQC / Store), still allow entering stage-assigned parameters on the batch
+      const ntHiddenKeys = new Set(['batch_lot', 'po_number', 'quantity', 'serial_number', 'internal_component_id']);
+      const downstreamNtParams = (item.source_type === 'PREVIOUS_STAGE')
+        ? assignedParams.filter(p => !ntHiddenKeys.has(String(p.param_key || '').toLowerCase()))
+        : [];
+      if (paramsSec && paramsContainer) {
+        if (downstreamNtParams.length > 0) {
+          paramsSec.classList.remove('hidden');
+          paramsContainer.innerHTML = downstreamNtParams.map((p, idx) => {
+            const pKey = p.param_key || '';
+            const pNameLbl = p.name || pKey;
+            const unitBadge = p.unit ? ` <span class="text-[10px] text-gray-400 font-normal">(${this._escapeHtml(p.unit)})</span>` : '';
+            const critBadge = p.is_critical ? ` <span class="text-[9px] px-1 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200 font-bold">Critical</span>` : '';
+            const initialVal = unwrapParamVal(upstreamParams[pKey]) ?? unwrapParamVal(upstreamImm[pKey]) ?? p.default_value ?? '';
+            const inputId = `newprod-param-${idx}`;
+            const controlHtml = this._renderParameterControlHtml(p, inputId, initialVal, { attrName: 'data-param-key', keyVal: pKey });
+            const colSpanCls = ['RADIO', 'PDF'].includes(String(p.data_type || '').toUpperCase()) ? 'sm:col-span-2' : '';
+            return `
+              <div class="${colSpanCls}">
+                <label class="block text-xs font-bold text-gray-700 mb-1" for="${inputId}">${this._escapeHtml(pNameLbl)}${unitBadge}${critBadge}</label>
+                ${controlHtml}
+              </div>`;
+          }).join('');
+        } else {
+          paramsSec.classList.add('hidden');
+          paramsContainer.innerHTML = '';
+        }
+      }
       return;
     }
 
@@ -2056,8 +2479,8 @@ const StagePage = {
           const unitBadge = p.unit ? ` <span class="text-[10px] text-gray-400 font-normal">(${this._escapeHtml(p.unit)})</span>` : '';
           const critBadge = p.is_critical ? ` <span class="text-[9px] px-1 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200 font-bold">Critical</span>` : '';
 
-          // Carry forward value from previous stage or selected BoM component
-          let initialVal = upstreamParams[pKey] ?? upstreamImm[pKey] ?? p.default_value ?? '';
+          // Carry forward value from previous stage or selected BoM component (unwrapping structured ledger entries)
+          let initialVal = unwrapParamVal(upstreamParams[pKey]) ?? unwrapParamVal(upstreamImm[pKey]) ?? p.default_value ?? '';
           if (!initialVal && pKey === 'internal_pn') initialVal = item.item_code || '';
           if (!initialVal && pKey === 'manufacturer') initialVal = item.manufacturer || '';
           if (!initialVal && pKey === 'serial_number' && item.serial_number) initialVal = item.serial_number;
@@ -2066,32 +2489,11 @@ const StagePage = {
           if (pKey === 'internal_component_id' && !initialVal) needsNextId = true;
 
           const inputId = `newprod-param-${idx}`;
-          const dType = String(p.data_type || 'TEXT').toUpperCase();
-          const opts = Array.isArray(p.options) ? p.options : [];
-          let controlHtml = '';
-
-          if (opts.length > 0) {
-            const optHtml = ['<option value="">-- Select --</option>'].concat(
-              opts.map(opt => `<option value="${this._escapeHtml(opt)}" ${String(initialVal) === String(opt) ? 'selected' : ''}>${this._escapeHtml(opt)}</option>`)
-            ).join('');
-            controlHtml = `<select id="${inputId}" data-param-key="${this._escapeHtml(pKey)}" class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">${optHtml}</select>`;
-          } else if (dType === 'BOOLEAN') {
-            controlHtml = `
-              <select id="${inputId}" data-param-key="${this._escapeHtml(pKey)}" class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
-                <option value="">-- Select --</option>
-                <option value="Yes" ${String(initialVal).toLowerCase() === 'yes' || String(initialVal).toLowerCase() === 'true' ? 'selected' : ''}>Yes / Pass</option>
-                <option value="No" ${String(initialVal).toLowerCase() === 'no' || String(initialVal).toLowerCase() === 'false' ? 'selected' : ''}>No / Fail</option>
-              </select>`;
-          } else if (dType === 'NUMBER') {
-            controlHtml = `<input type="number" step="any" id="${inputId}" data-param-key="${this._escapeHtml(pKey)}" value="${this._escapeHtml(initialVal)}" placeholder="Enter ${this._escapeHtml(pNameLbl)}" class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">`;
-          } else if (dType === 'DATE') {
-            controlHtml = `<input type="date" id="${inputId}" data-param-key="${this._escapeHtml(pKey)}" value="${this._escapeHtml(initialVal)}" class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">`;
-          } else {
-            controlHtml = `<input type="text" id="${inputId}" data-param-key="${this._escapeHtml(pKey)}" value="${this._escapeHtml(initialVal)}" placeholder="Enter ${this._escapeHtml(pNameLbl)}" class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">`;
-          }
+          const controlHtml = this._renderParameterControlHtml(p, inputId, initialVal, { attrName: 'data-param-key', keyVal: pKey });
+          const colSpanCls = ['RADIO', 'PDF'].includes(String(p.data_type || '').toUpperCase()) ? 'sm:col-span-2' : '';
 
           return `
-            <div>
+            <div class="${colSpanCls}">
               <label class="block text-xs font-bold text-gray-700 mb-1" for="${inputId}">${this._escapeHtml(pNameLbl)}${unitBadge}${critBadge}</label>
               ${controlHtml}
             </div>`;
@@ -2156,6 +2558,530 @@ const StagePage = {
     }
   },
 
+  // =========================================================================
+  // SELECTED INPUTS TREE (MULTI-QUANTITY >), COMPONENT INFO, REPLACE & FIX
+  // =========================================================================
+  toggleSelectedInputGroup: function(groupKey) {
+    if (!this._expandedInputGroups) this._expandedInputGroups = new Set();
+    if (this._expandedInputGroups.has(groupKey)) {
+      this._expandedInputGroups.delete(groupKey);
+    } else {
+      this._expandedInputGroups.add(groupKey);
+    }
+    this._renderSelectedInputsTree();
+  },
+
+  _renderSingleSelectedInputRowHtml: function(it, nested = false) {
+    const isBulk = (it.is_traceable === false);
+    const availQty = parseFloat(it.quantity || '1') || 1;
+    const prevQtyEl = it.id ? document.querySelector(`[data-consume-qty-for="${it.id}"]`) : null;
+    const savedQtyVal = prevQtyEl ? prevQtyEl.value : '1';
+    const bulkQtyCtrl = isBulk
+      ? `<label class="inline-flex items-center space-x-1 ml-1 pl-1.5 border-l border-indigo-200 text-[10px] font-sans text-amber-800">
+           <span>Use:</span>
+           <input type="number" step="any" min="0.01" max="${availQty}" value="${this._escapeHtml(savedQtyVal)}"
+                  data-consume-qty-for="${this._escapeHtml(it.id)}"
+                  class="w-14 px-1 py-0.5 text-[10px] font-mono border border-amber-300 rounded bg-amber-50 text-amber-900 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                  title="Quantity to consume from this bulk lot (available: ${availQty})">
+           <span class="text-gray-400">/ ${this._escapeHtml(it.quantity || '1')}</span>
+         </label>`
+      : '';
+    const srcName = it.stage_name || it.stage_key || 'Previous Unit';
+    const snText = it.serial_number || it.name || 'Unit';
+    return `
+      <div class="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border ${nested ? 'border-indigo-100' : 'border-indigo-200'} text-[11px]">
+        <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+          ${nested ? '<span class="text-indigo-400 font-bold">↳</span>' : `<span class="px-1.5 py-0.5 rounded font-mono font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px]">${this._escapeHtml(it.item_code || 'N/A')}</span>`}
+          <span class="font-mono font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 text-[10px]">${this._escapeHtml(snText)}</span>
+          ${nested ? '' : `<span class="font-semibold text-gray-800 truncate max-w-[160px]">${this._escapeHtml(it.name || '')}</span>`}
+          <span class="text-[10px] text-gray-500">from ${this._escapeHtml(srcName)}</span>
+          ${bulkQtyCtrl}
+        </div>
+        <div class="flex items-center space-x-1.5 shrink-0">
+          <button type="button" onclick="StagePage.openInputComponentInfoModal('${it.id}')"
+                  class="px-2 py-0.5 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold transition-colors"
+                  title="View all recorded parameters, sub-components & attached PDFs">
+            ℹ️ Info
+          </button>
+          <button type="button" onclick="StagePage.openReplaceInputModal('${it.id}')"
+                  class="px-2 py-0.5 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition-colors"
+                  title="Mark this component as faulty, return to originating Work Center, and get a replacement">
+            🔄 Replace
+          </button>
+        </div>
+      </div>`;
+  },
+
+  _renderSelectedInputsTree: function() {
+    const bomChipsEl = document.getElementById('newprod-selected-bom-chips');
+    if (!bomChipsEl) return;
+
+    const items = Array.isArray(this.selectedInputItems) ? this.selectedInputItems : [];
+    const upstreamItems = items.filter(it => it && it.source_type === 'PREVIOUS_STAGE' && it.id);
+
+    if (upstreamItems.length === 0) {
+      bomChipsEl.classList.add('hidden');
+      bomChipsEl.innerHTML = '';
+      return;
+    }
+
+    // Group selected upstream parts by item_code so multi-quantity inputs form a collapsible tree (>)
+    const groups = [];
+    const groupMap = new Map();
+    upstreamItems.forEach(it => {
+      const codeKey = String(it.item_code || it.name || it.id).toUpperCase();
+      if (!groupMap.has(codeKey)) {
+        const g = { key: codeKey, item_code: it.item_code || '', name: it.name || it.item_code || 'Component', items: [] };
+        groupMap.set(codeKey, g);
+        groups.push(g);
+      }
+      groupMap.get(codeKey).items.push(it);
+    });
+
+    if (!this._expandedInputGroups) this._expandedInputGroups = new Set();
+
+    bomChipsEl.classList.remove('hidden');
+    bomChipsEl.innerHTML = groups.map(g => {
+      if (g.items.length === 1) {
+        return this._renderSingleSelectedInputRowHtml(g.items[0], false);
+      }
+      const isOpen = this._expandedInputGroups.has(g.key);
+      const escKey = this._escapeHtml(g.key);
+      const childrenHtml = isOpen
+        ? `<div class="mt-1.5 ml-4 pl-2.5 border-l-2 border-indigo-200 space-y-1.5">
+             ${g.items.map(child => this._renderSingleSelectedInputRowHtml(child, true)).join('')}
+           </div>`
+        : '';
+      return `
+        <div class="rounded-lg bg-white/90 border border-indigo-200 p-2">
+          <button type="button" onclick="StagePage.toggleSelectedInputGroup('${escKey}')"
+                  class="w-full flex items-center justify-between gap-2 text-left text-[11px] hover:bg-indigo-50/60 rounded px-1 py-0.5 transition-colors">
+            <span class="flex items-center space-x-2 min-w-0">
+              <span class="w-4 h-4 rounded bg-indigo-100 text-indigo-800 flex items-center justify-center font-extrabold text-[10px] shrink-0">${isOpen ? '▾' : '▸'}</span>
+              <span class="px-1.5 py-0.5 rounded font-mono font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px]">${this._escapeHtml(g.item_code)}</span>
+              <span class="font-bold text-gray-900 truncate">${this._escapeHtml(g.name)}</span>
+              <span class="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200 text-[10px] font-bold shrink-0">${g.items.length} parts</span>
+            </span>
+            <span class="text-[10px] font-semibold text-indigo-600 shrink-0">${isOpen ? 'Hide parts' : 'Expand parts ▸'}</span>
+          </button>
+          ${childrenHtml}
+        </div>`;
+    }).join('');
+  },
+
+  toggleInfoSubtreeNode: function(domId) {
+    const el = document.getElementById(domId);
+    const caret = document.getElementById(`${domId}-caret`);
+    if (!el) return;
+    const willOpen = el.classList.contains('hidden');
+    el.classList.toggle('hidden', !willOpen);
+    if (caret) caret.textContent = willOpen ? '▾' : '▸';
+  },
+
+  _renderInfoSubtreeHtml: function(nodes, depth = 0, prefix = 'sub') {
+    if (!Array.isArray(nodes) || nodes.length === 0) return '';
+    return nodes.map((node, idx) => {
+      const children = Array.isArray(node.children) ? node.children : [];
+      const hasChildren = children.length > 0;
+      const domId = `${prefix}-${depth}-${idx}`;
+      const snVal = node.allocated_serial_number || node.serial_number || 'Unserialized';
+      const srcLabel = node.source_stage_name || node.source_stage_key || 'Master BoM';
+      const compName = node.component_name || node.name || node.item_code || 'Component';
+      const pdfs = Array.isArray(node.pdf_attachments) ? node.pdf_attachments : [];
+      const pdfChips = pdfs.length > 0
+        ? `<div class="mt-1 flex flex-wrap gap-1.5">${pdfs.map(a => this._formatDisplayParamValue(a.ref || `pdf:${a.id}:${a.filename}`)).join('')}</div>`
+        : '';
+      const infoBtn = node.source_product_id
+        ? `<button type="button" onclick="StagePage.openInputComponentInfoModal('${node.source_product_id}', true)"
+                   class="px-2 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold transition-colors shrink-0">
+             ℹ️ Info
+           </button>`
+        : '';
+      const toggleBtn = hasChildren
+        ? `<button type="button" onclick="StagePage.toggleInfoSubtreeNode('${domId}')"
+                   class="w-5 h-5 rounded bg-indigo-100 hover:bg-indigo-200 text-indigo-800 flex items-center justify-center font-extrabold text-[10px] shrink-0"
+                   title="Expand/collapse sub-components">
+             <span id="${domId}-caret">▸</span>
+           </button>`
+        : `<span class="w-5 h-5 rounded bg-slate-100 text-slate-500 flex items-center justify-center text-[10px] shrink-0">•</span>`;
+
+      return `
+        <div class="${depth > 0 ? 'ml-4 pl-2.5 border-l-2 border-indigo-200' : ''}">
+          <div class="p-2.5 rounded-lg bg-white border border-gray-200 flex items-start justify-between gap-2">
+            <div class="flex items-start space-x-2 min-w-0 flex-1">
+              ${toggleBtn}
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="px-1.5 py-0.5 rounded font-mono font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px]">${this._escapeHtml(node.item_code || 'N/A')}</span>
+                  <span class="font-bold text-gray-900 text-xs">${this._escapeHtml(compName)}</span>
+                  <span class="px-1.5 py-0.5 rounded font-mono font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px]">${this._escapeHtml(snVal)}</span>
+                  ${hasChildren ? `<span class="text-[10px] text-purple-700 font-semibold">(${children.length} sub-part${children.length === 1 ? '' : 's'})</span>` : ''}
+                </div>
+                <div class="text-[10px] text-gray-500 mt-0.5">Origin: ${this._escapeHtml(srcLabel)} · Qty: ${this._escapeHtml(node.quantity || '1')}</div>
+                ${pdfChips}
+              </div>
+            </div>
+            <div class="shrink-0">${infoBtn}</div>
+          </div>
+          ${hasChildren ? `<div id="${domId}" class="hidden mt-1.5 space-y-1.5">${this._renderInfoSubtreeHtml(children, depth + 1, domId)}</div>` : ''}
+        </div>`;
+    }).join('');
+  },
+
+  openInputComponentInfoModal: async function(productId, pushHistory = false, preserveHistory = false) {
+    if (!this.currentPU || !productId) return;
+    if (!Array.isArray(this._compInfoHistory)) this._compInfoHistory = [];
+    if (pushHistory && this._currentCompInfoId && this._currentCompInfoId !== productId) {
+      this._compInfoHistory.push(this._currentCompInfoId);
+    } else if (!pushHistory && !preserveHistory) {
+      this._compInfoHistory = [];
+    }
+    this._currentCompInfoId = productId;
+
+    const modal = document.getElementById('modal-input-component-info');
+    const titleEl = document.getElementById('compinfo-modal-title');
+    const subEl = document.getElementById('compinfo-modal-subtitle');
+    const bodyEl = document.getElementById('compinfo-modal-body');
+    const backBtn = document.getElementById('btn-compinfo-back');
+
+    if (backBtn) backBtn.classList.toggle('hidden', this._compInfoHistory.length === 0);
+    if (titleEl) titleEl.textContent = 'Component Information';
+    if (subEl) subEl.textContent = 'Loading recorded parameters & sub-components...';
+    if (bodyEl) bodyEl.innerHTML = `<div class="py-10 text-center text-gray-400">Loading component traceability details...</div>`;
+    if (modal) modal.classList.remove('hidden');
+
+    try {
+      const resp = await AuthAPI.getFinishedProductBoM(this.currentPU.id, productId);
+      const prod = resp.product || {};
+      const bom = resp.bom || resp.bom_components || [];
+      const allPdfs = resp.all_pdf_attachments || prod.all_pdf_attachments || [];
+
+      if (titleEl) titleEl.textContent = `${prod.product_name || 'Component'} (${prod.product_code || 'N/A'})`;
+      if (subEl) subEl.textContent = `SN: ${prod.serial_number || 'N/A'} · Origin: ${prod.stage_name || prod.stage_key || '—'}`;
+
+      const isFaulty = String(prod.inspection_status || '').toUpperCase() === 'FAULTY' || String(prod.status || '').toUpperCase() === 'REJECTED';
+      const statusBadge = isFaulty
+        ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">❌ FAULTY</span>`
+        : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">✅ ${this._escapeHtml(prod.status || 'OK')}</span>`;
+
+      // 1. Aggregated PDF documents from this component & all sub-components
+      const docsHtml = allPdfs.length > 0 ? `
+        <div class="p-3.5 rounded-xl bg-rose-50/60 border border-rose-200 space-y-2">
+          <div class="flex items-center justify-between">
+            <h4 class="text-[11px] font-extrabold uppercase tracking-wider text-rose-900">📎 Attached PDF Documents (${allPdfs.length}) — Component &amp; Sub-Components</h4>
+          </div>
+          <div class="space-y-1.5">
+            ${allPdfs.map(att => `
+              <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-white border border-rose-200">
+                <div class="min-w-0">
+                  <div class="font-bold text-gray-900 text-xs truncate">📄 ${this._escapeHtml(att.filename)}</div>
+                  <div class="text-[10px] text-gray-500 font-mono">
+                    Param: ${this._escapeHtml(att.param_key || 'pdf')} · From: ${this._escapeHtml(att.source_product_code || '')} (${this._escapeHtml(att.source_serial || '')}) @ ${this._escapeHtml(att.source_stage_name || att.source_stage_key || '—')}
+                  </div>
+                </div>
+                <div class="shrink-0">${this._formatDisplayParamValue(att.ref || `pdf:${att.id}:${att.filename}`)}</div>
+              </div>
+            `).join('')}
+          </div>
+        </div>` : '';
+
+      // 2. All Recorded Parameters till now (parameter_values + non-internal immutable_fields)
+      const pvals = (prod.parameter_values && typeof prod.parameter_values === 'object') ? prod.parameter_values : {};
+      const imm = (prod.immutable_fields && typeof prod.immutable_fields === 'object') ? prod.immutable_fields : {};
+      const skipKeys = new Set(['is_traceable', 'rework_history', 'consumptions', 'source_item_code', 'source_item_name', 'source_product_id', 'source_stage_key', 'source_serial_number']);
+      const rows = [];
+      const seenNorm = new Set();
+
+      Object.entries(pvals).forEach(([k, v]) => {
+        if (v === '' || v === null || v === undefined || skipKeys.has(k)) return;
+        const isObj = (v && typeof v === 'object' && 'value' in v);
+        rows.push({
+          key: k,
+          value: isObj ? v.value : v,
+          unit: isObj ? (v.unit || '') : '',
+          stage: isObj ? (v.stage_key || prod.stage_key || '—') : (prod.stage_key || '—'),
+          by: isObj ? (v.recorded_by || prod.created_by || 'Operator') : (prod.created_by || 'Operator')
+        });
+        seenNorm.add(k.toLowerCase());
+      });
+      Object.entries(imm).forEach(([k, v]) => {
+        if (v === '' || v === null || v === undefined || typeof v === 'object' || skipKeys.has(k) || seenNorm.has(k.toLowerCase())) return;
+        rows.push({
+          key: k,
+          value: v,
+          unit: '',
+          stage: prod.stage_key || '—',
+          by: prod.created_by || 'Operator'
+        });
+      });
+
+      const paramsTableHtml = rows.length > 0 ? `
+        <div class="bg-white border border-gray-200 rounded-xl overflow-hidden">
+          <div class="px-3.5 py-2 bg-slate-50 border-b border-gray-200 text-[11px] font-extrabold uppercase tracking-wider text-slate-700">
+            📊 All Recorded Parameters Till Now (${rows.length})
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs border-collapse">
+              <thead class="bg-gray-50 text-[10px] font-bold text-gray-500 uppercase border-b border-gray-200">
+                <tr>
+                  <th class="py-2 px-3">Parameter</th>
+                  <th class="py-2 px-3">Recorded Value</th>
+                  <th class="py-2 px-3">Work Center</th>
+                  <th class="py-2 px-3">Recorded By</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100">
+                ${rows.map(r => `
+                  <tr class="hover:bg-slate-50">
+                    <td class="py-2 px-3 font-bold text-gray-800">${this._escapeHtml(r.key.replace(/_/g, ' '))}</td>
+                    <td class="py-2 px-3 font-mono font-bold text-indigo-700">${this._formatDisplayParamValue(r.value, r.unit)}</td>
+                    <td class="py-2 px-3 font-mono text-[10px] text-amber-800">${this._escapeHtml(r.stage)}</td>
+                    <td class="py-2 px-3 text-gray-600">${this._escapeHtml(r.by)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>` : `
+        <div class="p-4 bg-white border border-gray-200 rounded-xl text-center text-gray-400 italic">
+          No parameters recorded on this component yet.
+        </div>`;
+
+      // 3. Sub-components tree
+      const subTreeHtml = bom.length > 0 ? `
+        <div class="bg-white border border-gray-200 rounded-xl p-3.5 space-y-2">
+          <div class="text-[11px] font-extrabold uppercase tracking-wider text-indigo-800">
+            🧬 Constituent Sub-Components (${bom.length})
+          </div>
+          <div class="space-y-1.5">
+            ${this._renderInfoSubtreeHtml(bom, 0, 'compinfo')}
+          </div>
+        </div>` : '';
+
+      const createdDate = prod.created_at ? new Date(prod.created_at).toLocaleString() : '—';
+      if (bodyEl) {
+        bodyEl.innerHTML = `
+          <div class="p-3.5 bg-white border border-gray-200 rounded-xl flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div class="text-[10px] uppercase font-bold text-gray-400">Component Details</div>
+              <div class="font-extrabold text-gray-900 text-sm">${this._escapeHtml(prod.product_name || 'Component')}</div>
+              <div class="text-[11px] text-gray-600 mt-0.5">
+                Code: <span class="font-mono font-bold">${this._escapeHtml(prod.product_code || 'N/A')}</span> ·
+                Origin: <span class="font-semibold">${this._escapeHtml(prod.stage_name || prod.stage_key || '—')}</span> ·
+                By: ${this._escapeHtml(prod.created_by || 'Operator')} (${this._escapeHtml(createdDate)})
+              </div>
+              ${prod.defect_reason ? `<div class="mt-1 text-[11px] font-bold text-rose-700">Defect: ${this._escapeHtml(prod.defect_reason)}</div>` : ''}
+            </div>
+            <div class="text-right space-y-1">
+              <div class="font-mono font-extrabold text-xs px-2.5 py-1 rounded bg-indigo-50 border border-indigo-200 text-indigo-900">🏷️ ${this._escapeHtml(prod.serial_number || 'N/A')}</div>
+              <div>${statusBadge}</div>
+            </div>
+          </div>
+          ${docsHtml}
+          ${paramsTableHtml}
+          ${subTreeHtml}
+        `;
+      }
+    } catch (err) {
+      console.error('Failed to load component info:', err);
+      if (bodyEl) {
+        bodyEl.innerHTML = `<div class="p-4 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 font-semibold">Failed to load component info: ${this._escapeHtml(err.message)}</div>`;
+      }
+    }
+  },
+
+  goBackInputComponentInfo: function() {
+    if (!Array.isArray(this._compInfoHistory) || this._compInfoHistory.length === 0) return;
+    const prevId = this._compInfoHistory.pop();
+    this._currentCompInfoId = null;
+    this.openInputComponentInfoModal(prevId, false, true);
+  },
+
+  openReplaceInputModal: function(productId) {
+    if (!this.canWorkInCurrentStage()) {
+      showToast('Read-only access: only assigned workstation users can replace components.', 'error');
+      return;
+    }
+    const item = (this.selectedInputItems || []).find(it => it.id === productId)
+      || (this.availableInputItems || []).find(it => it.id === productId);
+    if (!item) {
+      showToast('Input component not found.', 'error');
+      return;
+    }
+
+    document.getElementById('replace-input-product-id').value = item.id;
+    document.getElementById('replace-input-comp-name').textContent = `${item.name || item.item_code} (${item.item_code || 'N/A'})`;
+    document.getElementById('replace-input-comp-sn').textContent = `SN: ${item.serial_number || 'N/A'}`;
+    document.getElementById('replace-input-origin-stage').textContent = `Origin: ${item.stage_name || item.stage_key}`;
+    const reasonEl = document.getElementById('replace-input-reason');
+    if (reasonEl) reasonEl.value = '';
+
+    // List conforming AVAILABLE candidates of the same component from the originating Work Center
+    const candidates = (this.availableInputItems || []).filter(c =>
+      c.id !== item.id
+      && String(c.stage_key || '') === String(item.stage_key || '')
+      && String(c.item_code || '').toUpperCase() === String(item.item_code || '').toUpperCase()
+      && c.status === 'AVAILABLE'
+    );
+    const sel = document.getElementById('replace-input-candidate');
+    const hint = document.getElementById('replace-input-availability-hint');
+    if (sel) {
+      sel.innerHTML = `<option value="">Auto-select next available conforming unit (FIFO)</option>` +
+        candidates.map(c => `<option value="${this._escapeHtml(c.id)}">${this._escapeHtml(c.serial_number || c.id)} (${this._escapeHtml(c.stage_name || c.stage_key)})</option>`).join('');
+    }
+    if (hint) {
+      if (candidates.length > 0) {
+        hint.textContent = `${candidates.length} conforming replacement unit(s) currently available in ${item.stage_name || item.stage_key}.`;
+        hint.className = 'text-[10px] text-emerald-700 font-semibold mt-1';
+      } else {
+        hint.textContent = `⚠️ No conforming replacement currently visible in ${item.stage_name || item.stage_key} — server will verify live stock on submit.`;
+        hint.className = 'text-[10px] text-amber-700 font-semibold mt-1';
+      }
+    }
+
+    const modal = document.getElementById('modal-replace-input');
+    if (modal) modal.classList.remove('hidden');
+    if (reasonEl) setTimeout(() => reasonEl.focus(), 50);
+  },
+
+  submitReplaceInputComponent: async function(event) {
+    if (event) event.preventDefault();
+    const productId = document.getElementById('replace-input-product-id')?.value || '';
+    const reason = (document.getElementById('replace-input-reason')?.value || '').trim();
+    const replacementId = (document.getElementById('replace-input-candidate')?.value || '').trim();
+    if (!productId || !reason) {
+      showToast('Please provide a defect/return reason before replacing the component.', 'error');
+      return;
+    }
+
+    const btn = document.getElementById('btn-confirm-replace-input');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Replacing...';
+    }
+    try {
+      const resp = await AuthAPI.replaceStageInputComponent(
+        this.currentPU.id,
+        this.currentStageKey,
+        productId,
+        reason,
+        replacementId
+      );
+      const rep = resp.replacement;
+      if (rep) {
+        // Swap old component for newly reserved replacement inside selectedInputItems & availableInputItems
+        this.selectedInputItems = (this.selectedInputItems || []).map(it => it.id === productId ? rep : it);
+        if (this.selectedInputItem && this.selectedInputItem.id === productId) {
+          this.selectedInputItem = rep;
+          const selSnEl = document.getElementById('newprod-selected-input-sn');
+          if (selSnEl && this.selectedInputItems.length === 1 && rep.serial_number) {
+            selSnEl.textContent = `SN: ${rep.serial_number}`;
+          }
+          const pSerial = document.getElementById('newprod-serial');
+          if (pSerial && this.selectedInputItems.length === 1 && rep.serial_number) {
+            const pCode = document.getElementById('newprod-code')?.value?.trim() || '';
+            if (pCode.toUpperCase() === String(rep.item_code || '').toUpperCase()) {
+              pSerial.value = rep.serial_number;
+            }
+          }
+        }
+        if (this.selectedReservedIds) {
+          this.selectedReservedIds.delete(productId);
+          this.selectedReservedIds.add(rep.id);
+        }
+        this.availableInputItems = (this.availableInputItems || [])
+          .filter(it => it.id !== productId)
+          .map(it => it.id === rep.id ? rep : it);
+        if (!this.availableInputItems.some(it => it.id === rep.id)) {
+          this.availableInputItems.unshift(rep);
+        }
+        this._renderSelectedInputsTree();
+      }
+      this.closeOverlayModal('modal-replace-input');
+      showToast(resp.message || 'Component replaced successfully.', 'success');
+    } catch (err) {
+      console.error('Replace input failed:', err);
+      showToast('Replace failed: ' + err.message, 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<span>🔄</span><span>Return Faulty &amp; Get Replacement</span>';
+      }
+    }
+  },
+
+  openResolveFaultyModal: function(productId) {
+    if (!this.canWorkInCurrentStage()) {
+      showToast('Read-only access: only assigned operators in this Work Center can fix or disposition faulty components.', 'error');
+      return;
+    }
+    const prod = (this.finishedProducts || []).find(p => p.id === productId);
+    if (!prod) {
+      showToast('Component not found.', 'error');
+      return;
+    }
+    const imm = prod.immutable_fields || {};
+    document.getElementById('resolve-faulty-product-id').value = prod.id;
+    document.getElementById('resolve-faulty-name').textContent = `${prod.product_name || 'Component'} (${prod.product_code || 'N/A'})`;
+    document.getElementById('resolve-faulty-sn').textContent = `SN: ${prod.serial_number || 'N/A'}`;
+    document.getElementById('resolve-faulty-reason').textContent = `Defect: ${prod.defect_reason || 'Marked as faulty'}`;
+
+    const retMeta = document.getElementById('resolve-faulty-return-meta');
+    if (retMeta) {
+      if (imm.returned_from_stage) {
+        retMeta.textContent = `Returned faulty from ${imm.returned_from_stage_name || imm.returned_from_stage} by ${imm.returned_by || 'Downstream Operator'}${imm.replaced_by_serial ? ` (replaced with ${imm.replaced_by_serial})` : ''}`;
+        retMeta.classList.remove('hidden');
+      } else {
+        retMeta.classList.add('hidden');
+      }
+    }
+
+    const radios = document.getElementsByName('resolve-faulty-action');
+    radios.forEach(r => { r.checked = (r.value === 'FIX'); });
+    const notesEl = document.getElementById('resolve-faulty-notes');
+    if (notesEl) notesEl.value = '';
+
+    const modal = document.getElementById('modal-resolve-faulty');
+    if (modal) modal.classList.remove('hidden');
+  },
+
+  submitResolveFaulty: async function(event) {
+    if (event) event.preventDefault();
+    const productId = document.getElementById('resolve-faulty-product-id')?.value || '';
+    const notes = (document.getElementById('resolve-faulty-notes')?.value || '').trim();
+    let action = 'FIX';
+    document.getElementsByName('resolve-faulty-action').forEach(r => {
+      if (r.checked) action = r.value;
+    });
+    if (!productId) return;
+
+    const btn = document.getElementById('btn-confirm-resolve-faulty');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Saving...';
+    }
+    try {
+      const resp = await AuthAPI.resolveFaultyProduct(
+        this.currentPU.id,
+        this.currentStageKey,
+        productId,
+        action,
+        notes
+      );
+      this.closeOverlayModal('modal-resolve-faulty');
+      showToast(resp.message || 'Faulty component disposition saved.', 'success');
+      await this.loadFinishedProducts();
+    } catch (err) {
+      console.error('Resolve faulty failed:', err);
+      showToast('Failed to update component: ' + err.message, 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Save Decision';
+      }
+    }
+  },
+
   submitAddProduct: async function(event) {
     if (event) event.preventDefault();
     if (!this.canWorkInCurrentStage()) {
@@ -2199,6 +3125,18 @@ const StagePage = {
         source_item_code: sel.item_code || '',
         source_item_name: sel.name || ''
       };
+      // Collect any downstream stage-assigned parameters rendered for this non-traceable batch
+      const ntParamsContainer = document.getElementById('newprod-assigned-params-container');
+      if (ntParamsContainer) {
+        ntParamsContainer.querySelectorAll('[data-param-key]').forEach(ctrl => {
+          const pKey = ctrl.getAttribute('data-param-key');
+          const pVal = (ctrl.value || '').trim();
+          if (pKey && pVal !== '') {
+            ntParams[pKey] = pVal;
+            ntImm[pKey] = pVal;
+          }
+        });
+      }
       const reservedIds = [];
       if (sel.source_type === 'PREVIOUS_STAGE' && sel.id) {
         ntImm.source_product_id = sel.id;
@@ -2238,8 +3176,8 @@ const StagePage = {
 
     const serial = document.getElementById('newprod-serial')?.value?.trim() || '';
     const qty = document.getElementById('newprod-quantity')?.value?.trim() || '1';
-    const storage = document.getElementById('newprod-storage')?.value?.trim() || 'Cleanroom Storage Bay';
-    const mfg = document.getElementById('newprod-manufacturer')?.value?.trim() || 'TII In-House Assembly';
+    const storage = document.getElementById('newprod-storage')?.value?.trim() || 'Main Storage Bay';
+    const mfg = document.getElementById('newprod-manufacturer')?.value?.trim() || 'In-House Assembly';
 
     // Gather stage assigned properties
     const parameterValues = {};
@@ -2296,7 +3234,9 @@ const StagePage = {
       if (sel.source_type === 'PREVIOUS_STAGE' && sel.id) {
         reservedProductIds.push(sel.id);
       }
-      bomComponents.push({
+      const consumeQtyInput = (sel.id && document.querySelector(`[data-consume-qty-for="${sel.id}"]`)) || null;
+      const consumeQtyVal = consumeQtyInput ? consumeQtyInput.value.trim() : '';
+      const entryObj = {
         item_code: sel.item_code || '',
         component_name: sel.name || '',
         name: sel.name || '',
@@ -2305,8 +3245,14 @@ const StagePage = {
         source_stage_key: sel.stage_key || '',
         serial_number: sel.serial_number || '',
         allocated_serial_number: sel.serial_number || '',
-        quantity: sel.quantity || qty
-      });
+        quantity: consumeQtyVal || (sel.is_traceable === false && selectedList.length > 1 ? '1' : (sel.quantity || qty))
+      };
+      if (consumeQtyVal) {
+        entryObj.consume_quantity = consumeQtyVal;
+      } else if (sel.is_traceable === false && selectedList.length > 1) {
+        entryObj.consume_quantity = '1';
+      }
+      bomComponents.push(entryObj);
     });
 
     try {
@@ -2435,24 +3381,34 @@ const StagePage = {
       if (dynamicFields.length === 0) {
         dynContainer.innerHTML = `<p class="col-span-2 text-[11px] text-gray-400 italic">No additional dynamic fields configured for this stage.</p>`;
       } else {
+        const paramDefs = Array.isArray(this.assignedParameters) ? this.assignedParameters : [];
+        const pvals = (prod.parameter_values && typeof prod.parameter_values === 'object') ? prod.parameter_values : {};
+        const unwrapVal = (v) => (v && typeof v === 'object' && 'value' in v) ? v.value : v;
         dynContainer.innerHTML = dynamicFields.map(field => {
           const fieldId = `editprod-field-${field.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase()}`;
-          const currentVal = imm[field] || '';
           const normField = field.toLowerCase().trim();
+          const paramDef = paramDefs.find(p => String(p.param_key || '').toLowerCase() === normField) || { param_key: field, name: field, data_type: 'TEXT', options: [] };
+          const currentVal = (imm[field] !== undefined && imm[field] !== '') ? imm[field] : (unwrapVal(pvals[field]) ?? unwrapVal(pvals[normField]) ?? '');
           const isAlwaysImmutable = normField === 'internal_component_id' || normField === 'serial_number';
           const isMutable = !isAlwaysImmutable && (mutableParams.length === 0 || mutableParams.includes(field) || mutableParams.includes(normField));
+          const displayLbl = paramDef.name || field;
+          const colSpanCls = ['RADIO', 'PDF'].includes(String(paramDef.data_type || '').toUpperCase()) ? 'sm:col-span-2' : '';
+          const controlHtml = this._renderParameterControlHtml(paramDef, fieldId, currentVal, {
+            attrName: 'data-field-name',
+            keyVal: field,
+            readOnly: !isMutable,
+            accent: 'amber',
+            productId: prod.id
+          });
           return `
-            <div>
+            <div class="${colSpanCls}">
               <label class="flex items-center justify-between text-xs font-bold text-gray-700 mb-1" for="${fieldId}">
-                <span>${field}</span>
+                <span>${this._escapeHtml(displayLbl)}</span>
                 <span class="text-[9px] font-mono px-1.5 py-0.2 rounded ${isMutable ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-slate-100 text-slate-500 border border-slate-200'}">
                   ${isMutable ? 'Mutable' : '🔒 Immutable'}
                 </span>
               </label>
-              <input type="text" id="${fieldId}" data-field-name="${field}" value="${currentVal}"
-                     ${isMutable ? '' : 'readonly'}
-                     placeholder="Enter ${field} value"
-                     class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-medium ${isMutable ? 'bg-white' : 'bg-slate-100 text-gray-500 cursor-not-allowed'}">
+              ${controlHtml}
             </div>
           `;
         }).join('');
@@ -2493,14 +3449,14 @@ const StagePage = {
     properties['Storage Location'] = storage;
     properties['Manufacturer'] = manufacturer;
 
-    // Read dynamic fields
+    // Read dynamic fields (supports text, number, select, boolean, and RADIO tick options)
     const dynContainer = document.getElementById('editprod-dynamic-fields-container');
     if (dynContainer) {
-      const inputs = dynContainer.querySelectorAll('input[data-field-name]');
-      inputs.forEach(inp => {
-        const fieldName = inp.getAttribute('data-field-name');
+      const controls = dynContainer.querySelectorAll('[data-field-name]');
+      controls.forEach(ctrl => {
+        const fieldName = ctrl.getAttribute('data-field-name');
         if (fieldName) {
-          properties[fieldName] = inp.value.trim();
+          properties[fieldName] = (ctrl.value || '').trim();
         }
       });
     }
@@ -2526,7 +3482,7 @@ const StagePage = {
 
       this.closeModals();
       showToast('Product properties updated successfully (Product identity remains immutable).', 'success');
-      this.renderProductsRegistry();
+      await this.loadFinishedProducts();
     } catch (err) {
       console.error('Failed to update product properties:', err);
       showToast('Failed to update product properties: ' + err.message, 'error');
@@ -2582,14 +3538,17 @@ const StagePage = {
       const widgets = child.enabled_widgets || {};
 
       const widgetPills = [];
-      if (widgets.auto_tag_generator && widgets.auto_tag_generator.enabled !== false) {
+      if (widgets.auto_tag_generator && widgets.auto_tag_generator.enabled === true) {
         widgetPills.push('<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-100 text-purple-800 border border-purple-200">🏷️ Auto-Tag</span>');
       }
-      if (widgets.tag_scanner && widgets.tag_scanner.enabled !== false) {
+      if (widgets.tag_scanner && widgets.tag_scanner.enabled === true) {
         widgetPills.push('<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">📷 Scanner</span>');
       }
-      if (widgets.tag_printer && widgets.tag_printer.enabled !== false) {
+      if (widgets.tag_printer && widgets.tag_printer.enabled === true) {
         widgetPills.push('<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">🖨️ Printer</span>');
+      }
+      if (widgets.instructions_pdf && widgets.instructions_pdf.enabled === true) {
+        widgetPills.push('<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-100 text-sky-800 border border-sky-200">📄 Instructions</span>');
       }
 
       const childTooltip = this._escapeHtml(child.description || `${child.name} (${child.stage_key})`);
@@ -2648,33 +3607,33 @@ const StagePage = {
 
     const widgets = st.enabled_widgets || {};
 
-    // Auto Tag Generator Card
+    // Auto Tag Generator Card (shown strictly when explicitly enabled)
     const autotagCard = document.getElementById('widget-card-autotag');
     if (autotagCard) {
-      if (widgets.auto_tag_generator && widgets.auto_tag_generator.enabled === false) {
-        autotagCard.classList.add('hidden');
-      } else {
+      if (widgets.auto_tag_generator && widgets.auto_tag_generator.enabled === true) {
         autotagCard.classList.remove('hidden');
+      } else {
+        autotagCard.classList.add('hidden');
       }
     }
 
-    // Tag Scanner Card
+    // Tag Scanner Card (shown strictly when explicitly enabled)
     const scannerCard = document.getElementById('widget-card-scanner');
     if (scannerCard) {
-      if (widgets.tag_scanner && widgets.tag_scanner.enabled === false) {
-        scannerCard.classList.add('hidden');
-      } else {
+      if (widgets.tag_scanner && widgets.tag_scanner.enabled === true) {
         scannerCard.classList.remove('hidden');
+      } else {
+        scannerCard.classList.add('hidden');
       }
     }
 
-    // Tag Printer Card
+    // Tag Printer Card (shown strictly when explicitly enabled)
     const printerCard = document.getElementById('widget-card-printer');
     if (printerCard) {
-      if (widgets.tag_printer && widgets.tag_printer.enabled === false) {
-        printerCard.classList.add('hidden');
-      } else {
+      if (widgets.tag_printer && widgets.tag_printer.enabled === true) {
         printerCard.classList.remove('hidden');
+      } else {
+        printerCard.classList.add('hidden');
       }
     }
 
@@ -2829,15 +3788,15 @@ const StagePage = {
       tag = this.generateNextUniqueTag();
     }
 
+    this.pendingGeneratedTag = tag;
     this.openAddProductModal();
 
     const serialInput = document.getElementById('newprod-serial');
     if (serialInput) {
       serialInput.value = tag;
-      serialInput.focus();
     }
 
-    showToast(`Applied generated serial: ${tag}`, 'success');
+    showToast(`Generated tag "${tag}" queued for new product — select an input component to apply.`, 'success');
   },
 
   handleScannerInput: function(val) {
@@ -2853,7 +3812,41 @@ const StagePage = {
 
     const lowerVal = inputStr.toLowerCase();
 
-    // 1. Check BoM inputs of current stage
+    // 1. Check live upstream source_stages inputs (availableInputItems)
+    const availInputs = Array.isArray(this.availableInputItems) ? this.availableInputItems : [];
+    const matchedUpstream = availInputs.find(it =>
+      (it.serial_number && String(it.serial_number).toLowerCase() === lowerVal) ||
+      (it.internal_component_id && String(it.internal_component_id).toLowerCase() === lowerVal) ||
+      (it.item_code && String(it.item_code).toLowerCase() === lowerVal) ||
+      (it.id && String(it.id).toLowerCase() === lowerVal)
+    );
+
+    if (matchedUpstream) {
+      const srcLabel = matchedUpstream.source_type === 'PREVIOUS_STAGE'
+        ? `From ${matchedUpstream.stage_name || matchedUpstream.stage_key}`
+        : 'Master BoM Component';
+      const snText = matchedUpstream.serial_number ? `SN: ${matchedUpstream.serial_number} | ` : '';
+      const qtyText = matchedUpstream.quantity ? `Qty: ${matchedUpstream.quantity}` : '';
+      const statusText = matchedUpstream.status ? `Status: ${matchedUpstream.status}` : 'Ready';
+      resultEl.className = 'mt-2 text-[11px] p-2.5 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-900';
+      resultEl.innerHTML = `
+        <div class="flex items-center space-x-1.5 font-bold mb-0.5">
+          <span>✅</span><span>Upstream Source Input Verified:</span>
+        </div>
+        <div>
+          <strong>${this._escapeHtml(matchedUpstream.name || matchedUpstream.item_code)}</strong> (${this._escapeHtml(matchedUpstream.item_code || 'N/A')})
+          <span class="block text-[10px] text-emerald-700 mt-0.5">${this._escapeHtml(srcLabel)} | ${this._escapeHtml(snText)}${this._escapeHtml(statusText)}${qtyText ? ' | ' + this._escapeHtml(qtyText) : ''}</span>
+        </div>
+      `;
+      const printCode = document.getElementById('widget-print-preview-code');
+      if (printCode) printCode.textContent = matchedUpstream.item_code || 'INPUT-ITEM';
+      const printSn = document.getElementById('widget-print-preview-sn');
+      if (printSn) printSn.textContent = matchedUpstream.serial_number || inputStr;
+      this.renderLiveQrSvg(matchedUpstream.serial_number || inputStr);
+      return;
+    }
+
+    // 2. Check BoM inputs configured on current stage
     const bomInputs = (this.currentStage && Array.isArray(this.currentStage.bom_inputs)) ? this.currentStage.bom_inputs : [];
     const matchedBom = bomInputs.find(b => 
       (b.component_id && b.component_id.toLowerCase() === lowerVal) ||
@@ -2868,8 +3861,8 @@ const StagePage = {
           <span>✅</span><span>BoM Component Verified:</span>
         </div>
         <div>
-          <strong>${matchedBom.name}</strong> (${matchedBom.component_id || matchedBom.part_number || 'N/A'})
-          <span class="block text-[10px] text-emerald-700 mt-0.5">Required Quantity: ${matchedBom.quantity_required || 1} | Unit: ${matchedBom.is_subassembly ? 'Yes' : 'No'}</span>
+          <strong>${this._escapeHtml(matchedBom.name)}</strong> (${this._escapeHtml(matchedBom.component_id || matchedBom.part_number || 'N/A')})
+          <span class="block text-[10px] text-emerald-700 mt-0.5">Required Quantity: ${this._escapeHtml(matchedBom.quantity_required || 1)} | Unit: ${matchedBom.is_subassembly ? 'Yes' : 'No'}</span>
         </div>
       `;
       const printCode = document.getElementById('widget-print-preview-code');
@@ -2880,7 +3873,7 @@ const StagePage = {
       return;
     }
 
-    // 2. Check finished products
+    // 3. Check finished products in current stage
     const prods = this.finishedProducts || [];
     const matchedProd = prods.find(p => 
       (p.serial_number && p.serial_number.toLowerCase() === lowerVal) ||
@@ -2895,8 +3888,8 @@ const StagePage = {
           <span>📦</span><span>Stage Product Match:</span>
         </div>
         <div>
-          <strong>${matchedProd.product_name}</strong> (${matchedProd.product_code})
-          <span class="block text-[10px] text-indigo-700 mt-0.5">SN: ${matchedProd.serial_number} | QA: ${matchedProd.qa_status || 'PASSED'} | Qty: ${matchedProd.quantity}</span>
+          <strong>${this._escapeHtml(matchedProd.product_name)}</strong> (${this._escapeHtml(matchedProd.product_code)})
+          <span class="block text-[10px] text-indigo-700 mt-0.5">SN: ${this._escapeHtml(matchedProd.serial_number)} | Status: ${this._escapeHtml(matchedProd.status || 'AVAILABLE')}</span>
         </div>
       `;
       const printCode = document.getElementById('widget-print-preview-code');
@@ -2907,7 +3900,7 @@ const StagePage = {
       return;
     }
 
-    // 3. Check procured inventory components
+    // 4. Check procured inventory components
     const procured = this.procuredComponents || [];
     const matchedProc = procured.find(c => 
       (c.lot_number && c.lot_number.toLowerCase() === lowerVal) ||
@@ -2922,18 +3915,18 @@ const StagePage = {
           <span>📥</span><span>Procured Inventory Match:</span>
         </div>
         <div>
-          <strong>${matchedProc.item_name}</strong> (${matchedProc.item_code || 'N/A'})
-          <span class="block text-[10px] text-teal-700 mt-0.5">Lot: ${matchedProc.lot_number || 'N/A'} | Qty: ${matchedProc.received_quantity || matchedProc.quantity || 1}</span>
+          <strong>${this._escapeHtml(matchedProc.item_name)}</strong> (${this._escapeHtml(matchedProc.item_code || 'N/A')})
+          <span class="block text-[10px] text-teal-700 mt-0.5">Lot: ${this._escapeHtml(matchedProc.lot_number || 'N/A')} | Qty: ${this._escapeHtml(matchedProc.received_quantity || matchedProc.quantity || 1)}</span>
         </div>
       `;
       return;
     }
 
-    // 4. No exact match
+    // 5. No exact match
     resultEl.className = 'mt-2 text-[11px] p-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-900';
     resultEl.innerHTML = `
       <div class="flex items-center space-x-1 font-semibold">
-        <span>⚠️</span><span>Scanned: "<strong>${inputStr}</strong>"</span>
+        <span>⚠️</span><span>Scanned: "<strong>${this._escapeHtml(inputStr)}</strong>"</span>
       </div>
       <span class="block text-[10px] text-amber-800 mt-0.5">No direct BoM or Inventory match. Tag can be assigned as a new product serial.</span>
     `;
@@ -3525,7 +4518,7 @@ const ReceiveWorkspace = {
           <td colspan="8" class="py-10 text-center text-gray-400">
             <div class="text-3xl mb-2">✅</div>
             <p class="font-bold text-gray-600">No Faulty or Damaged Items</p>
-            <p class="text-xs text-gray-400 mt-1">Zero intake rejections currently quarantined. Cleanroom intake is nominal.</p>
+            <p class="text-xs text-gray-400 mt-1">Zero intake rejections currently quarantined. Incoming intake is nominal.</p>
           </td>
         </tr>
       `;
@@ -4016,7 +5009,7 @@ const ReceiveWorkspace = {
 
     const user = AuthState.getUser();
     if (operatorInput) {
-      operatorInput.value = (user && (user.full_name || user.email)) || 'Cleanroom Receiving Tech';
+      operatorInput.value = (user && (user.full_name || user.email)) || 'Receiving Operator';
     }
 
     const tbody = document.getElementById('receive-order-items-tbody');
@@ -4155,8 +5148,8 @@ const ReceiveWorkspace = {
     if (!this.currentPOForReceipt) return;
 
     const po = this.currentPOForReceipt;
-    const location = (document.getElementById('receive-order-location')?.value || 'Cleanroom Receiving Bay 1').trim();
-    const operator = (document.getElementById('receive-order-operator')?.value || 'Cleanroom Receiving Tech').trim();
+    const location = (document.getElementById('receive-order-location')?.value || 'Receiving Bay 1').trim();
+    const operator = (document.getElementById('receive-order-operator')?.value || 'Receiving Operator').trim();
     const defectReason = (document.getElementById('receive-order-defect-reason')?.value || '').trim();
     const errBox = document.getElementById('receive-order-error');
     const submitBtn = document.getElementById('receive-order-submit-btn');

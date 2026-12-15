@@ -395,6 +395,16 @@ const AuthAPI = {
   getStageAvailableInputs: (puId, stageKey) => apiFetch(`/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/available-inputs`),
   reserveStageComponent: (puId, stageKey, productId) => apiFetch(`/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/reserve/${productId}`, { method: 'POST' }),
   releaseStageComponent: (puId, stageKey, productId) => apiFetch(`/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/release/${productId}`, { method: 'POST' }),
+  replaceStageInputComponent: (puId, stageKey, productId, defectReason = '', replacementProductId = '') => apiFetch(
+    `/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/replace-input/${productId}`,
+    {
+      method: 'POST',
+      body: {
+        defect_reason: defectReason,
+        ...(replacementProductId ? { replacement_product_id: replacementProductId } : {})
+      }
+    }
+  ),
   getStageNextComponentId: (puId, stageKey) => apiFetch(`/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/next-id`),
   createFinishedProduct: (puId, stageKey, product) => apiFetch(`/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/products`, {
     method: 'POST',
@@ -500,6 +510,17 @@ const AuthAPI = {
     });
   },
 
+  // Resolve Faulty Component in its originating Work Center (FIX or KEEP_FAULTY)
+  resolveFaultyProduct: (puId, stageKey, productId, action, notes = '') => {
+    const endpoint = stageKey
+      ? `/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/products/${productId}/resolve-faulty`
+      : `/auth/production-units/${puId}/products/${productId}/resolve-faulty`;
+    return apiFetch(endpoint, {
+      method: 'POST',
+      body: { action, notes }
+    });
+  },
+
   // Parameter Carry-Forward Across Stages
   recordStageParameters: (puId, stageKey, recordData) => apiFetch(`/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/record-parameters`, {
     method: 'POST',
@@ -522,6 +543,59 @@ const AuthAPI = {
         body: fd
       }
     );
+  },
+
+  // Component PDF Parameter Attachments (upload & authenticated view/download)
+  uploadStageParameterPdf: (puId, stageKey, paramKey, file, productId = '') => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('param_key', paramKey);
+    if (productId) fd.append('product_id', productId);
+    return apiFetch(
+      `/auth/production-units/${encodeURIComponent(puId)}/stages/${encodeURIComponent(stageKey)}/parameter-pdfs`,
+      {
+        method: 'POST',
+        body: fd
+      }
+    );
+  },
+
+  openComponentParameterPdf: async (puId, attachmentId, filename = 'document.pdf', download = false) => {
+    const url = `${API_CONFIG.baseUrl}/auth/production-units/${encodeURIComponent(puId)}/parameter-pdfs/${encodeURIComponent(attachmentId)}${download ? '?download=1' : ''}`;
+    const token = AuthState.getToken();
+    const res = await fetch(url, {
+      headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+    });
+    if (!res.ok) {
+      let msg = `Failed to load PDF (HTTP ${res.status})`;
+      try {
+        const errData = await res.json();
+        if (errData && errData.error) msg = errData.error;
+      } catch (_) {}
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const objUrl = URL.createObjectURL(blob);
+    if (download) {
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = filename || 'document.pdf';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(objUrl), 10000);
+    } else {
+      const win = window.open(objUrl, '_blank', 'noopener,noreferrer');
+      if (!win) {
+        const a = document.createElement('a');
+        a.href = objUrl;
+        a.download = filename || 'document.pdf';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      }
+      setTimeout(() => URL.revokeObjectURL(objUrl), 60000);
+    }
   }
 };
 

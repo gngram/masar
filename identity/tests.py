@@ -1671,6 +1671,170 @@ class IdentityTests(TestCase):
             self.assertTrue(ContactInquiry.objects.filter(id=body['id'], email='alex.morgan@optics.example').exists())
             self.assertTrue(AuditEvent.objects.filter(action='CONTACT_INQUIRY_SUBMITTED', entity_id=body['id']).exists())
 
+    def test_bulk_lot_partial_consumption_serial_preservation_and_qa_drop(self):
+        """Regression tests for Pen PU E2E fixes:
+        - Master BoM intake excludes downstream manufactured output codes
+        - Pass-through serial numbers stay unchanged across sequential Work Centers
+        - Downstream non-traceable stages preserve assigned parameters & fault checks
+        - Untraced bulk consumables deduct partial quantity and remain AVAILABLE for multiple builds
+        - Upstream stage parameters carry forward onto downstream/final products
+        - QA Testing stages (stage_role=TEST) permit dropping/scrapping failed units
+        """
+        from identity.models import MasterBomComponent
+        MasterBomComponent.objects.create(
+            production_unit=self.pu, component_id='RAW-NIB', component_name='Nib', is_traceable=True,
+        )
+        MasterBomComponent.objects.create(
+            production_unit=self.pu, component_id='CON-INK', component_name='Ink Bulk', is_traceable=False, unit='ML',
+        )
+        MasterBomComponent.objects.create(
+            production_unit=self.pu, component_id='OUT-PEN', component_name='Finished Pen', is_traceable=True,
+        )
+        PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='WC-01', name='Receiving', sequence_num=1,
+            unit_category='WORK_CENTER', stage_role='INTAKE',
+            assigned_parameters=['po_number', 'batch_lot', 'physical_condition'],
+        )
+        PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='WC-02', name='IQC', sequence_num=2,
+            unit_category='WORK_CENTER', stage_role='INCOMING_INSPECTION', source_stages=['WC-01'],
+            assigned_parameters=['iqc_inspector', 'test_status'],
+        )
+        PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='WC-03', name='Assembly', sequence_num=3,
+            unit_category='WORK_CENTER', stage_role='BUILD', source_stages=['WC-02'],
+            output_items=[{'item_code': 'OUT-PEN', 'name': 'Finished Pen'}],
+            output_product_code='OUT-PEN', output_product_name='Finished Pen',
+            assigned_parameters=['assembly_tech'],
+        )
+        PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='WC-04', name='QA Test', sequence_num=4,
+            unit_category='WORK_CENTER', stage_role='TEST', source_stages=['WC-03'],
+            assigned_parameters=['actuation_force_n', 'test_status'],
+        )
+
+        # 1. Master BoM intake at first Work Center excludes downstream output code OUT-PEN
+        avail_01 = self.client.get(f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-01/available-inputs').json()
+        codes_01 = {it['item_code'] for it in avail_01['items']}
+        self.assertIn('RAW-NIB', codes_01)
+        self.assertIn('CON-INK', codes_01)
+        self.assertNotIn('OUT-PEN', codes_01)
+
+        # 2. Receive 2 traceable nibs and 1 bulk ink lot (500 ML) at WC-01
+        r_nib1 = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-01/products',
+            {'product_code': 'RAW-NIB', 'product_name': 'Nib', 'serial_number': 'SN-NIB-01', 'parameter_values': {'po_number': 'PO-1'}},
+            content_type='application/json',
+        ).json()
+        r_nib2 = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-01/products',
+            {'product_code': 'RAW-NIB', 'product_name': 'Nib', 'serial_number': 'SN-NIB-02', 'parameter_values': {'po_number': 'PO-1'}},
+            content_type='application/json',
+        ).json()
+        r_ink = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-01/products',
+            {'product_code': 'CON-INK', 'product_name': 'Ink Bulk', 'is_traceable': False, 'quantity': '500', 'parameter_values': {'batch_lot': 'INK-L1', 'po_number': 'PO-1', 'quantity': '500'}},
+            content_type='application/json',
+        ).json()
+
+        # 3. Advance nib1, nib2, and ink lot through WC-02 (IQC)
+        #    - Pass-through serial number SN-NIB-01 stays exact (no -WC-02 mutation)
+        #    - Downstream non-traceable ink lot retains IQC stage parameters (iqc_inspector, test_status)
+        r_iqc_nib1 = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-02/products',
+            {'product_code': 'RAW-NIB', 'product_name': 'Nib', 'reserved_product_ids': [r_nib1['id']], 'parameter_values': {'iqc_inspector': 'Aisha', 'test_status': 'PASS'}},
+            content_type='application/json',
+        ).json()
+        self.assertEqual(r_iqc_nib1['serial_number'], 'SN-NIB-01')
+
+        r_iqc_nib2 = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-02/products',
+            {'product_code': 'RAW-NIB', 'product_name': 'Nib', 'serial_number': 'SN-NIB-02', 'reserved_product_ids': [r_nib2['id']], 'parameter_values': {'iqc_inspector': 'Aisha', 'test_status': 'PASS'}},
+            content_type='application/json',
+        ).json()
+        self.assertEqual(r_iqc_nib2['serial_number'], 'SN-NIB-02')
+
+        r_iqc_ink = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-02/products',
+            {
+                'product_code': 'CON-INK', 'product_name': 'Ink Bulk', 'is_traceable': False, 'quantity': '500',
+                'reserved_product_ids': [r_ink['id']],
+                'parameter_values': {'batch_lot': 'INK-L1', 'po_number': 'PO-1', 'quantity': '500', 'iqc_inspector': 'Aisha', 'test_status': 'PASS'},
+            },
+            content_type='application/json',
+        ).json()
+        iqc_ink_obj = StageFinishedProduct.objects.get(id=r_iqc_ink['id'])
+        self.assertEqual(iqc_ink_obj.parameter_values.get('iqc_inspector'), 'Aisha')
+        self.assertEqual(iqc_ink_obj.parameter_values.get('test_status'), 'PASS')
+
+        # 4. Build 2 separate pens at WC-03 drawing 2 ML each from the SAME 500 ML ink bulk lot
+        r_pen1 = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-03/products',
+            {
+                'product_code': 'OUT-PEN', 'product_name': 'Finished Pen', 'serial_number': 'PEN-0001',
+                'reserved_product_ids': [r_iqc_nib1['id'], r_iqc_ink['id']],
+                'bom_components': [
+                    {'source_product_id': r_iqc_nib1['id'], 'item_code': 'RAW-NIB', 'source_type': 'PREVIOUS_STAGE'},
+                    {'source_product_id': r_iqc_ink['id'], 'item_code': 'CON-INK', 'source_type': 'PREVIOUS_STAGE', 'consume_quantity': '2'},
+                ],
+                'parameter_values': {'assembly_tech': 'Omar'},
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(r_pen1.status_code, 201)
+        iqc_ink_obj.refresh_from_db()
+        self.assertEqual(iqc_ink_obj.status, 'AVAILABLE')
+        self.assertEqual(iqc_ink_obj.immutable_fields['quantity'], '498')
+
+        r_pen2 = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-03/products',
+            {
+                'product_code': 'OUT-PEN', 'product_name': 'Finished Pen', 'serial_number': 'PEN-0002',
+                'reserved_product_ids': [r_iqc_nib2['id'], r_iqc_ink['id']],
+                'bom_components': [
+                    {'source_product_id': r_iqc_nib2['id'], 'item_code': 'RAW-NIB', 'source_type': 'PREVIOUS_STAGE'},
+                    {'source_product_id': r_iqc_ink['id'], 'item_code': 'CON-INK', 'source_type': 'PREVIOUS_STAGE', 'consume_quantity': '2'},
+                ],
+                'parameter_values': {'assembly_tech': 'Omar'},
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(r_pen2.status_code, 201)
+        iqc_ink_obj.refresh_from_db()
+        self.assertEqual(iqc_ink_obj.status, 'AVAILABLE')
+        self.assertEqual(iqc_ink_obj.immutable_fields['quantity'], '496')
+
+        # Upstream parameters carried forward onto PEN-0001
+        pen1_obj = StageFinishedProduct.objects.get(id=r_pen1.json()['id'])
+        self.assertIn('iqc_inspector', pen1_obj.parameter_values)
+        self.assertEqual(pen1_obj.parameter_values['assembly_tech'], 'Omar')
+
+        # 5. QA Test stage (WC-04) fails PEN-0002 -> rejected and can be dropped/scrapped (200 OK)
+        r_qa_fail = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-04/products',
+            {
+                'product_code': 'OUT-PEN', 'product_name': 'Finished Pen',
+                'reserved_product_ids': [r_pen2.json()['id']],
+                'parameter_values': {'actuation_force_n': '14.2', 'test_status': 'FAIL'},
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(r_qa_fail.status_code, 201)
+        qa_fail_id = r_qa_fail.json()['id']
+        qa_fail_obj = StageFinishedProduct.objects.get(id=qa_fail_id)
+        self.assertEqual(qa_fail_obj.status, 'REJECTED')
+        self.assertEqual(qa_fail_obj.inspection_status, 'FAULTY')
+        self.assertIn('assembly_tech', qa_fail_obj.parameter_values)
+
+        r_drop_qa = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-04/products/{qa_fail_id}/drop',
+            {'drop_reason': 'Click mechanism jammed'},
+            content_type='application/json',
+        )
+        self.assertEqual(r_drop_qa.status_code, 200)
+        self.assertEqual(r_drop_qa.json()['status'], 'DROPPED')
+
+
 
 
 

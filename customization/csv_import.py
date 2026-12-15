@@ -11,7 +11,7 @@ MAX_CSV_BYTES = 5 * 1024 * 1024  # 5 MB limit
 
 TRUE_VALUES = {'true', '1', 'yes', 'y', 'traced', 'traceable'}
 FALSE_VALUES = {'false', '0', 'no', 'n', 'untraced', 'non-traceable', 'non_traceable'}
-VALID_PARAM_TYPES = {'TEXT', 'NUMERIC', 'BOOLEAN', 'SELECT'}
+VALID_PARAM_TYPES = {'TEXT', 'NUMERIC', 'BOOLEAN', 'SELECT', 'RADIO', 'PDF'}
 
 
 def parse_bool_strict(raw, default=None):
@@ -241,7 +241,7 @@ def validate_parameters_csv(headers, rows):
                 "row": row_num,
                 "property_key": pkey,
                 "field": "data_type",
-                "error": f"Invalid data_type '{raw_dtype}'. Allowed values: TEXT, NUMERIC, BOOLEAN, SELECT.",
+                "error": f"Invalid data_type '{raw_dtype}'. Allowed values: TEXT, NUMERIC, BOOLEAN, SELECT, RADIO, PDF.",
             })
 
         unit = row.get('unit', '').strip()
@@ -254,18 +254,18 @@ def validate_parameters_csv(headers, rows):
             sep = '|' if '|' in raw_opts else (';' if ';' in raw_opts else ',')
             options_list = [o.strip() for o in raw_opts.split(sep) if o.strip()]
 
-        if raw_dtype == 'SELECT' and not options_list:
+        if raw_dtype in ('SELECT', 'RADIO') and not options_list:
             errors.append({
                 "row": row_num,
                 "property_key": pkey,
                 "field": "options",
-                "error": "SELECT parameters require at least one option (pipe-separated, e.g. OK|Damaged).",
+                "error": f"{raw_dtype} parameters require at least one option (pipe-separated, e.g. analyzing|working|ready).",
             })
 
         default_val = row.get('default_value', '').strip()
         if len(default_val) > 255:
             errors.append({"row": row_num, "property_key": pkey, "field": "default_value", "error": "default_value cannot exceed 255 characters."})
-        elif raw_dtype == 'SELECT' and default_val and options_list and default_val not in options_list:
+        elif raw_dtype in ('SELECT', 'RADIO') and default_val and options_list and default_val not in options_list:
             errors.append({
                 "row": row_num,
                 "property_key": pkey,
@@ -285,9 +285,9 @@ def validate_parameters_csv(headers, rows):
             "param_key": pkey,
             "name": pname,
             "data_type": raw_dtype if raw_dtype in VALID_PARAM_TYPES else 'TEXT',
-            "unit": unit,
-            "options": options_list if raw_dtype == 'SELECT' else [],
-            "default_value": default_val,
+            "unit": '' if raw_dtype == 'PDF' else unit,
+            "options": options_list if raw_dtype in ('SELECT', 'RADIO') else [],
+            "default_value": '' if raw_dtype == 'PDF' else default_val,
             "is_required": bool(is_req) if is_req is not None else False,
             "is_critical": bool(is_crit) if is_crit is not None else False,
             "description": row.get('description', '').strip(),
@@ -572,7 +572,7 @@ def validate_bom_lot_received_csv(headers, rows, pu, stage, existing_products_by
                         errors.append({"row": row_num, "component_id": comp_id, "field": col_key, "error": berr})
                     else:
                         val = 'true' if bval else 'false'
-                elif dtype == 'SELECT' and pdef.options:
+                elif dtype in ('SELECT', 'RADIO') and pdef.options:
                     opt_map = {str(o).strip().lower(): str(o).strip() for o in pdef.options}
                     if val.lower() not in opt_map:
                         errors.append({
