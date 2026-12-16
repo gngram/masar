@@ -1333,7 +1333,7 @@ async function openAddStagePage(type = 'pipeline') {
   }
 
   // Header & Classification
-  let initialCategory = (type === 'parent' || type === 'group') ? 'GROUP' : 'UNIT';
+  let initialCategory = (type === 'parent' || type === 'group' || type === 'division') ? 'DIVISION' : 'WORK_CENTER';
   let initialParent = '';
   if (type === 'subassembly') {
     const topBuild = getTopLevelBuildStage();
@@ -1357,6 +1357,13 @@ async function openAddStagePage(type = 'pipeline') {
 
   resetStageMultiSelectDropdowns();
   populateStageModalDropdowns();
+
+  // Re-assert parent Division selection after dropdowns are populated so it is never reset to None
+  if (category === 'WORK_CENTER') {
+    const savedParentKey = stage.parent_stage_key || stage.parent_division_key || '';
+    populateParentStageSelect(savedParentKey);
+    handleParentGroupChange(savedParentKey);
+  }
 
   if (document.getElementById('stage-output-comp')) {
     document.getElementById('stage-output-comp').value = '';
@@ -1407,7 +1414,7 @@ async function openAddStagePage(type = 'pipeline') {
 
   // Set category & parent
   handleUnitCategoryChange(initialCategory);
-  if (initialCategory === 'UNIT') {
+  if (initialCategory === 'WORK_CENTER') {
     populateParentStageSelect(initialParent);
     const parentSelect = document.getElementById('stage-parent-input');
     if (parentSelect) parentSelect.value = initialParent;
@@ -1832,6 +1839,13 @@ function populateUnitForm(stage) {
 
   resetStageMultiSelectDropdowns();
   populateStageModalDropdowns();
+
+  // Re-assert parent Division selection after dropdowns are populated so it is never reset to None
+  if (category === 'WORK_CENTER') {
+    const savedParentKey = stage.parent_stage_key || stage.parent_division_key || '';
+    populateParentStageSelect(savedParentKey);
+    handleParentGroupChange(savedParentKey);
+  }
 
   const assigned = Array.isArray(stage.assigned_parameters) ? stage.assigned_parameters : [];
   const mutable = Array.isArray(stage.mutable_parameters) ? stage.mutable_parameters : [];
@@ -2375,12 +2389,11 @@ function clearAllSelectedOutputs() {
 }
 
 function populateStageModalDropdowns() {
-  // 1. Parent stage dropdown
+  // 1. Parent Division dropdown — preserve current selection using canonical Division filter
   const parentSelect = document.getElementById('stage-parent-input');
   if (parentSelect) {
-    const parentStages = stagesList.filter(s => !s.is_subassembly && !s.parent_stage_key);
-    parentSelect.innerHTML = `<option value="">(None / Root High-Level Stage)</option>` +
-      parentStages.map(s => `<option value="${s.stage_key}">${s.name} (${s.stage_key})</option>`).join('');
+    const currentParentVal = parentSelect.value || '';
+    populateParentStageSelect(currentParentVal);
   }
 
   // 2. Input Component dropdown (from Master BoM Superset)
