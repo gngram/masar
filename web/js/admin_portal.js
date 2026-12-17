@@ -27,6 +27,18 @@ const AdminPortal = {
 
   pendingDelete: null,
 
+  isPUAdmin: function(userObj = null) {
+    const user = userObj || (typeof AuthState !== 'undefined' ? AuthState.getUser() : null);
+    if (!user) return false;
+    if (String(user.role || '').trim().toUpperCase() === 'PU_ADMIN') return true;
+    const roles = Array.isArray(user.roles) ? user.roles : [];
+    return roles.some(r => {
+      const val = typeof r === 'string' ? r : (r && r.role ? r.role : '');
+      const up = String(val || '').trim().toUpperCase();
+      return up === 'PU_ADMIN' || up === 'PUADMIN';
+    });
+  },
+
   init: function() {
     this.bindEvents();
     this.render();
@@ -155,6 +167,7 @@ const AdminPortal = {
         this.loadPUUsers(this.selectedPU);
       }
     } else {
+      let currentUser = typeof AuthState !== 'undefined' ? AuthState.getUser() : null;
       if (typeof AuthState !== 'undefined' && AuthState.refreshUser) {
         const refreshed = await AuthState.refreshUser();
         if (!refreshed) {
@@ -169,9 +182,26 @@ const AdminPortal = {
           if (puSelectionSection) puSelectionSection.classList.add('hidden');
           return;
         }
+        currentUser = refreshed;
         if (window.MasarLayout && MasarLayout.updateHeaderUserDisplay) {
           MasarLayout.updateHeaderUserDisplay();
         }
+      }
+      if (this.isPUAdmin(currentUser)) {
+        if (adminSection) adminSection.classList.remove('hidden');
+        if (operatorSection) operatorSection.classList.add('hidden');
+        if (puSelectionSection) puSelectionSection.classList.add('hidden');
+
+        if (!this.selectedPU) {
+          this.selectedPU = this._getStoredPU();
+        }
+
+        if (!this.selectedPU) {
+          this.loadProductionUnits();
+        } else {
+          this.loadPUUsers(this.selectedPU);
+        }
+        return;
       }
       if (adminSection) adminSection.classList.add('hidden');
       this.loadOperatorWorkspace();
@@ -766,9 +796,15 @@ const AdminPortal = {
     `;
 
     try {
-      const resp = await AuthAPI.listDedicatedProductionUnits();
+      const isServerAdmin = typeof AuthState !== 'undefined' && AuthState.isServerAdmin && AuthState.isServerAdmin();
+      const resp = isServerAdmin
+        ? await AuthAPI.listDedicatedProductionUnits()
+        : await AuthAPI.getMyProductionUnits();
       const pus = Array.isArray(resp) ? resp : (resp.production_units || resp.business_units || resp.data || []);
       this.productionUnits = pus;
+      if (!isServerAdmin && pus.length === 1 && pus[0].id) {
+        this.setActivePUContext(pus[0].id);
+      }
 
       let cardsHtml = '';
       if (pus.length === 0) {
@@ -776,7 +812,7 @@ const AdminPortal = {
           <div class="col-span-full bg-white border border-dashed border-gray-300 rounded-xl p-12 text-center">
             <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-emerald-50 text-emerald-500 flex items-center justify-center text-2xl font-bold">🏭</div>
             <h3 class="text-base font-bold text-gray-800">No Production Units Configured</h3>
-            <p class="text-xs text-gray-500 mt-1 max-w-md mx-auto">Use the '+ Add Production Unit' button above to create a new manufacturing facility or cleanroom line.</p>
+            <p class="text-xs text-gray-500 mt-1 max-w-md mx-auto">${isServerAdmin ? "Use the '+ Add Production Unit' button above to create a new manufacturing facility or cleanroom line." : "No Production Units are currently assigned to your administrator account."}</p>
           </div>
         `;
       } else {
@@ -794,18 +830,20 @@ const AdminPortal = {
                     <span class="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                       👥 ${pu.user_count ?? 0} ${(pu.user_count ?? 0) === 1 ? 'User' : 'Users'}
                     </span>
-                    <button type="button"
-                            onclick="event.stopPropagation(); AdminPortal.openEditPUModal('${pu.id}')"
-                            class="p-1 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors"
-                            title="Edit Production Unit (Rename / Change ID)">
-                      ✏️
-                    </button>
-                    <button type="button"
-                            onclick="event.stopPropagation(); AdminPortal.openDeletePUModal('${pu.id}')"
-                            class="p-1 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                            title="Delete Production Unit">
-                      🗑️
-                    </button>
+                    ${isServerAdmin ? `
+                      <button type="button"
+                              onclick="event.stopPropagation(); AdminPortal.openEditPUModal('${pu.id}')"
+                              class="p-1 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors"
+                              title="Edit Production Unit (Rename / Change ID)">
+                        ✏️
+                      </button>
+                      <button type="button"
+                              onclick="event.stopPropagation(); AdminPortal.openDeletePUModal('${pu.id}')"
+                              class="p-1 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                              title="Delete Production Unit">
+                        🗑️
+                      </button>
+                    ` : ''}
                   </div>
                 </div>
 
@@ -813,7 +851,7 @@ const AdminPortal = {
                   ${pu.name}
                 </h3>
                 <p class="text-xs text-gray-500 mt-2 line-clamp-2 leading-relaxed">
-                  ${pu.description || 'Quantum Hardware Assembly & Traceability Unit.'}
+                  ${pu.description || 'Hardware Assembly & Traceability Production Unit.'}
                 </p>
               </div>
 
@@ -847,19 +885,21 @@ const AdminPortal = {
           <!-- Top Bar: Action Buttons & PU Header -->
           <div class="masar-page-banner bg-white border border-gray-200 rounded-xl p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
             <div class="flex items-center space-x-4">
-              <!-- Plus Sign at Top Left Corner to Add PU -->
-              <button onclick="AdminPortal.openAddPUModal()" 
-                      class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center space-x-2 shadow-sm transition-all hover:shadow">
-                <span class="text-base leading-none font-bold">+</span>
-                <span>Add Production Unit</span>
-              </button>
+              ${isServerAdmin ? `
+                <!-- Plus Sign at Top Left Corner to Add PU (Server Admin Only) -->
+                <button onclick="AdminPortal.openAddPUModal()" 
+                        class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center space-x-2 shadow-sm transition-all hover:shadow">
+                  <span class="text-base leading-none font-bold">+</span>
+                  <span>Add Production Unit</span>
+                </button>
+              ` : ''}
 
-              <div class="border-l border-gray-200 pl-4">
+              <div class="${isServerAdmin ? 'border-l border-gray-200 pl-4' : ''}">
                 <div class="flex items-center space-x-2">
                   <span class="text-sm font-bold text-gray-900">Production Units</span>
-                  <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-900 text-emerald-400">Dedicated Portal</span>
+                  <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-900 text-emerald-400">${isServerAdmin ? 'Dedicated Portal' : 'PU Admin Portal'}</span>
                 </div>
-                <p class="text-[11px] text-gray-500">Dedicated manufacturing facilities, cleanroom assembly lines, and user rosters.</p>
+                <p class="text-[11px] text-gray-500">${isServerAdmin ? 'Dedicated manufacturing facilities, cleanroom assembly lines, and user rosters.' : 'Configure divisions, work centers, BoM, parameters, and team members for your assigned Production Unit.'}</p>
               </div>
             </div>
 

@@ -190,6 +190,87 @@ class CustomizationTests(TestCase):
         res_after = self.client.get('/api/v1/settings/component-properties/attenuation_db')
         self.assertEqual(res_after.status_code, 404)
 
+    def test_component_property_key_rename_cascades(self):
+        """Renaming a parameter key updates TrackingParameter and cascades to stages, products, and PDF attachments."""
+        from identity.models import PipelineStage, StageFinishedProduct, ComponentPdfAttachment
+
+        # Create two parameters on self.pu
+        r1 = self.client.post('/api/v1/settings/component-properties', {
+            'pu_id': str(self.pu.id),
+            'property_key': 'supplier_mill',
+            'property_name': 'Supplier Mill',
+            'data_type': 'TEXT',
+        }, content_type='application/json')
+        self.assertEqual(r1.status_code, 201)
+        r2 = self.client.post('/api/v1/settings/component-properties', {
+            'pu_id': str(self.pu.id),
+            'property_key': 'existing_key',
+            'property_name': 'Existing Key',
+            'data_type': 'TEXT',
+        }, content_type='application/json')
+        self.assertEqual(r2.status_code, 201)
+
+        # Attach old key to a stage, finished product, and PDF attachment
+        stage = PipelineStage.objects.filter(production_unit=self.pu, unit_category='WORK_CENTER').first()
+        stage.assigned_parameters = ['supplier_mill', 'existing_key']
+        stage.save()
+
+        prod = StageFinishedProduct.objects.create(
+            production_unit=self.pu,
+            stage_key=stage.stage_key,
+            serial_number='SN-RENAME-001',
+            product_code='COMP-A',
+            product_name='Comp A',
+            parameter_values={'supplier_mill': 'Mill-A', 'existing_key': 'Keep'},
+            created_by='test@local',
+        )
+        att = ComponentPdfAttachment.objects.create(
+            production_unit=self.pu,
+            product=prod,
+            stage_key=stage.stage_key,
+            param_key='supplier_mill',
+            filename='cert.pdf',
+            storage_path='tmp/cert.pdf',
+            size_bytes=123,
+        )
+
+        # Reject invalid key format (400) and duplicate key (409)
+        r_bad = self.client.put(
+            f'/api/v1/settings/component-properties/supplier_mill?pu_id={self.pu.id}',
+            {'property_key': 'bad-key!'},
+            content_type='application/json',
+        )
+        self.assertEqual(r_bad.status_code, 400)
+
+        r_dup = self.client.put(
+            f'/api/v1/settings/component-properties/supplier_mill?pu_id={self.pu.id}',
+            {'property_key': 'existing_key'},
+            content_type='application/json',
+        )
+        self.assertEqual(r_dup.status_code, 409)
+
+        # Valid rename: supplier_mill -> supplier
+        r_ok = self.client.put(
+            f'/api/v1/settings/component-properties/supplier_mill?pu_id={self.pu.id}',
+            {'property_key': 'supplier', 'property_name': 'Supplier'},
+            content_type='application/json',
+        )
+        self.assertEqual(r_ok.status_code, 200)
+        self.assertEqual(r_ok.json()['data']['property_key'], 'supplier')
+        self.assertEqual(r_ok.json()['data']['property_name'], 'Supplier')
+
+        # Old key gone, new key retrievable
+        self.assertEqual(self.client.get(f'/api/v1/settings/component-properties/supplier_mill?pu_id={self.pu.id}').status_code, 404)
+        self.assertEqual(self.client.get(f'/api/v1/settings/component-properties/supplier?pu_id={self.pu.id}').status_code, 200)
+
+        # Cascade verified across stage, product, and attachment
+        stage.refresh_from_db()
+        prod.refresh_from_db()
+        att.refresh_from_db()
+        self.assertEqual(stage.assigned_parameters, ['supplier', 'existing_key'])
+        self.assertEqual(prod.parameter_values, {'supplier': 'Mill-A', 'existing_key': 'Keep'})
+        self.assertEqual(att.param_key, 'supplier')
+
     def test_settings_view_includes_counts(self):
         res = self.client.get('/api/v1/settings')
         self.assertEqual(res.status_code, 200)
@@ -1084,11 +1165,11 @@ class CustomizationTests(TestCase):
         from django.core.files.uploadedfile import SimpleUploadedFile
         from identity.models import MasterBomComponent
 
-        # 1. Valid CSV creates traced and untraced BoM components scoped to self.pu
+        # 1. Valid CSV creates traced and untraced BoM components scoped to self.pu (strict 5-column schema)
         csv_valid = (
-            "component_id,component_name,category,is_traceable,unit,supplier,description,is_active\n"
-            "CSV-RAW-01,Precision Nib Tip,Precision Tip,true,PCS,SwissTip AG,0.7mm tip,true\n"
-            "CSV-CON-01,Archival Blue Ink,Consumable,false,ML,KromaChem,Bulk ink,true\n"
+            "component_id,component_name,category,is_traceable,description\n"
+            "CSV-RAW-01,Precision Nib Tip,Precision Tip,true,0.7mm ball socket tip\n"
+            "CSV-CON-01,Archival Blue Ink,Consumable,false,Bulk oil-based ink\n"
         ).encode('utf-8')
         res = self.client.post(
             '/api/v1/settings/bom-components/import-csv',
@@ -1098,13 +1179,16 @@ class CustomizationTests(TestCase):
         data = res.json()['data']
         self.assertEqual(data['created_count'], 2)
         self.assertEqual(data['updated_count'], 0)
-        self.assertTrue(MasterBomComponent.objects.get(production_unit=self.pu, component_id='CSV-RAW-01').is_traceable)
-        self.assertFalse(MasterBomComponent.objects.get(production_unit=self.pu, component_id='CSV-CON-01').is_traceable)
+        raw_comp = MasterBomComponent.objects.get(production_unit=self.pu, component_id='CSV-RAW-01')
+        con_comp = MasterBomComponent.objects.get(production_unit=self.pu, component_id='CSV-CON-01')
+        self.assertTrue(raw_comp.is_traceable)
+        self.assertEqual(raw_comp.description, '0.7mm ball socket tip')
+        self.assertFalse(con_comp.is_traceable)
 
         # 2. Re-uploading updates existing records without duplicating
         csv_update = (
-            "component_id,component_name,category,is_traceable,unit,supplier\n"
-            "CSV-RAW-01,Precision Nib Tip Rev2,Precision Tip,true,PCS,SwissTip AG\n"
+            "component_id,component_name,category,is_traceable,description\n"
+            "CSV-RAW-01,Precision Nib Tip Rev2,Precision Tip,true,Updated 0.7mm tip\n"
         ).encode('utf-8')
         res_upd = self.client.post(
             '/api/v1/settings/bom-components/import-csv',
@@ -1117,7 +1201,20 @@ class CustomizationTests(TestCase):
             'Precision Nib Tip Rev2',
         )
 
-        # 3. Invalid CSV (bad boolean & duplicate ID) is rejected atomically with zero writes
+        # 3. Extra/unsupported columns (e.g., unit, supplier, is_active) are rejected with 400
+        csv_extra_cols = (
+            "component_id,component_name,category,is_traceable,description,unit,supplier\n"
+            "CSV-EXTRA-01,Extra Col Part,Mechanical,true,Should fail,PCS,Generic Vendor\n"
+        ).encode('utf-8')
+        res_extra = self.client.post(
+            '/api/v1/settings/bom-components/import-csv',
+            {'pu_id': str(self.pu.id), 'file': SimpleUploadedFile('extra.csv', csv_extra_cols, content_type='text/csv')},
+        )
+        self.assertEqual(res_extra.status_code, 400)
+        self.assertIn('Unsupported CSV column', res_extra.json()['errors'][0]['error'])
+        self.assertFalse(MasterBomComponent.objects.filter(production_unit=self.pu, component_id='CSV-EXTRA-01').exists())
+
+        # 4. Invalid CSV (bad boolean & duplicate ID) is rejected atomically with zero writes
         csv_bad = (
             "component_id,component_name,is_traceable\n"
             "CSV-NEW-99,Valid Row,true\n"

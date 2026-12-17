@@ -1,4 +1,5 @@
 import os
+import re
 import json
 from django.http import JsonResponse
 from rest_framework.views import APIView
@@ -289,6 +290,43 @@ class ComponentPropertyDefinitionListView(APIView):
             )
         return api_response(data=serialize_component_property_def(prop), status_code=status.HTTP_201_CREATED)
 
+def _cascade_rename_parameter_key(production_unit, old_key, new_key):
+    """Cascade a renamed TrackingParameter key across stages, finished products, and PDF attachments."""
+    if not old_key or not new_key or old_key == new_key:
+        return
+    from identity.models import PipelineStage, StageFinishedProduct, ComponentPdfAttachment
+
+    stage_qs = PipelineStage.objects.filter(production_unit=production_unit) if production_unit is not None else PipelineStage.objects.all()
+    for st in stage_qs:
+        assigned = st.assigned_parameters or []
+        if old_key in assigned:
+            updated = []
+            seen = set()
+            for k in assigned:
+                nk = new_key if k == old_key else k
+                if nk not in seen:
+                    seen.add(nk)
+                    updated.append(nk)
+            st.assigned_parameters = updated
+            st.save(update_fields=['assigned_parameters'])
+
+    prod_qs = StageFinishedProduct.objects.filter(production_unit=production_unit) if production_unit is not None else StageFinishedProduct.objects.all()
+    for prod in prod_qs:
+        pvals = prod.parameter_values or {}
+        if isinstance(pvals, dict) and old_key in pvals:
+            new_pvals = dict(pvals)
+            val = new_pvals.pop(old_key)
+            if new_key not in new_pvals:
+                new_pvals[new_key] = val
+            prod.parameter_values = new_pvals
+            prod.save(update_fields=['parameter_values'])
+
+    att_qs = ComponentPdfAttachment.objects.filter(param_key=old_key)
+    if production_unit is not None:
+        att_qs = att_qs.filter(production_unit=production_unit)
+    att_qs.update(param_key=new_key)
+
+
 class ComponentPropertyDefinitionDetailView(APIView):
     """GET/PUT/DELETE /api/v1/settings/component-properties/<property_key>"""
     def _resolve_prop(self, request, property_key):
@@ -315,6 +353,37 @@ class ComponentPropertyDefinitionDetailView(APIView):
         if not prop:
             return api_response(success=False, error="Property definition not found", status_code=status.HTTP_404_NOT_FOUND)
 
+        old_key = prop.param_key
+        new_key = old_key
+        if 'property_key' in request.data or 'param_key' in request.data:
+            raw_new_key = request.data.get('property_key', request.data.get('param_key', ''))
+            new_key = re.sub(r'\s+', '_', str(raw_new_key or '').strip().lower())
+            if not new_key:
+                return api_response(success=False, error="Property Key cannot be empty", status_code=status.HTTP_400_BAD_REQUEST)
+            if len(new_key) > 64:
+                return api_response(success=False, error="Property Key cannot exceed 64 characters", status_code=status.HTTP_400_BAD_REQUEST)
+            if not re.match(r'^[a-z0-9_]+$', new_key):
+                return api_response(
+                    success=False,
+                    error="Property Key must contain only lowercase letters, digits, and underscores",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                )
+            if new_key != old_key:
+                dup_qs = ComponentPropertyDefinition.objects.filter(
+                    param_key=new_key,
+                    param_type=prop.param_type,
+                ).exclude(id=prop.id)
+                if prop.production_unit_id is not None:
+                    dup_qs = dup_qs.filter(production_unit_id=prop.production_unit_id)
+                else:
+                    dup_qs = dup_qs.filter(production_unit__isnull=True)
+                if dup_qs.exists():
+                    return api_response(
+                        success=False,
+                        error=f"Property Key '{new_key}' already exists",
+                        status_code=status.HTTP_409_CONFLICT,
+                    )
+
         if 'property_name' in request.data:
             pname = request.data.get('property_name', '').strip()
             if not pname:
@@ -340,8 +409,17 @@ class ComponentPropertyDefinitionDetailView(APIView):
         if 'options' in request.data:
             prop.options = request.data['options'] if isinstance(request.data['options'], list) else []
 
-        prop.save()
+        with transaction.atomic():
+            if new_key != old_key:
+                prop.param_key = new_key
+            prop.save()
+            if new_key != old_key:
+                _cascade_rename_parameter_key(prop.production_unit, old_key, new_key)
+
         return api_response(data=serialize_component_property_def(prop))
+
+    def patch(self, request, property_key):
+        return self.put(request, property_key)
 
     def delete(self, request, property_key):
         prop = self._resolve_prop(request, property_key)
@@ -383,11 +461,12 @@ def serialize_customization_stage(s):
         "instructions_pdf": build_instructions_pdf_widget_meta(s, {"enabled": False}),
     }
     # Strictly enforce: Divisions coordinate Work Centers and hold no widgets, inputs, outputs, or parameter specs
-    from identity.views import _get_first_work_center_key
+    from identity.views import _get_first_work_center_key, _resolve_stage_producible_components
     first_wc_key = _get_first_work_center_key(s.production_unit) if s.production_unit_id else ''
     is_first_wc = (is_work_center and s.stage_key == first_wc_key)
     bom_inputs = [] if is_division else (s.bom_inputs or [])
     source_stages = [] if (is_division or is_first_wc) else (s.source_stages or [])
+    producible_components = [] if (is_division or not s.production_unit_id) else _resolve_stage_producible_components(s.production_unit, s.stage_key)
     output_items = [] if is_division else (s.output_items or [])
     out_code = '' if is_division else s.output_product_code
     out_name = '' if is_division else s.output_product_name
@@ -429,6 +508,7 @@ def serialize_customization_stage(s):
         "output_items": output_items,
         "bom_inputs": bom_inputs,
         "source_stages": source_stages,
+        "producible_components": producible_components,
         "assigned_parameters": assigned_params,
         "mutable_parameters": mutable_params,
         "created_at": s.created_at.isoformat(),
@@ -770,6 +850,16 @@ class StageCustomizationListView(APIView):
                     "instructions_pdf": {"enabled": False, "title": "Workstation Instructions"},
                 }
 
+        clean_source_stages = [str(k).strip() for k in source_stages if str(k).strip() and str(k).strip() != skey] if isinstance(source_stages, list) else []
+        validated_bom_inputs = []
+        if unit_category != WorkUnitCategory.DIVISION and isinstance(bom_inputs, list) and len(bom_inputs) > 0:
+            from identity.views import _validate_stage_bom_inputs_for_sources
+            validated_bom_inputs, bom_err = _validate_stage_bom_inputs_for_sources(
+                pu, skey, clean_source_stages, bom_inputs
+            )
+            if bom_err:
+                return api_response(success=False, error=bom_err, status_code=status.HTTP_400_BAD_REQUEST)
+
         with transaction.atomic():
             stage = PipelineStage.objects.create(
                 production_unit=pu,
@@ -786,8 +876,8 @@ class StageCustomizationListView(APIView):
                 output_product_code=out_code,
                 output_product_name=out_name,
                 output_items=out_items if isinstance(out_items, list) else [],
-                bom_inputs=bom_inputs if isinstance(bom_inputs, list) else [],
-                source_stages=[str(k).strip() for k in source_stages if str(k).strip()] if isinstance(source_stages, list) else [],
+                bom_inputs=validated_bom_inputs,
+                source_stages=clean_source_stages,
                 assigned_parameters=assigned_params if isinstance(assigned_params, list) else [],
                 mutable_parameters=mutable_params if isinstance(mutable_params, list) else [],
                 enabled_widgets=enabled_widgets if isinstance(enabled_widgets, dict) else {}
@@ -905,11 +995,28 @@ class StageCustomizationDetailView(APIView):
                         stage.output_product_name = first.get('name', '')
                 if 'output_product_code' in request.data: stage.output_product_code = request.data['output_product_code'].strip()
                 if 'output_product_name' in request.data: stage.output_product_name = request.data['output_product_name'].strip()
-                if 'bom_inputs' in request.data:
-                    stage.bom_inputs = request.data['bom_inputs'] if isinstance(request.data['bom_inputs'], list) else []
                 if 'source_stages' in request.data:
                     raw_srcs = request.data['source_stages']
                     stage.source_stages = [str(k).strip() for k in raw_srcs if str(k).strip() and str(k).strip() != stage.stage_key] if isinstance(raw_srcs, list) else []
+                if 'bom_inputs' in request.data:
+                    raw_bi = request.data['bom_inputs'] if isinstance(request.data['bom_inputs'], list) else []
+                    if raw_bi:
+                        from identity.views import _validate_stage_bom_inputs_for_sources
+                        validated_bi, bom_err = _validate_stage_bom_inputs_for_sources(
+                            stage.production_unit, stage.stage_key, stage.source_stages or [], raw_bi
+                        )
+                        if bom_err:
+                            return api_response(success=False, error=bom_err, status_code=status.HTTP_400_BAD_REQUEST)
+                        stage.bom_inputs = validated_bi
+                    else:
+                        stage.bom_inputs = []
+                elif 'source_stages' in request.data and stage.bom_inputs:
+                    # Prune any existing bom_inputs whose source_stage_key is no longer in source_stages
+                    allowed_src_set = set(stage.source_stages or [])
+                    stage.bom_inputs = [
+                        bi for bi in (stage.bom_inputs or [])
+                        if isinstance(bi, dict) and (not bi.get('source_stage_key') or bi.get('source_stage_key') in allowed_src_set)
+                    ]
                 if 'assigned_parameters' in request.data: stage.assigned_parameters = request.data['assigned_parameters'] if isinstance(request.data['assigned_parameters'], list) else []
                 if 'mutable_parameters' in request.data: stage.mutable_parameters = request.data['mutable_parameters'] if isinstance(request.data['mutable_parameters'], list) else []
 
@@ -1161,11 +1268,9 @@ class MasterBomComponentCsvImportView(APIView):
                     defaults={
                         "component_name": item["component_name"],
                         "category": item["category"],
-                        "unit": item["unit"],
-                        "supplier": item["supplier"],
-                        "description": item["description"],
                         "is_traceable": item["is_traceable"],
-                        "is_active": item["is_active"],
+                        "description": item["description"],
+                        "is_active": True,
                     },
                 )
                 if created:

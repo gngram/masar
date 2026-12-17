@@ -405,7 +405,20 @@ const AuthAPI = {
       }
     }
   ),
-  getStageNextComponentId: (puId, stageKey) => apiFetch(`/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/next-id`),
+  discardStageInputAsFaulty: (puId, stageKey, productId, defectReason = '') => apiFetch(
+    `/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/discard-input/${productId}`,
+    {
+      method: 'POST',
+      body: { defect_reason: defectReason }
+    }
+  ),
+  getStageNextComponentId: (puId, stageKey, productCode = '', prefix = '') => {
+    const qs = new URLSearchParams();
+    if (productCode) qs.set('product_code', productCode);
+    if (prefix) qs.set('prefix', prefix);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiFetch(`/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/next-id${suffix}`);
+  },
   createFinishedProduct: (puId, stageKey, product) => apiFetch(`/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/products`, {
     method: 'POST',
     body: product

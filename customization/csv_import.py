@@ -107,11 +107,24 @@ def read_uploaded_csv(request):
 def validate_bom_components_csv(headers, rows):
     """Validate CSV rows for Master BoM Components import.
 
-    Required columns: component_id, component_name
-    Optional columns: category, is_traceable, unit, supplier, description, is_active
+    Allowed columns (strict 5-field schema):
+      - Required: component_id, component_name
+      - Optional: category, is_traceable, description
     Returns: (validated_items, errors)
     """
     header_set = set(headers)
+    allowed_cols = {'component_id', 'component_name', 'category', 'is_traceable', 'description'}
+    extra_cols = [c for c in headers if c and c not in allowed_cols]
+    if extra_cols:
+        return [], [{
+            "row": 1,
+            "field": ", ".join(extra_cols),
+            "error": (
+                f"Unsupported CSV column(s): {', '.join(extra_cols)}. "
+                "Allowed columns: component_id, component_name, category, is_traceable, description."
+            ),
+        }]
+
     required_cols = ['component_id', 'component_name']
     missing_cols = [c for c in required_cols if c not in header_set]
     if missing_cols:
@@ -152,31 +165,16 @@ def validate_bom_components_csv(headers, rows):
         if len(category) > 128:
             errors.append({"row": row_num, "component_id": comp_id, "field": "category", "error": "category cannot exceed 128 characters."})
 
-        unit = row.get('unit', '').strip() or 'PCS'
-        if len(unit) > 32:
-            errors.append({"row": row_num, "component_id": comp_id, "field": "unit", "error": "unit cannot exceed 32 characters."})
-
-        supplier = row.get('supplier', '').strip()
-        if len(supplier) > 255:
-            errors.append({"row": row_num, "component_id": comp_id, "field": "supplier", "error": "supplier cannot exceed 255 characters."})
-
         is_traceable, err_tr = parse_bool_strict(row.get('is_traceable', ''), default=True)
         if err_tr:
             errors.append({"row": row_num, "component_id": comp_id, "field": "is_traceable", "error": err_tr})
-
-        is_active, err_act = parse_bool_strict(row.get('is_active', ''), default=True)
-        if err_act:
-            errors.append({"row": row_num, "component_id": comp_id, "field": "is_active", "error": err_act})
 
         validated.append({
             "component_id": comp_id,
             "component_name": comp_name,
             "category": category,
-            "unit": unit,
-            "supplier": supplier,
-            "description": row.get('description', '').strip(),
             "is_traceable": bool(is_traceable) if is_traceable is not None else True,
-            "is_active": bool(is_active) if is_active is not None else True,
+            "description": row.get('description', '').strip(),
         })
 
     return ([] if errors else validated), errors

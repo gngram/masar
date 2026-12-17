@@ -41,6 +41,7 @@ urlpatterns = [
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/reserve/<uuid:product_id>', views.StageReserveComponentView.as_view(), name='stage_reserve_component'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/release/<uuid:product_id>', views.StageReleaseComponentView.as_view(), name='stage_release_component'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/replace-input/<uuid:product_id>', views.StageReplaceInputComponentView.as_view(), name='stage_replace_input_component'),
+    path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/discard-input/<uuid:product_id>', views.StageDiscardInputAsFaultyView.as_view(), name='stage_discard_input_component'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/products', views.StageFinishedProductsView.as_view(), name='stage_products'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/import-bom-lot-csv', views.StageBomLotCsvImportView.as_view(), name='stage_import_bom_lot_csv'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/products/<uuid:product_id>', views.FinishedProductDetailView.as_view(), name='stage_product_detail'),

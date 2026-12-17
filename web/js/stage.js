@@ -12,6 +12,15 @@ const StagePage = {
   finishedProducts: [],
   procuredComponents: [],
   assignedParameters: [],
+  availableInputItems: [],
+  availableInputSource: 'BOM',
+  isFirstOperationalUnit: false,
+  activeStageTab: 'finished',
+  _stageTabUserSelected: false,
+  processingSelectedIds: new Set(),
+  expandedProcessingGroups: new Set(),
+  _lastServerUidTimestamp: '',
+  _uidPrefixManuallyEdited: false,
   currentInspectionFilter: 'ALL',
   pendingGeneratedTag: null,
 
@@ -201,12 +210,13 @@ const StagePage = {
 
   loadStageData: async function() {
     try {
-      const [stagesResp, usersResp, prodsResp, procResp, paramsResp] = await Promise.all([
+      const [stagesResp, usersResp, prodsResp, procResp, paramsResp, availResp] = await Promise.all([
         AuthAPI.listAssemblyStages(this.currentPU.id, "ALL"),
         AuthAPI.listPUUsers(this.currentPU.id).catch(() => ({ users: [] })),
         AuthAPI.listFinishedProducts(this.currentPU.id, this.currentStageKey).catch(() => ({ products: [] })),
         AuthAPI.listProcuredComponents(this.currentPU.id).catch(() => ({ components: [] })),
-        AuthAPI.getStageParameters(this.currentPU.id, this.currentStageKey).catch(() => ({ parameters: [] }))
+        AuthAPI.getStageParameters(this.currentPU.id, this.currentStageKey).catch(() => ({ parameters: [] })),
+        AuthAPI.getStageAvailableInputs(this.currentPU.id, this.currentStageKey).catch(() => null)
       ]);
 
       this.stages = (stagesResp.stages || []).sort((a, b) => (a.sequence_num || 0) - (b.sequence_num || 0));
@@ -216,6 +226,14 @@ const StagePage = {
       this.isIncomingInspectionFromBackend = (typeof prodsResp.is_incoming_inspection === 'boolean') ? prodsResp.is_incoming_inspection : undefined;
       this.procuredComponents = procResp.components || [];
       this.assignedParameters = paramsResp.parameters || [];
+      if (availResp && Array.isArray(availResp.items)) {
+        this.availableInputItems = availResp.items;
+        this.availableInputSource = availResp.input_source || 'BOM';
+        this.isFirstOperationalUnit = Boolean(availResp.is_first_operational_unit);
+        this.previousStagesInfo = Array.isArray(availResp.source_stages)
+          ? availResp.source_stages
+          : (Array.isArray(availResp.previous_stages) ? availResp.previous_stages : []);
+      }
 
       this.currentStage = this.stages.find(s => s.stage_key === this.currentStageKey);
       if (!this.currentStage) {
@@ -256,6 +274,8 @@ const StagePage = {
           if (wsEl) wsEl.classList.add('hidden');
           if (regEl) regEl.classList.remove('hidden');
           this.renderProductsRegistry();
+          this.renderProcessingQueue();
+          this._syncStageWorkspaceTabs(false);
         }
       }
     } catch (err) {
@@ -323,13 +343,20 @@ const StagePage = {
     }
   },
 
+  refreshStageWorkspace: async function() {
+    await Promise.all([
+      this.loadFinishedProducts(),
+      this._prefetchAvailableInputsForScanner()
+    ]);
+  },
+
   loadFinishedProducts: async function() {
     try {
       const resp = await AuthAPI.listFinishedProducts(this.currentPU.id, this.currentStageKey);
       this.finishedProducts = resp.products || [];
       this.renderProductsRegistry();
       if (this.canWorkInCurrentStage()) {
-        this._prefetchAvailableInputsForScanner();
+        await this._prefetchAvailableInputsForScanner();
       }
     } catch (err) {
       console.error('Failed to load finished products:', err);
@@ -345,10 +372,449 @@ const StagePage = {
       if (resp && Array.isArray(resp.items)) {
         this.availableInputItems = resp.items;
         this.availableInputSource = resp.input_source || this.availableInputSource || 'BOM';
+        this.isFirstOperationalUnit = Boolean(resp.is_first_operational_unit);
+        this.previousStagesInfo = Array.isArray(resp.source_stages)
+          ? resp.source_stages
+          : (Array.isArray(resp.previous_stages) ? resp.previous_stages : (this.previousStagesInfo || []));
+        this.renderProcessingQueue();
+        this._syncStageWorkspaceTabs(false);
       }
     } catch (err) {
-      // Non-blocking background prefetch for Tag Scanner verification
+      // Non-blocking background prefetch for Tag Scanner & Processing queue
     }
+  },
+
+  getMyProcessingItems: function() {
+    return (this.availableInputItems || []).filter(
+      it => it && it.source_type === 'PREVIOUS_STAGE' && Boolean(it.reserved_by_me)
+    );
+  },
+
+  _hasProcessingTab: function() {
+    return Boolean(
+      this.canWorkInCurrentStage()
+      && this.availableInputSource === 'PREVIOUS_STAGE'
+      && !this.isFirstOperationalUnit
+    );
+  },
+
+  _syncStageWorkspaceTabs: function(preserveTab = true) {
+    const showProcessing = this._hasProcessingTab();
+    const btnProc = document.getElementById('tab-btn-stage-processing');
+    const btnFin = document.getElementById('tab-btn-stage-finished');
+    const paneProc = document.getElementById('pane-stage-processing');
+    const paneFin = document.getElementById('pane-stage-finished');
+    const addBtnIcon = document.getElementById('btn-registry-add-product-icon');
+    const addBtnLabel = document.getElementById('btn-registry-add-product-label');
+
+    if (addBtnIcon && addBtnLabel) {
+      if (showProcessing) {
+        addBtnIcon.textContent = '🔒';
+        addBtnLabel.textContent = 'Reserve Components';
+      } else {
+        addBtnIcon.textContent = '+';
+        addBtnLabel.textContent = 'Add Product';
+      }
+    }
+
+    if (!showProcessing) {
+      this.activeStageTab = 'finished';
+      if (btnProc) btnProc.classList.add('hidden');
+      if (paneProc) paneProc.classList.add('hidden');
+      if (paneFin) paneFin.classList.remove('hidden');
+      if (btnFin) {
+        btnFin.className = 'px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center space-x-2 border bg-indigo-600 text-white border-indigo-600 shadow-sm';
+        const finBadge = document.getElementById('tab-badge-stage-finished');
+        if (finBadge) finBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/20 text-white';
+      }
+      return;
+    }
+
+    if (btnProc) btnProc.classList.remove('hidden');
+
+    if (!preserveTab && !this._stageTabUserSelected) {
+      const myCount = this.getMyProcessingItems().length;
+      this.activeStageTab = myCount > 0 ? 'processing' : 'finished';
+    }
+
+    const active = (this.activeStageTab === 'processing') ? 'processing' : 'finished';
+    this.activeStageTab = active;
+
+    if (paneProc) paneProc.classList.toggle('hidden', active !== 'processing');
+    if (paneFin) paneFin.classList.toggle('hidden', active !== 'finished');
+
+    const activeBtnCls = 'px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center space-x-2 border bg-indigo-600 text-white border-indigo-600 shadow-sm';
+    const inactiveBtnCls = 'px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center space-x-2 border bg-white text-gray-700 border-gray-200 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200';
+    const activeBadgeCls = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/20 text-white';
+    const inactiveBadgeCls = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800';
+
+    if (btnProc) btnProc.className = active === 'processing' ? activeBtnCls : inactiveBtnCls;
+    if (btnFin) btnFin.className = active === 'finished' ? activeBtnCls : inactiveBtnCls;
+
+    const procBadge = document.getElementById('tab-badge-stage-processing');
+    const finBadge = document.getElementById('tab-badge-stage-finished');
+    if (procBadge) procBadge.className = active === 'processing' ? activeBadgeCls : inactiveBadgeCls;
+    if (finBadge) finBadge.className = active === 'finished' ? activeBadgeCls : inactiveBadgeCls;
+  },
+
+  switchStageTab: function(tab) {
+    if (tab === 'processing' && !this._hasProcessingTab()) {
+      tab = 'finished';
+    }
+    this.activeStageTab = tab === 'processing' ? 'processing' : 'finished';
+    this._stageTabUserSelected = true;
+    this._syncStageWorkspaceTabs(true);
+    if (this.activeStageTab === 'processing') {
+      this.renderProcessingQueue();
+    } else {
+      this.renderProductsRegistry();
+    }
+  },
+
+  toggleSelectProcessingItem: function(productId, isChecked) {
+    if (!this.processingSelectedIds) this.processingSelectedIds = new Set();
+    if (isChecked) this.processingSelectedIds.add(productId);
+    else this.processingSelectedIds.delete(productId);
+    this.renderProcessingQueue();
+  },
+
+  toggleSelectProcessingGroup: function(groupKey, isChecked) {
+    if (!this.processingSelectedIds) this.processingSelectedIds = new Set();
+    const groups = this._groupProcessingItems(this.getMyProcessingItems());
+    const grp = groups.find(g => g.key === groupKey);
+    if (!grp) return;
+    grp.items.forEach(it => {
+      if (isChecked) this.processingSelectedIds.add(it.id);
+      else this.processingSelectedIds.delete(it.id);
+    });
+    this.renderProcessingQueue();
+  },
+
+  toggleProcessingGroupExpand: function(groupKey) {
+    if (!this.expandedProcessingGroups) this.expandedProcessingGroups = new Set();
+    if (this.expandedProcessingGroups.has(groupKey)) {
+      this.expandedProcessingGroups.delete(groupKey);
+    } else {
+      this.expandedProcessingGroups.add(groupKey);
+    }
+    this.renderProcessingQueue();
+  },
+
+  _groupProcessingItems: function(items) {
+    const groups = [];
+    const map = new Map();
+    (items || []).forEach(it => {
+      const codePart = String(it.item_code || it.name || it.id).toUpperCase();
+      const stagePart = String(it.stage_key || '').toUpperCase();
+      const key = `${codePart}::${stagePart}`;
+      if (!map.has(key)) {
+        const g = {
+          key,
+          item_code: it.item_code || '',
+          name: it.name || it.item_code || 'Component',
+          stage_key: it.stage_key || '',
+          stage_name: it.stage_name || it.stage_key || 'Previous Unit',
+          items: []
+        };
+        map.set(key, g);
+        groups.push(g);
+      }
+      map.get(key).items.push(it);
+    });
+    return groups;
+  },
+
+  toggleSelectAllProcessing: function(isChecked) {
+    const items = this.getMyProcessingItems();
+    if (!this.processingSelectedIds) this.processingSelectedIds = new Set();
+    this.processingSelectedIds.clear();
+    if (isChecked) {
+      items.forEach(it => this.processingSelectedIds.add(it.id));
+    }
+    this.renderProcessingQueue();
+  },
+
+  _updateProcessingWorkSelectedBtn: function() {
+    const btn = document.getElementById('btn-processing-work-selected');
+    const lbl = document.getElementById('btn-processing-work-selected-label');
+    const selAll = document.getElementById('processing-select-all');
+    const items = this.getMyProcessingItems();
+    const count = this.processingSelectedIds ? this.processingSelectedIds.size : 0;
+    if (btn) btn.disabled = count === 0;
+    if (lbl) lbl.textContent = `Work on Selected (${count})`;
+    if (selAll) {
+      selAll.checked = items.length > 0 && count === items.length;
+      selAll.indeterminate = count > 0 && count < items.length;
+    }
+  },
+
+  renderProcessingQueue: function() {
+    const tbody = document.getElementById('stage-processing-tbody');
+    const badgeEl = document.getElementById('tab-badge-stage-processing');
+    const myItems = this.getMyProcessingItems();
+
+    if (badgeEl) badgeEl.textContent = String(myItems.length);
+
+    // Keep only still-valid selections
+    const validIds = new Set(myItems.map(it => it.id));
+    this.processingSelectedIds = new Set(
+      Array.from(this.processingSelectedIds || []).filter(id => validIds.has(id))
+    );
+    this._updateProcessingWorkSelectedBtn();
+
+    if (!tbody) return;
+
+    if (myItems.length === 0) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="5" class="py-12 text-center text-gray-500">
+            <div class="text-2xl mb-1.5">⚙️</div>
+            <p class="font-bold text-xs text-gray-700">No components currently in your Processing queue.</p>
+            <p class="text-[11px] text-gray-500 mt-1">Reserve available components from the previous Work Center to start working on them here.</p>
+            <button type="button" onclick="StagePage.openAddProductModal()"
+                    class="mt-3 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold inline-flex items-center space-x-1.5 shadow-sm">
+              <span>🔒</span><span>Reserve Components</span>
+            </button>
+          </td>
+        </tr>`;
+      return;
+    }
+
+    if (!this.expandedProcessingGroups) this.expandedProcessingGroups = new Set();
+    const groups = this._groupProcessingItems(myItems);
+
+    const rowsHtml = [];
+    groups.forEach(group => {
+      const allBulk = group.items.every(it => it.is_traceable === false);
+
+      // Non-traceable (batch) components: flat row(s) with no expandable tree
+      if (allBulk) {
+        group.items.forEach(item => {
+          const itemChecked = this.processingSelectedIds.has(item.id);
+          rowsHtml.push(`
+            <tr class="hover:bg-indigo-50/30 transition-colors ${itemChecked ? 'bg-indigo-50/50' : 'bg-white'}">
+              <td class="py-3 px-3 text-center">
+                <input type="checkbox" ${itemChecked ? 'checked' : ''}
+                       onchange="StagePage.toggleSelectProcessingItem('${item.id}', this.checked)"
+                       class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                       title="Select ${this._escapeHtml(item.name || item.item_code)}">
+              </td>
+              <td class="py-3 px-3">
+                <div class="font-bold text-gray-900">${this._escapeHtml(item.name || item.item_code)}</div>
+                <div class="flex items-center space-x-1.5 mt-0.5">
+                  <span class="font-mono text-[10px] text-indigo-700 bg-indigo-50 px-1.5 py-0.2 rounded border border-indigo-100 font-bold">${this._escapeHtml(item.item_code || '')}</span>
+                  <span class="px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[9px] font-bold">📦 Batch</span>
+                </div>
+              </td>
+              <td class="py-3 px-3">
+                <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-semibold">
+                  ${this._escapeHtml(item.stage_name || item.stage_key || 'Previous Unit')}
+                </span>
+              </td>
+              <td class="py-3 px-2 text-center font-extrabold text-emerald-700">
+                ${this._escapeHtml(item.quantity || '1')}
+              </td>
+              <td class="py-3 px-3 text-right whitespace-nowrap space-x-1">
+                <button type="button" onclick="StagePage.workOnProcessingItem('${item.id}')"
+                        class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-xs font-bold transition-all inline-flex items-center space-x-1 shadow-xs"
+                        title="Record stage parameters and release output">
+                  <span>▶</span><span>Work</span>
+                </button>
+                <button type="button" onclick="StagePage.openInputComponentInfoModal('${item.id}')"
+                        class="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded text-xs font-bold transition-all inline-flex items-center space-x-1"
+                        title="View recorded parameters & attached PDFs">
+                  <span>ℹ️</span><span>Info</span>
+                </button>
+                <button type="button" onclick="StagePage.openDiscardInputFaultyModal('${item.id}')"
+                        class="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded text-xs font-bold transition-all inline-flex items-center space-x-1"
+                        title="Mark as faulty and return to originating Work Center">
+                  <span>❌</span><span>Mark Faulty</span>
+                </button>
+                <button type="button" onclick="StagePage.releaseInputComponent('${item.id}')"
+                        class="px-2 py-1 bg-white hover:bg-gray-50 text-gray-600 border border-gray-300 rounded text-xs font-semibold transition-all inline-flex items-center space-x-1"
+                        title="Release reservation back to available stock">
+                  <span>↩</span><span>Release</span>
+                </button>
+              </td>
+            </tr>
+          `);
+        });
+        return;
+      }
+
+      // Traceable component group: expandable tree (▸ / ▾) revealing indexed serial numbers
+      const escKey = this._escapeHtml(group.key);
+      const isExpanded = this.expandedProcessingGroups.has(group.key);
+      const selectedInGroup = group.items.filter(it => this.processingSelectedIds.has(it.id)).length;
+      const allSelected = selectedInGroup === group.items.length;
+      const qtyDisplay = String(group.items.length);
+
+      rowsHtml.push(`
+        <tr class="hover:bg-indigo-50/30 transition-colors ${allSelected ? 'bg-indigo-50/50' : (isExpanded ? 'bg-slate-50/60' : 'bg-white')}">
+          <td class="py-3 px-3 text-center">
+            <input type="checkbox" ${allSelected ? 'checked' : ''}
+                   data-proc-group-cb="${escKey}"
+                   onchange="StagePage.toggleSelectProcessingGroup('${escKey}', this.checked)"
+                   class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                   title="Select all reserved units of ${this._escapeHtml(group.name)}">
+          </td>
+          <td class="py-3 px-3">
+            <div class="flex items-center space-x-2.5">
+              <button type="button" onclick="StagePage.toggleProcessingGroupExpand('${escKey}')"
+                      class="w-6 h-6 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 flex items-center justify-center font-extrabold text-xs shrink-0 transition-colors"
+                      title="${isExpanded ? 'Collapse serial numbers' : 'Expand to view individual serial numbers'}">
+                ${isExpanded ? '▾' : '▸'}
+              </button>
+              <div class="min-w-0 cursor-pointer" onclick="StagePage.toggleProcessingGroupExpand('${escKey}')">
+                <div class="font-bold text-gray-900">${this._escapeHtml(group.name)}</div>
+                <div class="flex items-center space-x-1.5 mt-0.5">
+                  <span class="font-mono text-[10px] text-indigo-700 bg-indigo-50 px-1.5 py-0.2 rounded border border-indigo-100 font-bold">${this._escapeHtml(group.item_code || '')}</span>
+                  <span class="text-[10px] text-gray-500">click ▸ for UIDs</span>
+                </div>
+              </div>
+            </div>
+          </td>
+          <td class="py-3 px-3">
+            <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-semibold">
+              ${this._escapeHtml(group.stage_name)}
+            </span>
+          </td>
+          <td class="py-3 px-2 text-center font-extrabold text-emerald-700">
+            ${this._escapeHtml(qtyDisplay)}
+          </td>
+          <td class="py-3 px-3 text-right whitespace-nowrap space-x-1">
+            <button type="button" onclick="StagePage.workOnProcessingGroup('${escKey}')"
+                    class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-xs font-bold transition-all inline-flex items-center space-x-1 shadow-xs"
+                    title="Record stage parameters and release output for this component">
+              <span>▶</span><span>Work</span>
+            </button>
+            <button type="button" onclick="StagePage.toggleProcessingGroupExpand('${escKey}')"
+                    class="px-2 py-1 bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 rounded text-xs font-bold transition-all inline-flex items-center space-x-1"
+                    title="Expand to view serial numbers, inspect info, or mark faulty">
+              <span>${isExpanded ? '▾' : '▸'}</span><span>Units (${group.items.length})</span>
+            </button>
+          </td>
+        </tr>
+      `);
+
+      // Expanded Tree: Index + UID followed by ▶Work, ℹ️Info, ❌Mark Faulty, ↩Release
+      if (isExpanded) {
+        group.items.forEach((item, idx) => {
+          const itemChecked = this.processingSelectedIds.has(item.id);
+          const itemUid = item.uid || item.serial_number || 'N/A';
+          rowsHtml.push(`
+            <tr class="bg-slate-50/80 hover:bg-indigo-50/40 transition-colors border-t border-slate-200/70">
+              <td class="py-2.5 px-3 text-center">
+                <input type="checkbox" ${itemChecked ? 'checked' : ''}
+                       onchange="StagePage.toggleSelectProcessingItem('${item.id}', this.checked)"
+                       class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                       title="Select ${this._escapeHtml(itemUid)}">
+              </td>
+              <td class="py-2.5 px-3 pl-10" colspan="3">
+                <div class="flex items-center space-x-2.5 border-l-2 border-indigo-300 pl-3">
+                  <span class="inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-full bg-indigo-100 text-indigo-800 font-mono font-bold text-[10px]">
+                    ${idx + 1}
+                  </span>
+                  <button type="button" onclick="StagePage.openInputComponentInfoModal('${item.id}')"
+                          class="font-mono font-extrabold text-indigo-800 bg-white hover:bg-indigo-50 px-2.5 py-0.5 rounded border border-indigo-200 text-[11px] transition-colors text-left shadow-2xs"
+                          title="Open component info, recorded parameters & attached PDFs">
+                    🆔 ${this._escapeHtml(itemUid)}
+                  </button>
+                </div>
+              </td>
+              <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
+                <button type="button" onclick="StagePage.workOnProcessingItem('${item.id}')"
+                        class="px-2 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-[11px] font-bold transition-all inline-flex items-center space-x-1"
+                        title="Work on this specific serial number">
+                  <span>▶</span><span>Work</span>
+                </button>
+                <button type="button" onclick="StagePage.openInputComponentInfoModal('${item.id}')"
+                        class="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded text-[11px] font-bold transition-all inline-flex items-center space-x-1"
+                        title="View recorded parameters, sub-components & attached PDFs">
+                  <span>ℹ️</span><span>Info</span>
+                </button>
+                <button type="button" onclick="StagePage.openDiscardInputFaultyModal('${item.id}')"
+                        class="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded text-[11px] font-bold transition-all inline-flex items-center space-x-1"
+                        title="Mark this serial number as faulty and return to originating Work Center">
+                  <span>❌</span><span>Mark Faulty</span>
+                </button>
+                <button type="button" onclick="StagePage.releaseInputComponent('${item.id}')"
+                        class="px-2 py-1 bg-white hover:bg-gray-50 text-gray-600 border border-gray-300 rounded text-[11px] font-semibold transition-all inline-flex items-center space-x-1"
+                        title="Release reservation back to available stock">
+                  <span>↩</span><span>Release</span>
+                </button>
+              </td>
+            </tr>
+          `);
+        });
+      }
+    });
+
+    tbody.innerHTML = rowsHtml.join('');
+
+    // Apply indeterminate checkbox states for partially selected traceable groups
+    groups.forEach(group => {
+      if (group.items.every(it => it.is_traceable === false)) return;
+      const selectedInGroup = group.items.filter(it => this.processingSelectedIds.has(it.id)).length;
+      if (selectedInGroup > 0 && selectedInGroup < group.items.length) {
+        const cb = tbody.querySelector(`input[data-proc-group-cb="${CSS.escape(group.key)}"]`);
+        if (cb) cb.indeterminate = true;
+      }
+    });
+  },
+
+  workOnProcessingGroup: async function(groupKey) {
+    const groups = this._groupProcessingItems(this.getMyProcessingItems());
+    const grp = groups.find(g => g.key === groupKey);
+    if (!grp || grp.items.length === 0) {
+      showToast('Reserved component group not found. Refreshing...', 'error');
+      await this.refreshStageWorkspace();
+      return;
+    }
+    const selectedSubset = grp.items.filter(it => this.processingSelectedIds && this.processingSelectedIds.has(it.id));
+    await this._openWorkModalForReservedItems(selectedSubset.length > 0 ? selectedSubset : grp.items);
+  },
+
+  workOnProcessingItem: async function(productId) {
+    const item = this.getMyProcessingItems().find(it => it.id === productId);
+    if (!item) {
+      showToast('Reserved component not found. Refreshing...', 'error');
+      await this.refreshStageWorkspace();
+      return;
+    }
+    await this._openWorkModalForReservedItems([item]);
+  },
+
+  workOnSelectedProcessingItems: async function() {
+    const selIds = Array.from(this.processingSelectedIds || []);
+    const chosen = this.getMyProcessingItems().filter(it => selIds.includes(it.id));
+    if (chosen.length === 0) {
+      showToast('Select at least one reserved component in Processing first.', 'error');
+      return;
+    }
+    await this._openWorkModalForReservedItems(chosen);
+  },
+
+  _openWorkModalForReservedItems: async function(chosenItems) {
+    if (!this.canWorkInCurrentStage()) {
+      showToast('Read-only access: you are not assigned to work in this unit.', 'error');
+      return;
+    }
+    const nameEl = document.getElementById('modal-product-stage-name');
+    if (nameEl && this.currentStage) nameEl.textContent = this.currentStage.name;
+
+    this.selectedReservedIds = new Set(chosenItems.map(it => it.id));
+    this.selectedInputItems = chosenItems;
+    const primaryIdx = (this.availableInputItems || []).findIndex(it => it.id === chosenItems[0].id);
+    if (primaryIdx === -1) {
+      this.availableInputItems = [...chosenItems, ...(this.availableInputItems || [])];
+    }
+    const idxToUse = (this.availableInputItems || []).findIndex(it => it.id === chosenItems[0].id);
+
+    const modal = document.getElementById('modal-add-stage-product');
+    if (modal) modal.classList.remove('hidden');
+
+    await this.selectAddProductInput(idxToUse >= 0 ? idxToUse : 0, chosenItems);
   },
 
   openBoMModal: async function(productId) {
@@ -667,6 +1133,7 @@ const StagePage = {
       'modal-bom-lot-csv',
       'modal-input-component-info',
       'modal-replace-input',
+      'modal-discard-input-faulty',
       'modal-resolve-faulty'
     ];
     modals.forEach(id => {
@@ -727,7 +1194,7 @@ const StagePage = {
     const isLegacyVerifyStage = (stageKey === 'VERIFY' || stageKey === 'VERIFY_STORE' || stageKey === 'INSPECT');
     const faultyProducts = products.filter(p => this.isProductFaulty(p));
 
-    if (isLegacyVerifyStage || faultyProducts.length > 0) {
+    if (isLegacyVerifyStage) {
       if (faultySection) faultySection.classList.remove('hidden');
       if (faultyBadge) faultyBadge.textContent = `${faultyProducts.length} Faulty`;
 
@@ -865,6 +1332,8 @@ const StagePage = {
     }
 
     if (badgeEl) badgeEl.textContent = `${displayProducts.length} of ${products.length} Products`;
+    const finTabBadge = document.getElementById('tab-badge-stage-finished');
+    if (finTabBadge) finTabBadge.textContent = String(mainTableProducts.length);
 
     // Dynamic custom fields defined on this stage
     const customFields = (st && st.custom_fields && Array.isArray(st.custom_fields)) ? st.custom_fields : [];
@@ -874,7 +1343,7 @@ const StagePage = {
     // Dynamic thead
     thead.innerHTML = `
       <tr>
-        <th class="py-2.5 px-3">Serial Number / Lot</th>
+        <th class="py-2.5 px-3">UID / Serial</th>
         <th class="py-2.5 px-3">Product Name & Code</th>
         <th class="py-2.5 px-3 text-center">Status</th>
         <th class="py-2.5 px-3">Notes / Defect</th>
@@ -944,8 +1413,11 @@ const StagePage = {
         statusBadge = `<span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">📦 IN STOCK</span>`;
       }
 
+      const returnedFromPill = (isFaulty && imm.returned_from_stage)
+        ? `<div class="mt-1"><span class="inline-block px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold">↩ Returned from ${this._escapeHtml(imm.returned_from_stage_name || imm.returned_from_stage)}</span></div>`
+        : '';
       const defectNote = isFaulty
-        ? `<span class="text-rose-700 font-bold text-xs leading-snug line-clamp-2" title="${p.defect_reason || 'Out of spec'}">${p.defect_reason || 'Out of spec'}</span>`
+        ? `<span class="text-rose-700 font-bold text-xs leading-snug line-clamp-2" title="${this._escapeHtml(p.defect_reason || 'Out of spec')}">${this._escapeHtml(p.defect_reason || 'Out of spec')}</span>${returnedFromPill}`
         : (isPending ? `<span class="text-amber-700 font-medium text-[11px]">Awaiting QA verification</span>` : `<span class="text-gray-400 italic text-[11px]">Conforming</span>`);
 
       const recordedParamsCount = Object.keys(p.parameter_values || {}).length;
@@ -959,12 +1431,13 @@ const StagePage = {
       return `
         <tr class="hover:bg-slate-50 transition-colors ${isFaulty ? 'bg-rose-50/20' : (isPending ? 'bg-amber-50/20' : '')}">
           <td class="py-2.5 px-3">
-            <div class="flex items-center space-x-1.5">
+            <div class="flex flex-col space-y-0.5">
               <button type="button" onclick="StagePage.openComponentTraceabilityModal('${p.id}')"
-                      class="font-mono font-extrabold text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100/90 px-2 py-0.5 rounded border border-indigo-100 text-[11px] transition-colors cursor-pointer text-left"
+                      class="font-mono font-extrabold text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100/90 px-2 py-0.5 rounded border border-indigo-100 text-[11px] transition-colors cursor-pointer text-left w-fit"
                       title="Click to view full component traceability lifecycle">
-                🏷️ ${p.serial_number}
+                🆔 ${this._escapeHtml(p.uid || p.serial_number)}
               </button>
+              ${p.uid && p.serial_number && p.uid !== p.serial_number ? `<span class="font-mono text-[10px] text-gray-500 pl-1">SN: ${this._escapeHtml(p.serial_number)}</span>` : ''}
             </div>
           </td>
           <td class="py-2.5 px-3">
@@ -1536,7 +2009,7 @@ const StagePage = {
   },
 
   downloadBomLotCsvSample: async function() {
-    const header = 'component_id,component_name,is_traceable,category,unit,po_number,batch_lot,quantity,serial_number,physical_condition,coc_received';
+    const header = 'component_id,component_name,category,is_traceable,description,po_number,batch_lot,quantity,serial_number,physical_condition,coc_received';
     const rows = [header];
     const puId = this.currentPU && this.currentPU.id;
     try {
@@ -1550,13 +2023,13 @@ const StagePage = {
       };
       if (traced) {
         rows.push([
-          traced.component_id, traced.component_name, 'true', traced.category || '', traced.unit || 'PCS',
+          traced.component_id, traced.component_name, traced.category || '', 'true', traced.description || '',
           'PO-2026-001', 'LOT-2026-A1', '2', `${traced.component_id}-SN001|${traced.component_id}-SN002`, 'OK', 'YES'
         ].map(csvEsc).join(','));
       }
       if (untraced) {
         rows.push([
-          untraced.component_id, untraced.component_name, 'false', untraced.category || '', untraced.unit || 'PCS',
+          untraced.component_id, untraced.component_name, untraced.category || '', 'false', untraced.description || '',
           'PO-2026-001', 'LOT-2026-B1', '100', '', 'OK', 'YES'
         ].map(csvEsc).join(','));
       }
@@ -1564,8 +2037,8 @@ const StagePage = {
       // Fallback to generic example rows if catalog fetch fails
     }
     if (rows.length === 1) {
-      rows.push('COMP-001,Example Traced Component,true,Mechanical,PCS,PO-2026-001,LOT-001,1,SN-COMP-001,OK,YES');
-      rows.push('COMP-002,Example Untraced Consumable,false,Consumable,PCS,PO-2026-001,LOT-002,50,,OK,YES');
+      rows.push('COMP-001,Example Traced Component,Mechanical,true,Serialized assembly component,PO-2026-001,LOT-001,1,SN-COMP-001,OK,YES');
+      rows.push('COMP-002,Example Untraced Consumable,Consumable,false,Batch-tracked consumable item,PO-2026-001,LOT-002,50,,OK,YES');
     }
     const blob = new Blob([rows.join('\n') + '\n'], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -1768,6 +2241,8 @@ const StagePage = {
       }
 
       this.renderAddProductInputList(currentFilter || '');
+      this.renderProcessingQueue();
+      this._syncStageWorkspaceTabs(true);
     } catch (err) {
       console.error('Failed to load available inputs:', err);
       if (listEl) {
@@ -1787,6 +2262,8 @@ const StagePage = {
       this.selectedReservedIds.add(productId);
       const q = document.getElementById('newprod-input-filter')?.value || '';
       await this._loadAvailableInputsIntoModal(q);
+      this.renderProcessingQueue();
+      this._syncStageWorkspaceTabs(true);
     } catch (err) {
       showToast('Reserve failed: ' + err.message, 'error');
     }
@@ -1800,8 +2277,16 @@ const StagePage = {
       const res = await fn;
       showToast(res.message || 'Reservation released', 'info');
       if (this.selectedReservedIds) this.selectedReservedIds.delete(productId);
-      const q = document.getElementById('newprod-input-filter')?.value || '';
-      await this._loadAvailableInputsIntoModal(q);
+      if (this.processingSelectedIds) this.processingSelectedIds.delete(productId);
+      const modalOpen = !document.getElementById('modal-add-stage-product')?.classList.contains('hidden');
+      if (modalOpen) {
+        const q = document.getElementById('newprod-input-filter')?.value || '';
+        await this._loadAvailableInputsIntoModal(q);
+      } else {
+        await this._prefetchAvailableInputsForScanner();
+      }
+      this.renderProcessingQueue();
+      this._syncStageWorkspaceTabs(true);
     } catch (err) {
       showToast('Release failed: ' + err.message, 'error');
     }
@@ -1886,8 +2371,9 @@ const StagePage = {
     listEl.innerHTML = filtered.map(item => {
       const origIdx = allItems.indexOf(item);
       const isPrev = item.source_type === 'PREVIOUS_STAGE';
-      const snBadge = item.serial_number
-        ? `<span class="px-1.5 py-0.5 rounded font-mono bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px]">SN: ${this._escapeHtml(item.serial_number)}</span>`
+      const itemUid = item.uid || item.serial_number || '';
+      const snBadge = itemUid
+        ? `<span class="px-1.5 py-0.5 rounded font-mono bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px]">UID: ${this._escapeHtml(itemUid)}</span>`
         : '';
 
       if (!isPrev) {
@@ -1909,7 +2395,6 @@ const StagePage = {
                 ${traceBadge}
               </div>
               <div class="text-[10px] text-gray-500 mt-0.5 truncate">${subMeta}</div>
-              ${inputPdfChipsHtml}
             </div>
             <span class="shrink-0 text-xs font-bold text-indigo-600">Select →</span>
           </button>`;
@@ -1924,7 +2409,6 @@ const StagePage = {
         ? `<span class="px-1.5 py-0.5 rounded font-bold bg-amber-50 text-amber-800 border border-amber-200 text-[10px]">📦 Bulk Qty: ${this._escapeHtml(item.quantity || '1')}</span>`
         : '';
       const subMeta = `From ${this._escapeHtml(item.stage_name || item.stage_key)} • Status: ${this._escapeHtml(item.status || 'AVAILABLE')}`;
-      const inputPdfChipsHtml = this._renderItemPdfChipsHtml(item);
 
       const infoBtnHtml = `
         <button type="button" onclick="event.stopPropagation(); StagePage.openInputComponentInfoModal('${item.id}')"
@@ -1947,8 +2431,13 @@ const StagePage = {
           <div class="flex items-center space-x-1.5">
             ${infoBtnHtml}
             <span class="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200 text-[10px] font-bold">✓ Reserved</span>
+            <button type="button" onclick="event.stopPropagation(); StagePage.openDiscardInputFaultyModal('${item.id}')"
+                    class="px-2 py-1 text-[10px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors"
+                    title="Discard as faulty and return to originating Work Center">
+              ❌ Faulty
+            </button>
             <button type="button" onclick="StagePage.releaseInputComponent('${item.id}')"
-                    class="px-2 py-1 text-[10px] font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200 rounded-lg transition-colors">
+                    class="px-2 py-1 text-[10px] font-semibold text-gray-600 hover:bg-gray-50 border border-gray-300 rounded-lg transition-colors">
               Release
             </button>
           </div>`;
@@ -1981,7 +2470,6 @@ const StagePage = {
                 ${qtyBadge}
               </div>
               <div class="text-[10px] text-gray-500 mt-0.5 truncate">${subMeta}</div>
-              ${inputPdfChipsHtml}
             </div>
           </div>
           <div class="shrink-0">${rightControls}</div>
@@ -2331,8 +2819,9 @@ const StagePage = {
     if (selCodeEl) selCodeEl.textContent = item.item_code || '';
     if (selNameEl) selNameEl.textContent = this.selectedInputItems.length > 1 ? `${item.name} (+${this.selectedInputItems.length - 1} more)` : (item.name || '');
     if (selSnEl) {
-      if (item.serial_number && this.selectedInputItems.length === 1) {
-        selSnEl.textContent = `SN: ${item.serial_number}`;
+      const dispUid = item.uid || item.serial_number || '';
+      if (dispUid && this.selectedInputItems.length === 1) {
+        selSnEl.textContent = `UID: ${dispUid}`;
         selSnEl.classList.remove('hidden');
       } else {
         selSnEl.classList.add('hidden');
@@ -2342,15 +2831,16 @@ const StagePage = {
     this._renderSelectedInputsTree();
 
     // Output Product Choice (for stages that define explicit outputs like assemblies/kits)
+    const isWorkingOnReserved = (item.source_type === 'PREVIOUS_STAGE');
     const outputItems = (this.currentStage && Array.isArray(this.currentStage.output_items)) ? this.currentStage.output_items : [];
     const choiceSec = document.getElementById('newprod-output-choice-section');
     const choiceSel = document.getElementById('newprod-output-choice');
+    const outSummaryPill = document.getElementById('newprod-output-summary-pill');
 
     let defaultOutName = item.name || '';
     let defaultOutCode = item.item_code || '';
 
     if (outputItems.length > 0 && choiceSec && choiceSel) {
-      choiceSec.classList.remove('hidden');
       const matchingOut = outputItems.find(o => String(o.item_code || '').toUpperCase() === String(item.item_code || '').toUpperCase());
       const optionsHtml = [
         `<option value="__INPUT__">Keep Selected Input: ${this._escapeHtml(item.item_code)} — ${this._escapeHtml(item.name)}</option>`,
@@ -2362,7 +2852,7 @@ const StagePage = {
         choiceSel.value = String(outputItems.indexOf(matchingOut));
         defaultOutName = matchingOut.name || item.name;
         defaultOutCode = matchingOut.item_code || item.item_code;
-      } else if (item.source_type === 'PREVIOUS_STAGE') {
+      } else if (isWorkingOnReserved) {
         // Default to the stage's first defined output (e.g. Sub-assembly or Kit output)
         choiceSel.value = '0';
         defaultOutName = outputItems[0].name || item.name;
@@ -2370,8 +2860,24 @@ const StagePage = {
       } else {
         choiceSel.value = '__INPUT__';
       }
+
+      // When working on reserved components, only show the Output dropdown if the stage has multiple outputs to choose from
+      if (isWorkingOnReserved && outputItems.length <= 1) {
+        choiceSec.classList.add('hidden');
+      } else {
+        choiceSec.classList.remove('hidden');
+      }
     } else if (choiceSec) {
       choiceSec.classList.add('hidden');
+    }
+
+    if (outSummaryPill) {
+      if (isWorkingOnReserved && defaultOutCode && String(defaultOutCode).toUpperCase() !== String(item.item_code || '').toUpperCase()) {
+        outSummaryPill.textContent = `→ Output: ${defaultOutName} (${defaultOutCode})`;
+        outSummaryPill.classList.remove('hidden');
+      } else {
+        outSummaryPill.classList.add('hidden');
+      }
     }
 
     // Populate base fields
@@ -2384,7 +2890,7 @@ const StagePage = {
 
     const isPassThroughTraceable = (
       this.selectedInputItems.length === 1
-      && item.source_type === 'PREVIOUS_STAGE'
+      && isWorkingOnReserved
       && item.is_traceable !== false
       && item.serial_number
       && String(defaultOutCode || '').toUpperCase() === String(item.item_code || '').toUpperCase()
@@ -2408,7 +2914,22 @@ const StagePage = {
 
     // Render Stage Assigned Properties (TrackingParameters) OR Non-Traceable Batch Form
     const isNonTraceable = (this.selectedInputItems.length === 1 && item.is_traceable === false);
+    const uidSec = document.getElementById('newprod-uid-section');
+    const uidPrefixInput = document.getElementById('newprod-uid-prefix');
+    this._uidPrefixManuallyEdited = false;
+    const isIntroducingTraceable = !isNonTraceable && !isPassThroughTraceable;
+    if (uidSec) {
+      if (isIntroducingTraceable) {
+        uidSec.classList.remove('hidden');
+        if (uidPrefixInput) uidPrefixInput.value = defaultOutCode || '';
+        this.refreshServerUidPreview(defaultOutCode || '', defaultOutCode || '');
+      } else {
+        uidSec.classList.add('hidden');
+        if (uidPrefixInput) uidPrefixInput.value = '';
+      }
+    }
     const ntSec = document.getElementById('newprod-nontraceable-section');
+    const singleOutSec = document.getElementById('newprod-single-output-section');
     const serialRow = document.getElementById('newprod-traceable-serial-row');
     const commonMetaSec = document.getElementById('newprod-common-metadata-section');
     const paramsSec = document.getElementById('newprod-assigned-params-section');
@@ -2421,7 +2942,10 @@ const StagePage = {
     const unwrapParamVal = (v) => (v && typeof v === 'object' && 'value' in v) ? v.value : v;
 
     if (isNonTraceable) {
-      if (ntSec) ntSec.classList.remove('hidden');
+      // On downstream stages working on a reserved non-traceable lot, keep Batch/PO/Qty populated silently
+      // and show ONLY the parameters to be recorded at this stage.
+      if (ntSec) ntSec.classList.toggle('hidden', isWorkingOnReserved);
+      if (singleOutSec) singleOutSec.classList.toggle('hidden', isWorkingOnReserved);
       if (serialRow) serialRow.classList.add('hidden');
       if (commonMetaSec) commonMetaSec.classList.add('hidden');
       if (dynSection) dynSection.classList.add('hidden');
@@ -2434,9 +2958,9 @@ const StagePage = {
       if (ntPoEl) ntPoEl.value = unwrapParamVal(upstreamParams.po_number) || unwrapParamVal(upstreamImm.po_number) || '';
       if (ntQtyEl) ntQtyEl.value = unwrapParamVal(upstreamParams.quantity) || unwrapParamVal(upstreamImm.quantity) || item.quantity || '1';
 
-      // On downstream Work Centers (e.g. IQC / Store), still allow entering stage-assigned parameters on the batch
+      // On downstream Work Centers, show strictly this stage's assigned parameters
       const ntHiddenKeys = new Set(['batch_lot', 'po_number', 'quantity', 'serial_number', 'internal_component_id']);
-      const downstreamNtParams = (item.source_type === 'PREVIOUS_STAGE')
+      const downstreamNtParams = isWorkingOnReserved
         ? assignedParams.filter(p => !ntHiddenKeys.has(String(p.param_key || '').toLowerCase()))
         : [];
       if (paramsSec && paramsContainer) {
@@ -2457,6 +2981,9 @@ const StagePage = {
                 ${controlHtml}
               </div>`;
           }).join('');
+        } else if (isWorkingOnReserved) {
+          paramsSec.classList.remove('hidden');
+          paramsContainer.innerHTML = `<div class="col-span-full p-3 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-gray-600">No additional parameters configured for this Work Center. Click <strong>Save &amp; Record Output</strong> to complete and release.</div>`;
         } else {
           paramsSec.classList.add('hidden');
           paramsContainer.innerHTML = '';
@@ -2466,8 +2993,11 @@ const StagePage = {
     }
 
     if (ntSec) ntSec.classList.add('hidden');
-    if (serialRow) serialRow.classList.remove('hidden');
-    if (commonMetaSec) commonMetaSec.classList.remove('hidden');
+    // When working on reserved component(s), show ONLY the parameters to be recorded at this stage
+    // (hide generic Product Identity and Storage/Manufacturer metadata sections)
+    if (singleOutSec) singleOutSec.classList.toggle('hidden', isWorkingOnReserved);
+    if (serialRow) serialRow.classList.toggle('hidden', isWorkingOnReserved);
+    if (commonMetaSec) commonMetaSec.classList.toggle('hidden', isWorkingOnReserved || assignedParams.length > 0);
 
     let needsNextId = false;
     if (paramsSec && paramsContainer) {
@@ -2498,6 +3028,9 @@ const StagePage = {
               ${controlHtml}
             </div>`;
         }).join('');
+      } else if (isWorkingOnReserved) {
+        paramsSec.classList.remove('hidden');
+        paramsContainer.innerHTML = `<div class="col-span-full p-3 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-gray-600">No parameters are configured to record at this Work Center. Click <strong>Save &amp; Record Output</strong> to finish.</div>`;
       } else {
         paramsSec.classList.add('hidden');
         paramsContainer.innerHTML = '';
@@ -2545,16 +3078,80 @@ const StagePage = {
     const pName = document.getElementById('newprod-name');
     const pCode = document.getElementById('newprod-code');
     if (!this.selectedInputItem) return;
+    let newCode = this.selectedInputItem.item_code || '';
     if (val === '__INPUT__') {
       if (pName) pName.value = this.selectedInputItem.name || '';
-      if (pCode) pCode.value = this.selectedInputItem.item_code || '';
-      return;
+      if (pCode) pCode.value = newCode;
+    } else {
+      const outputItems = (this.currentStage && Array.isArray(this.currentStage.output_items)) ? this.currentStage.output_items : [];
+      const chosen = outputItems[parseInt(val, 10)];
+      if (chosen) {
+        if (pName) pName.value = chosen.name || '';
+        newCode = chosen.item_code || '';
+        if (pCode) pCode.value = newCode;
+      }
     }
-    const outputItems = (this.currentStage && Array.isArray(this.currentStage.output_items)) ? this.currentStage.output_items : [];
-    const chosen = outputItems[parseInt(val, 10)];
-    if (chosen) {
-      if (pName) pName.value = chosen.name || '';
-      if (pCode) pCode.value = chosen.item_code || '';
+    const uidSec = document.getElementById('newprod-uid-section');
+    const uidPrefixInp = document.getElementById('newprod-uid-prefix');
+    const isPassThrough = (
+      this.selectedInputItems.length === 1
+      && this.selectedInputItem.source_type === 'PREVIOUS_STAGE'
+      && this.selectedInputItem.is_traceable !== false
+      && String(newCode || '').toUpperCase() === String(this.selectedInputItem.item_code || '').toUpperCase()
+    );
+    if (uidSec) {
+      if (isPassThrough || (this.selectedInputItems.length === 1 && this.selectedInputItem.is_traceable === false)) {
+        uidSec.classList.add('hidden');
+      } else {
+        uidSec.classList.remove('hidden');
+        if (uidPrefixInp && !this._uidPrefixManuallyEdited) {
+          uidPrefixInp.value = newCode;
+        }
+        this.refreshServerUidPreview(newCode, uidPrefixInp ? uidPrefixInp.value.trim() : newCode);
+      }
+    }
+  },
+
+  _sanitizeUidPrefixClient: function(raw, fallback = 'UID') {
+    const t = String(raw || '').trim() || String(fallback || '').trim() || 'UID';
+    const cleaned = t.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^[-_]+|[-_]+$/g, '').toUpperCase();
+    return cleaned || 'UID';
+  },
+
+  onUidPrefixInput: function(val) {
+    this._uidPrefixManuallyEdited = true;
+    const previewEl = document.getElementById('newprod-uid-preview');
+    const fallbackCode = document.getElementById('newprod-code')?.value?.trim() || this.selectedInputItem?.item_code || 'UID';
+    const cleanPrefix = this._sanitizeUidPrefixClient(val, fallbackCode);
+    if (previewEl) {
+      if (this._lastServerUidTimestamp) {
+        previewEl.textContent = `${cleanPrefix}-${this._lastServerUidTimestamp}`;
+      } else {
+        this.refreshServerUidPreview(fallbackCode, cleanPrefix);
+      }
+    }
+  },
+
+  refreshServerUidPreview: async function(productCodeOverride = null, prefixOverride = null) {
+    const previewEl = document.getElementById('newprod-uid-preview');
+    const prefixInp = document.getElementById('newprod-uid-prefix');
+    const code = productCodeOverride ?? (document.getElementById('newprod-code')?.value?.trim() || this.selectedInputItem?.item_code || '');
+    const prefix = prefixOverride ?? (prefixInp?.value?.trim() || code);
+    if (previewEl) previewEl.textContent = 'Syncing server time...';
+    if (!this.currentPU || !this.currentStageKey || !AuthAPI.getStageNextComponentId) return;
+    try {
+      const resp = await AuthAPI.getStageNextComponentId(this.currentPU.id, this.currentStageKey, code, prefix);
+      if (resp && resp.server_timestamp) {
+        this._lastServerUidTimestamp = resp.server_timestamp;
+      }
+      if (previewEl) {
+        const cleanPrefix = this._sanitizeUidPrefixClient(prefixInp?.value?.trim() || prefix, code || 'UID');
+        previewEl.textContent = resp && resp.server_timestamp
+          ? `${cleanPrefix}-${resp.server_timestamp}`
+          : (resp && resp.uid ? resp.uid : `${cleanPrefix}-SERVER-TIME`);
+      }
+    } catch (err) {
+      if (previewEl) previewEl.textContent = `${this._sanitizeUidPrefixClient(prefix, code)}-(server time on save)`;
     }
   },
 
@@ -2587,12 +3184,12 @@ const StagePage = {
          </label>`
       : '';
     const srcName = it.stage_name || it.stage_key || 'Previous Unit';
-    const snText = it.serial_number || it.name || 'Unit';
+    const uidText = it.uid || it.serial_number || it.name || 'Unit';
     return `
       <div class="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border ${nested ? 'border-indigo-100' : 'border-indigo-200'} text-[11px]">
         <div class="flex flex-wrap items-center gap-1.5 min-w-0">
           ${nested ? '<span class="text-indigo-400 font-bold">↳</span>' : `<span class="px-1.5 py-0.5 rounded font-mono font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px]">${this._escapeHtml(it.item_code || 'N/A')}</span>`}
-          <span class="font-mono font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 text-[10px]">${this._escapeHtml(snText)}</span>
+          <span class="font-mono font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 text-[10px]">🆔 ${this._escapeHtml(uidText)}</span>
           ${nested ? '' : `<span class="font-semibold text-gray-800 truncate max-w-[160px]">${this._escapeHtml(it.name || '')}</span>`}
           <span class="text-[10px] text-gray-500">from ${this._escapeHtml(srcName)}</span>
           ${bulkQtyCtrl}
@@ -2604,9 +3201,14 @@ const StagePage = {
             ℹ️ Info
           </button>
           <button type="button" onclick="StagePage.openReplaceInputModal('${it.id}')"
-                  class="px-2 py-0.5 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition-colors"
+                  class="px-2 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold transition-colors"
                   title="Mark this component as faulty, return to originating Work Center, and get a replacement">
             🔄 Replace
+          </button>
+          <button type="button" onclick="StagePage.openDiscardInputFaultyModal('${it.id}')"
+                  class="px-2 py-0.5 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition-colors"
+                  title="Discard this component as faulty and return it to its originating Work Center's Finished list">
+            ❌ Faulty
           </button>
         </div>
       </div>`;
@@ -2684,7 +3286,7 @@ const StagePage = {
       const children = Array.isArray(node.children) ? node.children : [];
       const hasChildren = children.length > 0;
       const domId = `${prefix}-${depth}-${idx}`;
-      const snVal = node.allocated_serial_number || node.serial_number || 'Unserialized';
+      const uidVal = node.uid || node.allocated_serial_number || node.serial_number || 'Unserialized';
       const srcLabel = node.source_stage_name || node.source_stage_key || 'Master BoM';
       const compName = node.component_name || node.name || node.item_code || 'Component';
       const pdfs = Array.isArray(node.pdf_attachments) ? node.pdf_attachments : [];
@@ -2714,7 +3316,7 @@ const StagePage = {
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="px-1.5 py-0.5 rounded font-mono font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px]">${this._escapeHtml(node.item_code || 'N/A')}</span>
                   <span class="font-bold text-gray-900 text-xs">${this._escapeHtml(compName)}</span>
-                  <span class="px-1.5 py-0.5 rounded font-mono font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px]">${this._escapeHtml(snVal)}</span>
+                  <span class="px-1.5 py-0.5 rounded font-mono font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px]">🆔 ${this._escapeHtml(uidVal)}</span>
                   ${hasChildren ? `<span class="text-[10px] text-purple-700 font-semibold">(${children.length} sub-part${children.length === 1 ? '' : 's'})</span>` : ''}
                 </div>
                 <div class="text-[10px] text-gray-500 mt-0.5">Origin: ${this._escapeHtml(srcLabel)} · Qty: ${this._escapeHtml(node.quantity || '1')}</div>
@@ -2756,8 +3358,9 @@ const StagePage = {
       const bom = resp.bom || resp.bom_components || [];
       const allPdfs = resp.all_pdf_attachments || prod.all_pdf_attachments || [];
 
+      const prodUid = prod.uid || prod.serial_number || 'N/A';
       if (titleEl) titleEl.textContent = `${prod.product_name || 'Component'} (${prod.product_code || 'N/A'})`;
-      if (subEl) subEl.textContent = `SN: ${prod.serial_number || 'N/A'} · Origin: ${prod.stage_name || prod.stage_key || '—'}`;
+      if (subEl) subEl.textContent = `UID: ${prodUid} · Origin: ${prod.stage_name || prod.stage_key || '—'}`;
 
       const isFaulty = String(prod.inspection_status || '').toUpperCase() === 'FAULTY' || String(prod.status || '').toUpperCase() === 'REJECTED';
       const statusBadge = isFaulty
@@ -2873,7 +3476,8 @@ const StagePage = {
               ${prod.defect_reason ? `<div class="mt-1 text-[11px] font-bold text-rose-700">Defect: ${this._escapeHtml(prod.defect_reason)}</div>` : ''}
             </div>
             <div class="text-right space-y-1">
-              <div class="font-mono font-extrabold text-xs px-2.5 py-1 rounded bg-indigo-50 border border-indigo-200 text-indigo-900">🏷️ ${this._escapeHtml(prod.serial_number || 'N/A')}</div>
+              <div class="font-mono font-extrabold text-xs px-2.5 py-1 rounded bg-indigo-50 border border-indigo-200 text-indigo-900">🆔 ${this._escapeHtml(prodUid)}</div>
+              ${prod.uid && prod.serial_number && prod.uid !== prod.serial_number ? `<div class="font-mono text-[10px] text-gray-500">SN: ${this._escapeHtml(prod.serial_number)}</div>` : ''}
               <div>${statusBadge}</div>
             </div>
           </div>
@@ -2996,6 +3600,7 @@ const StagePage = {
           this.availableInputItems.unshift(rep);
         }
         this._renderSelectedInputsTree();
+        this.renderProcessingQueue();
       }
       this.closeOverlayModal('modal-replace-input');
       showToast(resp.message || 'Component replaced successfully.', 'success');
@@ -3006,6 +3611,89 @@ const StagePage = {
       if (btn) {
         btn.disabled = false;
         btn.innerHTML = '<span>🔄</span><span>Return Faulty &amp; Get Replacement</span>';
+      }
+    }
+  },
+
+  openDiscardInputFaultyModal: function(productId) {
+    if (!this.canWorkInCurrentStage()) {
+      showToast('Read-only access: only assigned workstation users can discard components.', 'error');
+      return;
+    }
+    const item = (this.selectedInputItems || []).find(it => it.id === productId)
+      || (this.availableInputItems || []).find(it => it.id === productId);
+    if (!item) {
+      showToast('Input component not found.', 'error');
+      return;
+    }
+
+    document.getElementById('discard-input-product-id').value = item.id;
+    document.getElementById('discard-input-comp-name').textContent = `${item.name || item.item_code} (${item.item_code || 'N/A'})`;
+    document.getElementById('discard-input-comp-sn').textContent = `SN: ${item.serial_number || 'N/A'}`;
+    document.getElementById('discard-input-origin-stage').textContent = `Origin: ${item.stage_name || item.stage_key}`;
+    const reasonEl = document.getElementById('discard-input-reason');
+    if (reasonEl) reasonEl.value = '';
+
+    const modal = document.getElementById('modal-discard-input-faulty');
+    if (modal) modal.classList.remove('hidden');
+    if (reasonEl) setTimeout(() => reasonEl.focus(), 50);
+  },
+
+  submitDiscardInputAsFaulty: async function(event) {
+    if (event) event.preventDefault();
+    const productId = document.getElementById('discard-input-product-id')?.value || '';
+    const reason = (document.getElementById('discard-input-reason')?.value || '').trim();
+    if (!productId || !reason) {
+      showToast('Please provide a defect/fault reason before discarding the component.', 'error');
+      return;
+    }
+
+    const btn = document.getElementById('btn-confirm-discard-input');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Discarding...';
+    }
+    try {
+      const resp = await AuthAPI.discardStageInputAsFaulty(
+        this.currentPU.id,
+        this.currentStageKey,
+        productId,
+        reason
+      );
+
+      // Remove discarded component from local reserved/selected lists
+      this.availableInputItems = (this.availableInputItems || []).filter(it => it.id !== productId);
+      this.selectedInputItems = (this.selectedInputItems || []).filter(it => it.id !== productId);
+      if (this.selectedReservedIds) this.selectedReservedIds.delete(productId);
+      if (this.processingSelectedIds) this.processingSelectedIds.delete(productId);
+
+      this.closeOverlayModal('modal-discard-input-faulty');
+
+      // If the Work modal is open, either update remaining selected inputs or close if none remain
+      const addModal = document.getElementById('modal-add-stage-product');
+      const entryForm = document.getElementById('newprod-entry-form');
+      if (addModal && !addModal.classList.contains('hidden') && entryForm && !entryForm.classList.contains('hidden')) {
+        if (this.selectedInputItems.length === 0) {
+          this.closeModals();
+        } else {
+          this.selectedInputItem = this.selectedInputItems[0];
+          this._renderSelectedInputsTree();
+        }
+      } else if (addModal && !addModal.classList.contains('hidden')) {
+        const q = document.getElementById('newprod-input-filter')?.value || '';
+        this.renderAddProductInputList(q);
+      }
+
+      this.renderProcessingQueue();
+      this._syncStageWorkspaceTabs(true);
+      showToast(resp.message || 'Component marked faulty and returned to its originating Work Center.', 'success');
+    } catch (err) {
+      console.error('Discard input failed:', err);
+      showToast('Discard failed: ' + err.message, 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<span>❌</span><span>Mark Faulty &amp; Return</span>';
       }
     }
   },
@@ -3166,7 +3854,7 @@ const StagePage = {
         });
         this.closeModals();
         showToast(`Recorded non-traceable batch '${ntBatch}' (${ntQty}) for '${name}'`, 'success');
-        await this.loadFinishedProducts();
+        await this.refreshStageWorkspace();
       } catch (err) {
         console.error('Failed to record non-traceable item:', err);
         showToast('Failed to record item: ' + err.message, 'error');
@@ -3176,8 +3864,11 @@ const StagePage = {
 
     const serial = document.getElementById('newprod-serial')?.value?.trim() || '';
     const qty = document.getElementById('newprod-quantity')?.value?.trim() || '1';
-    const storage = document.getElementById('newprod-storage')?.value?.trim() || 'Main Storage Bay';
-    const mfg = document.getElementById('newprod-manufacturer')?.value?.trim() || 'In-House Assembly';
+    const commonMetaHidden = document.getElementById('newprod-common-metadata-section')?.classList.contains('hidden');
+    const storageRaw = document.getElementById('newprod-storage')?.value?.trim() || '';
+    const mfgRaw = document.getElementById('newprod-manufacturer')?.value?.trim() || '';
+    const storage = storageRaw || (commonMetaHidden ? (this.selectedInputItem?.storage_location || '') : 'Main Storage Bay');
+    const mfg = mfgRaw || (commonMetaHidden ? (this.selectedInputItem?.manufacturer || '') : 'In-House Assembly');
 
     // Gather stage assigned properties
     const parameterValues = {};
@@ -3266,6 +3957,11 @@ const StagePage = {
         bom_components: bomComponents,
         reserved_product_ids: reservedProductIds
       };
+      const uidSecVisible = !document.getElementById('newprod-uid-section')?.classList.contains('hidden');
+      const uidPrefixVal = document.getElementById('newprod-uid-prefix')?.value?.trim() || '';
+      if (uidSecVisible && uidPrefixVal) {
+        payload.uid_prefix = uidPrefixVal;
+      }
       if (serial) {
         payload.serial_number = serial;
       } else if (parameterValues.internal_component_id) {
@@ -3275,7 +3971,7 @@ const StagePage = {
       await AuthAPI.createFinishedProduct(this.currentPU.id, this.currentStageKey, payload);
       this.closeModals();
       showToast(`Saved '${name}' as output of ${this.currentStage ? this.currentStage.name : this.currentStageKey}`, 'success');
-      await this.loadFinishedProducts();
+      await this.refreshStageWorkspace();
     } catch (err) {
       console.error('Failed to add product:', err);
       showToast('Failed to add product: ' + err.message, 'error');

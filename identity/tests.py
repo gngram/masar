@@ -1,7 +1,7 @@
 from django.test import TestCase, Client
 from identity.models import (
     ServerAdmin, ProductionUnit, TenantUser, UserRole,
-    PipelineStage, StageFinishedProduct
+    PipelineStage, StageFinishedProduct, WorkUnitCategory, StageRole, MasterBomComponent
 )
 
 class IdentityTests(TestCase):
@@ -1833,6 +1833,453 @@ class IdentityTests(TestCase):
         )
         self.assertEqual(r_drop_qa.status_code, 200)
         self.assertEqual(r_drop_qa.json()['status'], 'DROPPED')
+
+
+class StageProcessingAndFinishedTabsTest(TestCase):
+    """Tests for:
+    - Cumulative Finished Components list hiding items once reserved by next stage
+    - User-specific Processing (reserved) queue scoped to user & stage
+    - Discarding a reserved input as faulty returning it to the originating stage's Finished list
+    """
+
+    def setUp(self):
+        self.pu = ProductionUnit.objects.create(code='PU_PROC_TAB', name='Processing Tab Test PU')
+        self.stg1 = PipelineStage.objects.create(
+            production_unit=self.pu,
+            stage_key='STG-1',
+            name='Receiving',
+            sequence_num=1,
+            unit_category=WorkUnitCategory.WORK_CENTER,
+            stage_role=StageRole.INTAKE,
+            assigned_parameters=['heat_no'],
+        )
+        self.stg2 = PipelineStage.objects.create(
+            production_unit=self.pu,
+            stage_key='STG-2',
+            name='Inspection',
+            sequence_num=2,
+            unit_category=WorkUnitCategory.WORK_CENTER,
+            stage_role=StageRole.INCOMING_INSPECTION,
+            source_stages=['STG-1'],
+            assigned_parameters=['insp_verdict'],
+        )
+        self.stg3 = PipelineStage.objects.create(
+            production_unit=self.pu,
+            stage_key='STG-3',
+            name='Parallel Bench',
+            sequence_num=3,
+            unit_category=WorkUnitCategory.WORK_CENTER,
+            stage_role=StageRole.BUILD,
+            source_stages=['STG-1'],
+            assigned_parameters=['bench_note'],
+        )
+        MasterBomComponent.objects.create(
+            production_unit=self.pu,
+            component_id='CMP-A',
+            component_name='Plate A',
+            category='RAW',
+            is_traceable=True,
+        )
+
+        self.u_s1_a, self.tok_s1_a = self._make_user('s1a@test.local', 'S1 Op A', ['Operator:STG-1'])
+        self.u_s1_b, self.tok_s1_b = self._make_user('s1b@test.local', 'S1 Op B', ['Operator:STG-1'])
+        self.u_s2_a, self.tok_s2_a = self._make_user('s2a@test.local', 'S2 Op A', ['Operator:STG-2', 'Operator:STG-3'])
+        self.u_s2_b, self.tok_s2_b = self._make_user('s2b@test.local', 'S2 Op B', ['Operator:STG-2'])
+
+    def _make_user(self, email, full_name, roles):
+        user = TenantUser.objects.create(email=email, full_name=full_name, is_active=True)
+        user.set_password('TestPass123!')
+        user.save()
+        for r in roles:
+            UserRole.objects.create(user=user, production_unit=self.pu, role=r)
+        login = self.client.post(
+            '/api/v1/identity/login',
+            {'email': email, 'password': 'TestPass123!'},
+            content_type='application/json',
+        )
+        self.assertEqual(login.status_code, 200)
+        return user, login.json()['token']
+
+    def test_processing_is_user_specific_finished_is_cumulative_and_discard_returns_faulty(self):
+        # 1. Two Stage 1 users each create a finished component -> cumulative list shows both
+        r1 = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/STG-1/products',
+            {'product_code': 'CMP-A', 'product_name': 'Plate A', 'serial_number': 'SN-PA-01', 'parameter_values': {'heat_no': 'H-1'}},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok_s1_a}',
+        )
+        r2 = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/STG-1/products',
+            {'product_code': 'CMP-A', 'product_name': 'Plate A', 'serial_number': 'SN-PA-02', 'parameter_values': {'heat_no': 'H-2'}},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok_s1_b}',
+        )
+        self.assertEqual(r1.status_code, 201)
+        self.assertEqual(r2.status_code, 201)
+        p1_id = r1.json()['id']
+        p2_id = r2.json()['id']
+
+        fin_s1 = self.client.get(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/STG-1/products',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok_s1_a}',
+        ).json()['products']
+        self.assertEqual({p['id'] for p in fin_s1}, {p1_id, p2_id})
+
+        # 2. Stage 2 Op A reserves p1 -> p1 disappears from Stage 1 Finished Components list
+        res_resv = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/STG-2/reserve/{p1_id}',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok_s2_a}',
+        )
+        self.assertEqual(res_resv.status_code, 200)
+
+        fin_s1_after_reserve = self.client.get(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/STG-1/products',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok_s1_a}',
+        ).json()['products']
+        self.assertEqual([p['id'] for p in fin_s1_after_reserve], [p2_id])
+
+        # Stage 2 Op A sees p1 in Processing (reserved_by_me=True), while Stage 2 Op B does NOT
+        avail_s2_a = self.client.get(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/STG-2/available-inputs',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok_s2_a}',
+        ).json()['items']
+        avail_s2_b = self.client.get(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/STG-2/available-inputs',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok_s2_b}',
+        ).json()['items']
+        self.assertEqual([i['id'] for i in avail_s2_a if i['reserved_by_me']], [p1_id])
+        self.assertEqual([i['id'] for i in avail_s2_b if i['reserved_by_me']], [])
+
+        # Even for Op A (assigned to both STG-2 and STG-3), p1 reserved for STG-2 is NOT in STG-3 Processing
+        avail_s3_a = self.client.get(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/STG-3/available-inputs',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok_s2_a}',
+        ).json()['items']
+        self.assertEqual([i['id'] for i in avail_s3_a if i['reserved_by_me']], [])
+
+        # 3. Stage 2 Op B cannot discard Op A's reserved component (403)
+        disc_forbidden = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/STG-2/discard-input/{p1_id}',
+            {'defect_reason': 'Unauthorized discard'},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok_s2_b}',
+        )
+        self.assertEqual(disc_forbidden.status_code, 403)
+
+        # 4. Stage 2 Op A discards p1 as faulty -> leaves Processing & returns to Stage 1 Finished Components as FAULTY
+        disc_ok = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/STG-2/discard-input/{p1_id}',
+            {'defect_reason': 'Surface crack detected'},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok_s2_a}',
+        )
+        self.assertEqual(disc_ok.status_code, 200)
+        self.assertEqual(disc_ok.json()['returned']['inspection_status'], 'FAULTY')
+        self.assertEqual(disc_ok.json()['returned']['status'], 'REJECTED')
+
+        # Gone from Stage 2 Processing & available inputs
+        avail_s2_after_discard = self.client.get(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/STG-2/available-inputs',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok_s2_a}',
+        ).json()['items']
+        self.assertNotIn(p1_id, [i['id'] for i in avail_s2_after_discard])
+
+        # Back in Stage 1 Finished Components marked FAULTY with returned_from_stage='STG-2'
+        fin_s1_after_discard = self.client.get(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/STG-1/products',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok_s1_b}',
+        ).json()['products']
+        by_id = {p['id']: p for p in fin_s1_after_discard}
+        self.assertIn(p1_id, by_id)
+        self.assertTrue(by_id[p1_id]['is_faulty'])
+        self.assertEqual(by_id[p1_id]['defect_reason'], 'Surface crack detected')
+        self.assertEqual(by_id[p1_id]['immutable_fields'].get('returned_from_stage'), 'STG-2')
+
+        # 5. Stage 1 Op A fixes p1 -> back to AVAILABLE / OK and reservable again at Stage 2
+        fix_res = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/STG-1/products/{p1_id}/resolve-faulty',
+            {'action': 'FIX', 'notes': 'Ground & re-certified'},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok_s1_a}',
+        )
+        self.assertEqual(fix_res.status_code, 200)
+        avail_s2_after_fix = self.client.get(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/STG-2/available-inputs',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok_s2_b}',
+        ).json()['items']
+        self.assertIn(p1_id, [i['id'] for i in avail_s2_after_fix])
+
+
+class SourceScopedConsumedInputsTest(TestCase):
+    """Tests that Work Center consumed inputs (`bom_inputs`) are strictly scoped to the
+    Work Center's selected `source_stages` both at configuration time and at runtime."""
+
+    def setUp(self):
+        self.pu = ProductionUnit.objects.create(code='PU_SRC_INP', name='Source Scoped Inputs PU')
+        self.admin = ServerAdmin.objects.create(
+            email='src.admin@test.local', full_name='Source Admin', role='SERVER_SUPER_ADMIN'
+        )
+        self.admin.set_password('AdminPass123!')
+        self.admin.save()
+        adm_login = self.client.post(
+            '/api/v1/identity/login',
+            {'email': 'src.admin@test.local', 'password': 'AdminPass123!'},
+            content_type='application/json',
+        )
+        self.adm_tok = adm_login.json()['token']
+
+        MasterBomComponent.objects.create(production_unit=self.pu, component_id='RAW-PLATE', component_name='Armour Plate', is_traceable=True)
+        MasterBomComponent.objects.create(production_unit=self.pu, component_id='RAW-BOLT', component_name='M16 Bolt', is_traceable=False)
+        MasterBomComponent.objects.create(production_unit=self.pu, component_id='OUT-CUT', component_name='Cut Plate', is_traceable=True)
+
+        self.wc_rcv = PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='WC-RCV', name='Receiving',
+            sequence_num=1, unit_category=WorkUnitCategory.WORK_CENTER, stage_role=StageRole.INTAKE,
+        )
+        self.wc_fab = PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='WC-FAB', name='Plates Fab',
+            sequence_num=2, unit_category=WorkUnitCategory.WORK_CENTER, stage_role=StageRole.BUILD,
+            source_stages=['WC-RCV'],
+            output_items=[{'item_code': 'OUT-CUT', 'name': 'Cut Plate', 'unit': 'pcs'}],
+            output_product_code='OUT-CUT', output_product_name='Cut Plate',
+        )
+        self.wc_kit = PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='WC-KIT', name='Kitting',
+            sequence_num=3, unit_category=WorkUnitCategory.WORK_CENTER, stage_role=StageRole.PACKAGE,
+            source_stages=['WC-FAB', 'WC-RCV'],
+        )
+
+        self.op = TenantUser.objects.create(email='op.src@test.local', full_name='Op Src', is_active=True)
+        self.op.set_password('TestPass123!')
+        self.op.save()
+        for rk in ('Operator:WC-RCV', 'Operator:WC-FAB', 'Operator:WC-KIT'):
+            UserRole.objects.create(user=self.op, production_unit=self.pu, role=rk)
+        self.op_tok = self.client.post(
+            '/api/v1/identity/login',
+            {'email': 'op.src@test.local', 'password': 'TestPass123!'},
+            content_type='application/json',
+        ).json()['token']
+
+    def test_customize_validation_and_runtime_filtering(self):
+        # 1. Invalid: picking an input from a source NOT in source_stages -> 400
+        bad_src = self.client.put(
+            f'/api/v1/settings/stages/{self.wc_fab.id}',
+            {
+                'source_stages': ['WC-RCV'],
+                'bom_inputs': [{'source_stage_key': 'WC-KIT', 'item_code': 'RAW-PLATE', 'quantity': 1}],
+            },
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {self.adm_tok}',
+        )
+        self.assertEqual(bad_src.status_code, 400)
+
+        # 2. Invalid: picking OUT-CUT from WC-RCV (WC-RCV only supplies procured RAW-PLATE / RAW-BOLT) -> 400
+        bad_comp = self.client.put(
+            f'/api/v1/settings/stages/{self.wc_fab.id}',
+            {
+                'source_stages': ['WC-RCV'],
+                'bom_inputs': [{'source_stage_key': 'WC-RCV', 'item_code': 'OUT-CUT', 'quantity': 1}],
+            },
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {self.adm_tok}',
+        )
+        self.assertEqual(bad_comp.status_code, 400)
+
+        # 3. Valid: configure WC-FAB to consume ONLY RAW-PLATE from WC-RCV
+        ok_fab = self.client.put(
+            f'/api/v1/settings/stages/{self.wc_fab.id}',
+            {
+                'source_stages': ['WC-RCV'],
+                'bom_inputs': [{'source_stage_key': 'WC-RCV', 'item_code': 'RAW-PLATE', 'quantity': 1}],
+            },
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {self.adm_tok}',
+        )
+        self.assertEqual(ok_fab.status_code, 200)
+        self.assertEqual(len(ok_fab.json()['data']['bom_inputs']), 1)
+        self.assertEqual(ok_fab.json()['data']['bom_inputs'][0]['item_code'], 'RAW-PLATE')
+
+        # 4. Seed both RAW-PLATE and RAW-BOLT at WC-RCV -> WC-FAB available-inputs MUST show ONLY RAW-PLATE
+        p_plate = StageFinishedProduct.objects.create(
+            production_unit=self.pu, stage_key='WC-RCV', serial_number='SN-PL-01',
+            product_code='RAW-PLATE', product_name='Armour Plate', status='AVAILABLE', inspection_status='OK',
+            immutable_fields={'is_traceable': True, 'quantity': '1'},
+        )
+        p_bolt = StageFinishedProduct.objects.create(
+            production_unit=self.pu, stage_key='WC-RCV', serial_number='BATCH-BOLT-01',
+            product_code='RAW-BOLT', product_name='M16 Bolt', status='AVAILABLE', inspection_status='OK',
+            immutable_fields={'is_traceable': False, 'quantity': '100'},
+        )
+
+        avail_fab = self.client.get(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-FAB/available-inputs',
+            HTTP_AUTHORIZATION=f'Bearer {self.op_tok}',
+        ).json()['items']
+        self.assertEqual([i['id'] for i in avail_fab], [str(p_plate.id)])
+
+        # 5. Attempting to reserve RAW-BOLT at WC-FAB must fail with 400
+        resv_bolt = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-FAB/reserve/{p_bolt.id}',
+            HTTP_AUTHORIZATION=f'Bearer {self.op_tok}',
+        )
+        self.assertEqual(resv_bolt.status_code, 400)
+
+        # Reserving RAW-PLATE at WC-FAB succeeds
+        resv_plate = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-FAB/reserve/{p_plate.id}',
+            HTTP_AUTHORIZATION=f'Bearer {self.op_tok}',
+        )
+        self.assertEqual(resv_plate.status_code, 200)
+
+        # 6. Direct consumption of unconfigured RAW-BOLT at WC-FAB fails with 400
+        bad_consume = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-FAB/products',
+            {'product_code': 'OUT-CUT', 'product_name': 'Cut Plate', 'reserved_product_ids': [str(p_bolt.id)]},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {self.op_tok}',
+        )
+        self.assertEqual(bad_consume.status_code, 400)
+
+
+class TraceableServerTimestampUidTest(TestCase):
+    """Tests server-date/time UID generation for all newly introduced traceable items,
+    with default prefix = product_code editable by the stage user, pass-through UID
+    preservation, and UID serialization in available-inputs & BoM trees."""
+
+    def setUp(self):
+        self.pu = ProductionUnit.objects.create(code='PU_UID_TEST', name='UID Test PU')
+        MasterBomComponent.objects.create(
+            production_unit=self.pu, component_id='SHL-ARM-MILL', component_name='6 mm Armour Mill Plate', is_traceable=True
+        )
+        MasterBomComponent.objects.create(
+            production_unit=self.pu, component_id='SHL-PLT-CUT', component_name='Cut Armour Plate', is_traceable=True
+        )
+        self.wc1 = PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='WC-01', name='Receiving',
+            sequence_num=1, unit_category=WorkUnitCategory.WORK_CENTER, stage_role=StageRole.INTAKE,
+            enabled_widgets={},
+        )
+        self.wc2 = PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='WC-02', name='Inspection',
+            sequence_num=2, unit_category=WorkUnitCategory.WORK_CENTER, stage_role=StageRole.INCOMING_INSPECTION,
+            source_stages=['WC-01'],
+            enabled_widgets={},
+        )
+        self.wc3 = PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='WC-03', name='Plates Fab',
+            sequence_num=3, unit_category=WorkUnitCategory.WORK_CENTER, stage_role=StageRole.BUILD,
+            source_stages=['WC-02'],
+            output_items=[{'item_code': 'SHL-PLT-CUT', 'name': 'Cut Armour Plate', 'unit': 'pcs'}],
+            output_product_code='SHL-PLT-CUT', output_product_name='Cut Armour Plate',
+            enabled_widgets={},
+        )
+        self.op = TenantUser.objects.create(email='uid.op@test.local', full_name='UID Op', is_active=True)
+        self.op.set_password('TestPass123!')
+        self.op.save()
+        for rk in ('Operator:WC-01', 'Operator:WC-02', 'Operator:WC-03'):
+            UserRole.objects.create(user=self.op, production_unit=self.pu, role=rk)
+        self.tok = self.client.post(
+            '/api/v1/identity/login',
+            {'email': 'uid.op@test.local', 'password': 'TestPass123!'},
+            content_type='application/json',
+        ).json()['token']
+
+    def test_server_time_uid_default_and_custom_prefix_and_bom_propagation(self):
+        import re
+
+        # 1. Preview next-id returns server-time UID with default product_code prefix & editable custom prefix
+        prev_default = self.client.get(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-01/next-id?product_code=SHL-ARM-MILL',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok}',
+        )
+        self.assertEqual(prev_default.status_code, 200)
+        self.assertRegex(prev_default.json()['uid'], r'^SHL-ARM-MILL-\d{8}-\d{6}(-\d{2})?$')
+        self.assertRegex(prev_default.json()['server_timestamp'], r'^\d{8}-\d{6}$')
+
+        prev_custom = self.client.get(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-01/next-id?product_code=SHL-ARM-MILL&prefix=LOT1-PLT',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok}',
+        )
+        self.assertEqual(prev_custom.status_code, 200)
+        self.assertRegex(prev_custom.json()['uid'], r'^LOT1-PLT-\d{8}-\d{6}(-\d{2})?$')
+
+        # 2. Introduce two traceable items at WC-01: one with default prefix (product_code), one with edited prefix
+        r1 = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-01/products',
+            {'product_code': 'SHL-ARM-MILL', 'product_name': '6 mm Armour Mill Plate'},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok}',
+        )
+        self.assertEqual(r1.status_code, 201)
+        uid1 = r1.json()['uid']
+        self.assertRegex(uid1, r'^SHL-ARM-MILL-\d{8}-\d{6}(-\d{2})?$')
+
+        r2 = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-01/products',
+            {'product_code': 'SHL-ARM-MILL', 'product_name': '6 mm Armour Mill Plate', 'uid_prefix': 'CUSTOM-ARM'},
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok}',
+        )
+        self.assertEqual(r2.status_code, 201)
+        uid2 = r2.json()['uid']
+        self.assertRegex(uid2, r'^CUSTOM-ARM-\d{8}-\d{6}(-\d{2})?$')
+        self.assertNotEqual(uid1, uid2)
+
+        # 3. Available inputs at WC-02 expose `uid` for tree expansion
+        avail2 = self.client.get(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-02/available-inputs',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok}',
+        ).json()['items']
+        self.assertEqual({i['uid'] for i in avail2}, {uid1, uid2})
+
+        # 4. Pass-through at WC-02 preserves original UID (`uid1`)
+        self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-02/reserve/{r1.json()["id"]}',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok}',
+        )
+        r_iqc = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-02/products',
+            {
+                'product_code': 'SHL-ARM-MILL',
+                'product_name': '6 mm Armour Mill Plate',
+                'reserved_product_ids': [r1.json()['id']],
+            },
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok}',
+        )
+        self.assertEqual(r_iqc.status_code, 201)
+        self.assertEqual(r_iqc.json()['uid'], uid1)
+
+        # 5. Creating a NEW output product at WC-03 generates a new server-time UID with edited prefix,
+        #    while preserving parent/child UIDs in BoM tree
+        self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-03/reserve/{r_iqc.json()["id"]}',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok}',
+        )
+        r_cut = self.client.post(
+            f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-03/products',
+            {
+                'product_code': 'SHL-PLT-CUT',
+                'product_name': 'Cut Armour Plate',
+                'uid_prefix': 'FAB-CUT',
+                'reserved_product_ids': [r_iqc.json()['id']],
+            },
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok}',
+        )
+        self.assertEqual(r_cut.status_code, 201)
+        cut_uid = r_cut.json()['uid']
+        self.assertTrue(re.match(r'^FAB-CUT-\d{8}-\d{6}(-\d{2})?$', cut_uid))
+
+        bom_data = self.client.get(
+            f'/api/v1/auth/production-units/{self.pu.id}/products/{r_cut.json()["id"]}/bom',
+            HTTP_AUTHORIZATION=f'Bearer {self.tok}',
+        ).json()
+        self.assertEqual(bom_data['product']['uid'], cut_uid)
+        self.assertEqual(bom_data['bom'][0]['uid'], uid1)
+
+
+
 
 
 

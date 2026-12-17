@@ -516,12 +516,27 @@
     </div>
 
     <!-- =================================================================== -->
-    <!-- STAGE PRODUCTS & PROPERTIES REGISTRY (Purchase, Inspection & Beyond) -->
+    <!-- STAGE WORKSPACE: PROCESSING (USER RESERVED) & FINISHED COMPONENTS   -->
     <!-- =================================================================== -->
     <div id="section-stage-products-registry" class="bg-white border-2 border-indigo-100 rounded-2xl shadow-sm p-6 mb-8">
-      <div class="flex flex-wrap items-center justify-between gap-4 mb-4 pb-3 border-b border-gray-100">
-        <div class="flex items-center space-x-2">
-          <span id="stage-registry-count-badge" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-900 border border-indigo-200">
+      <!-- High-Level Tabs + Contextual Action Bar -->
+      <div class="flex flex-wrap items-center justify-between gap-4 mb-5 pb-3 border-b border-gray-200">
+        <div id="stage-workspace-tabs" class="flex items-center space-x-2">
+          <button type="button" id="tab-btn-stage-processing" onclick="StagePage.switchStageTab('processing')"
+                  class="hidden px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center space-x-2 border"
+                  title="Components you have reserved and are currently working on at this Work Center">
+            <span>⚙️</span>
+            <span>Processing</span>
+            <span id="tab-badge-stage-processing" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800">0</span>
+          </button>
+          <button type="button" id="tab-btn-stage-finished" onclick="StagePage.switchStageTab('finished')"
+                  class="px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center space-x-2 border bg-indigo-600 text-white border-indigo-600 shadow-sm"
+                  title="Cumulative finished components released by all users at this stage (shown until reserved by next stage; returned here if marked faulty)">
+            <span>✅</span>
+            <span>Finished Components</span>
+            <span id="tab-badge-stage-finished" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/20 text-white">0</span>
+          </button>
+          <span id="stage-registry-count-badge" class="hidden px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-900 border border-indigo-200">
             0 Products
           </span>
         </div>
@@ -538,47 +553,94 @@
           </button>
           <button id="btn-registry-add-product" onclick="StagePage.openAddProductModal()"
                   class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-sm transition-all flex items-center space-x-1.5">
-            <span>+</span><span>Add Product</span>
+            <span id="btn-registry-add-product-icon">+</span><span id="btn-registry-add-product-label">Add Product</span>
           </button>
-          <button onclick="StagePage.loadFinishedProducts()"
+          <button onclick="StagePage.refreshStageWorkspace()"
                   class="text-xs px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg font-medium transition-colors flex items-center space-x-1">
             <span>↻</span><span>Refresh</span>
           </button>
         </div>
       </div>
 
-      <!-- QA Inspection Filtering Tabs (All / OK / Faulty) -->
-      <div id="stage-inspection-filter-bar" class="mb-4 flex flex-wrap items-center justify-between gap-3 p-2.5 bg-slate-50 rounded-xl border border-gray-200">
-        <div class="flex items-center space-x-2 text-xs">
-          <span class="text-[10px] font-bold text-gray-400 uppercase tracking-wider mr-1">Product Status:</span>
-          <button id="filter-btn-all" onclick="StagePage.filterByInspection('ALL')"
-                  class="px-3 py-1.5 rounded-lg font-bold bg-indigo-600 text-white shadow-sm transition-all flex items-center space-x-1">
-            <span>All Products</span>
-            <span id="filter-count-all" class="ml-1 px-1.5 py-0.2 rounded bg-indigo-700/60 text-[10px]">0</span>
-          </button>
-          <button id="filter-btn-ok" onclick="StagePage.filterByInspection('OK')"
-                  class="px-3 py-1.5 rounded-lg font-bold bg-white text-emerald-700 hover:bg-emerald-50 border border-emerald-300 transition-all flex items-center space-x-1">
-            <span>✅ OK (Conforming)</span>
-            <span id="filter-count-ok" class="ml-1 px-1.5 py-0.2 rounded bg-emerald-100 text-[10px]">0</span>
-          </button>
-          <button id="filter-btn-faulty" onclick="StagePage.filterByInspection('FAULTY')"
-                  class="px-3 py-1.5 rounded-lg font-bold bg-white text-rose-700 hover:bg-rose-50 border border-rose-300 transition-all flex items-center space-x-1">
-            <span>❌ Faulty (Rejected)</span>
-            <span id="filter-count-faulty" class="ml-1 px-1.5 py-0.2 rounded bg-rose-100 text-[10px]">0</span>
-          </button>
+      <!-- ============================================================= -->
+      <!-- PANE 1: PROCESSING (USER-SPECIFIC RESERVED COMPONENTS)        -->
+      <!-- ============================================================= -->
+      <div id="pane-stage-processing" class="hidden space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 p-3 bg-indigo-50/60 rounded-xl border border-indigo-200/80">
+          <div class="text-xs text-indigo-950">
+            <span class="font-bold">My Active Processing Queue</span>
+            <span class="text-indigo-700 ml-1.5">Shows components reserved by you at this Work Center. Expand <strong>▸</strong> on any component to view individual serial numbers, inspect <strong>Info</strong> (including attached PDFs), or mark a unit as <strong>Faulty</strong>.</span>
+          </div>
+          <div class="flex items-center space-x-2 shrink-0">
+            <button type="button" id="btn-processing-work-selected" onclick="StagePage.workOnSelectedProcessingItems()" disabled
+                    class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white rounded-lg text-xs font-bold shadow-xs transition-all flex items-center space-x-1.5">
+              <span>▶</span><span id="btn-processing-work-selected-label">Work on Selected (0)</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto border border-gray-200 rounded-xl">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead class="bg-slate-50 border-b border-gray-200 text-[10px] uppercase tracking-wider font-extrabold text-gray-500">
+              <tr>
+                <th class="py-2.5 px-3 w-10 text-center">
+                  <input type="checkbox" id="processing-select-all" onchange="StagePage.toggleSelectAllProcessing(this.checked)"
+                         class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                         title="Select all reserved components">
+                </th>
+                <th class="py-2.5 px-3">Component Name &amp; Code</th>
+                <th class="py-2.5 px-3">From Work Center</th>
+                <th class="py-2.5 px-2 text-center">Qty</th>
+                <th class="py-2.5 px-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="stage-processing-tbody" class="divide-y divide-gray-100">
+              <!-- Dynamically populated with grouped reserved components & expandable serial tree -->
+            </tbody>
+          </table>
         </div>
       </div>
 
-      <!-- Products & Properties Table -->
-      <div class="overflow-x-auto border border-gray-200 rounded-xl">
-        <table class="w-full text-left border-collapse text-xs">
-          <thead id="stage-registry-thead" class="bg-gray-50 border-b border-gray-200 text-[10px] uppercase tracking-wider font-extrabold text-gray-500">
-            <!-- Dynamically populated with columns -->
-          </thead>
-          <tbody id="stage-registry-tbody" class="divide-y divide-gray-100">
-            <!-- Dynamically populated -->
-          </tbody>
-        </table>
+      <!-- ============================================================= -->
+      <!-- PANE 2: FINISHED COMPONENTS (CUMULATIVE ACROSS ALL USERS)     -->
+      <!-- ============================================================= -->
+      <div id="pane-stage-finished" class="space-y-4">
+        <!-- QA Inspection Filtering Tabs (All / OK / Faulty) -->
+        <div id="stage-inspection-filter-bar" class="flex flex-wrap items-center justify-between gap-3 p-2.5 bg-slate-50 rounded-xl border border-gray-200">
+          <div class="flex items-center space-x-2 text-xs">
+            <span class="text-[10px] font-bold text-gray-400 uppercase tracking-wider mr-1">Filter:</span>
+            <button id="filter-btn-all" onclick="StagePage.filterByInspection('ALL')"
+                    class="px-3 py-1.5 rounded-lg font-bold bg-indigo-600 text-white shadow-sm transition-all flex items-center space-x-1">
+              <span>All Finished</span>
+              <span id="filter-count-all" class="ml-1 px-1.5 py-0.2 rounded bg-indigo-700/60 text-[10px]">0</span>
+            </button>
+            <button id="filter-btn-ok" onclick="StagePage.filterByInspection('OK')"
+                    class="px-3 py-1.5 rounded-lg font-bold bg-white text-emerald-700 hover:bg-emerald-50 border border-emerald-300 transition-all flex items-center space-x-1">
+              <span>✅ OK (Conforming)</span>
+              <span id="filter-count-ok" class="ml-1 px-1.5 py-0.2 rounded bg-emerald-100 text-[10px]">0</span>
+            </button>
+            <button id="filter-btn-faulty" onclick="StagePage.filterByInspection('FAULTY')"
+                    class="px-3 py-1.5 rounded-lg font-bold bg-white text-rose-700 hover:bg-rose-50 border border-rose-300 transition-all flex items-center space-x-1">
+              <span>❌ Faulty / Returned</span>
+              <span id="filter-count-faulty" class="ml-1 px-1.5 py-0.2 rounded bg-rose-100 text-[10px]">0</span>
+            </button>
+          </div>
+          <span class="text-[11px] text-gray-500">
+            Cumulative output from all users · Hidden once reserved by next stage · Returned here if marked faulty
+          </span>
+        </div>
+
+        <!-- Products & Properties Table -->
+        <div class="overflow-x-auto border border-gray-200 rounded-xl">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead id="stage-registry-thead" class="bg-gray-50 border-b border-gray-200 text-[10px] uppercase tracking-wider font-extrabold text-gray-500">
+              <!-- Dynamically populated with columns -->
+            </thead>
+            <tbody id="stage-registry-tbody" class="divide-y divide-gray-100">
+              <!-- Dynamically populated -->
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
 
@@ -769,6 +831,7 @@
               <span id="newprod-selected-input-code" class="px-2 py-0.5 rounded font-mono font-bold bg-white text-indigo-800 border border-indigo-200 text-[10px]"></span>
               <span id="newprod-selected-input-name" class="text-xs font-bold text-gray-900 truncate"></span>
               <span id="newprod-selected-input-sn" class="hidden px-2 py-0.5 rounded font-mono bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px]"></span>
+              <span id="newprod-output-summary-pill" class="hidden px-2 py-0.5 rounded font-mono font-bold bg-purple-50 text-purple-800 border border-purple-200 text-[10px]"></span>
             </div>
             <div id="newprod-selected-bom-chips" class="hidden mt-2.5 space-y-1.5"></div>
           </div>
@@ -784,6 +847,35 @@
           <select id="newprod-output-choice" onchange="StagePage.onAddProductOutputChoiceChange(this.value)"
                   class="w-full px-3 py-2 text-xs border border-purple-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-purple-500">
           </select>
+        </div>
+
+        <!-- Traceable UID (Server Date & Time + Editable Prefix defaulted to Product ID) -->
+        <div id="newprod-uid-section" class="hidden p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="text-[11px] font-extrabold text-emerald-900 flex items-center space-x-1.5">
+              <span>🆔</span><span>Traceable Unique ID (Server Date &amp; Time)</span>
+            </div>
+            <button type="button" onclick="StagePage.refreshServerUidPreview()"
+                    class="px-2 py-0.5 text-[10px] font-bold bg-white hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded transition-colors"
+                    title="Sync live server date & time">
+              ↻ Sync Server Time
+            </button>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
+            <div>
+              <label class="block text-[11px] font-bold text-gray-700 mb-1" for="newprod-uid-prefix">UID Prefix (Default: Product ID — Editable)</label>
+              <input type="text" id="newprod-uid-prefix"
+                     oninput="StagePage.onUidPrefixInput(this.value)"
+                     placeholder="Defaults to Product ID"
+                     class="w-full px-3 py-1.5 text-xs border border-emerald-300 rounded-lg font-mono uppercase bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
+            </div>
+            <div>
+              <span class="block text-[11px] font-bold text-gray-700 mb-1">Generated UID Preview (Server Time)</span>
+              <div id="newprod-uid-preview" class="w-full px-3 py-1.5 text-xs font-mono font-extrabold text-emerald-900 bg-white border border-emerald-200 rounded-lg truncate">
+                Syncing server time...
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- Non-Traceable Item Banner & 3-Field Tracking Form -->
@@ -1656,7 +1748,7 @@
           </div>
           <div class="text-[11px] text-slate-600 leading-relaxed space-y-1">
             <div><strong class="text-slate-800">Required:</strong> <code class="font-mono text-indigo-800 bg-indigo-50 px-1 rounded">component_id</code>, <code class="font-mono text-indigo-800 bg-indigo-50 px-1 rounded">component_name</code>, <code class="font-mono text-indigo-800 bg-indigo-50 px-1 rounded">is_traceable</code>, <code class="font-mono text-emerald-800 bg-emerald-50 px-1 rounded">po_number</code>, <code class="font-mono text-emerald-800 bg-emerald-50 px-1 rounded">batch_lot</code>, <code class="font-mono text-emerald-800 bg-emerald-50 px-1 rounded">quantity</code></div>
-            <div><strong class="text-slate-800">Verified if included:</strong> <code class="font-mono">category</code>, <code class="font-mono">unit</code>, <code class="font-mono">supplier</code>, <code class="font-mono">description</code> (must match stored BoM exactly).</div>
+            <div><strong class="text-slate-800">Verified if included:</strong> <code class="font-mono">category</code>, <code class="font-mono">description</code> (must match stored BoM exactly).</div>
             <div><strong class="text-slate-800">Optional lot fields:</strong> <code class="font-mono">serial_number</code> (for traced items; use <code class="font-mono">|</code> for multiple), <code class="font-mono">physical_condition</code> (OK/Damaged), <code class="font-mono">defect_reason</code>, <code class="font-mono">manufacturer</code>, <code class="font-mono">coc_received</code> (YES/NO/NA).</div>
           </div>
         </div>
@@ -1854,6 +1946,56 @@
     </div>
   </div>
 
+  <!-- ============================================================= -->
+  <!-- MODAL: DISCARD INPUT COMPONENT AS FAULTY (RETURN TO ORIGIN)   -->
+  <!-- ============================================================= -->
+  <div id="modal-discard-input-faulty" class="hidden fixed inset-0 z-[60] bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-gray-200 overflow-hidden">
+      <div class="px-5 py-3.5 bg-gradient-to-r from-rose-700 to-rose-900 text-white flex items-center justify-between">
+        <div class="flex items-center space-x-2">
+          <span>❌</span>
+          <div>
+            <h3 class="text-sm font-extrabold">Discard Component as Faulty</h3>
+            <p class="text-[11px] text-rose-100">Mark component faulty and return it to its originating Work Center's Finished list</p>
+          </div>
+        </div>
+        <button type="button" onclick="StagePage.closeOverlayModal('modal-discard-input-faulty')" class="text-white/80 hover:text-white text-base font-bold px-2">✕</button>
+      </div>
+      <form onsubmit="StagePage.submitDiscardInputAsFaulty(event)" class="p-5 space-y-4 text-xs">
+        <input type="hidden" id="discard-input-product-id">
+        <div class="p-3 rounded-xl bg-rose-50 border border-rose-200 space-y-1">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-rose-700">Returning as Faulty</div>
+          <div class="font-bold text-gray-900 text-xs" id="discard-input-comp-name">Component</div>
+          <div class="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+            <span class="px-2 py-0.5 rounded bg-white border border-rose-200 text-rose-800 font-bold" id="discard-input-comp-sn">SN</span>
+            <span class="text-gray-600" id="discard-input-origin-stage">Originating Work Center</span>
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-bold text-gray-700 mb-1" for="discard-input-reason">
+            Defect / Fault Reason <span class="text-rose-500">*</span>
+          </label>
+          <textarea id="discard-input-reason" rows="2" required
+                    placeholder="Describe why this component is faulty (e.g. failed inspection, dimensional defect, damaged surface)..."
+                    class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500"></textarea>
+          <p class="text-[10px] text-gray-400 mt-1">This component will leave your Processing queue and reappear in its originating Work Center's Finished Components list marked FAULTY.</p>
+        </div>
+
+        <div class="flex items-center justify-end space-x-2 pt-3 border-t border-gray-100">
+          <button type="button" onclick="StagePage.closeOverlayModal('modal-discard-input-faulty')"
+                  class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-600 hover:bg-gray-50">
+            Cancel
+          </button>
+          <button type="submit" id="btn-confirm-discard-input"
+                  class="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold shadow-sm flex items-center space-x-1.5">
+            <span>❌</span><span>Mark Faulty &amp; Return</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Toast Container -->
   <div id="toast-container" class="fixed bottom-4 right-4 z-[70] space-y-2"></div>
 
@@ -1865,9 +2007,9 @@
     </div>
   </footer>
 
-  <script src="js/api.js?v=20261215c"></script>
-  <script src="js/layout.js?v=20261210s"></script>
+  <script src="js/api.js?v=20261217e"></script>
+  <script src="js/layout.js?v=20261217b"></script>
   <script src="js/app.js?v=20261206b"></script>
-  <script src="js/stage.js?v=20261215c"></script>
+  <script src="js/stage.js?v=20261217f"></script>
 </body>
 </html>

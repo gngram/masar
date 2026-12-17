@@ -518,7 +518,7 @@ function openEditPropertyModal(key) {
   document.getElementById('comp-prop-orig-key').value = prop.property_key;
   const keyInput = document.getElementById('comp-prop-key');
   keyInput.value = prop.property_key;
-  keyInput.readOnly = true;
+  keyInput.readOnly = false;
   document.getElementById('comp-prop-name').value = prop.property_name;
   document.getElementById('comp-prop-type').value = type;
   document.getElementById('comp-prop-options').value = Array.isArray(prop.options) ? prop.options.join(', ') : '';
@@ -562,6 +562,7 @@ async function saveComponentProperty(event) {
   try {
     if (origKey) {
       await SettingsAPI.updateComponentProperty(origKey, {
+        property_key: pkey,
         property_name: pname,
         data_type: ptype,
         options: options,
@@ -582,6 +583,9 @@ async function saveComponentProperty(event) {
     }
     closePropertyModal();
     loadComponentProperties();
+    if (origKey && pkey !== origKey && typeof loadCustomizationStages === 'function') {
+      loadCustomizationStages();
+    }
   } catch (err) {
     console.error('Failed to save parameter:', err);
     showToast(err.message, 'error');
@@ -1831,8 +1835,16 @@ function populateUnitForm(stage) {
   }
   renderStageOutputsList();
 
-  currentStageInputs = [];
   currentStageSources = Array.isArray(stage.source_stages) ? [...stage.source_stages] : [];
+  currentStageInputs = Array.isArray(stage.bom_inputs)
+    ? JSON.parse(JSON.stringify(stage.bom_inputs)).map(bi => ({
+        source_stage_key: (bi.source_stage_key || (currentStageSources.length === 1 ? currentStageSources[0] : '')).trim(),
+        item_code: (bi.item_code || bi.component_id || bi.code || '').trim(),
+        name: (bi.name || bi.component_name || bi.item_code || '').trim(),
+        unit: (bi.unit || 'pcs').trim(),
+        quantity: bi.quantity || 1
+      })).filter(bi => bi.item_code)
+    : [];
   currentEditingIsFirstUnit = Boolean(stage.is_first_operational_unit);
   currentEditingStageKey = stage.stage_key || '';
   renderStageSourcesChecklist('');
@@ -2512,8 +2524,13 @@ function toggleStageSource(stageKey, isChecked) {
     currentStageSources.push(stageKey);
   } else if (!isChecked && idx !== -1) {
     currentStageSources.splice(idx, 1);
+    // Prune any consumed inputs belonging to the unchecked source
+    currentStageInputs = (currentStageInputs || []).filter(
+      bi => String(bi.source_stage_key || '').trim() !== String(stageKey || '').trim()
+    );
   }
   updateStageSourcesBadge();
+  renderConsumedInputsBySource();
 }
 
 function updateStageSourcesBadge() {
@@ -2527,6 +2544,252 @@ function updateStageSourcesBadge() {
     countBadge.innerText = `${n} Source${n === 1 ? '' : 's'} Selected`;
     countBadge.className = 'text-[11px] font-mono text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200';
   }
+  const inpBadge = document.getElementById('stage-consumed-inputs-count-badge');
+  if (inpBadge) {
+    const m = (currentStageInputs || []).length;
+    inpBadge.innerText = `${m} Input${m === 1 ? '' : 's'} Selected`;
+  }
+}
+
+function getProducibleComponentsForSourceStage(sourceStageKey, visited = new Set()) {
+  const skey = String(sourceStageKey || '').trim();
+  if (!skey || visited.has(skey)) return [];
+  visited.add(skey);
+
+  const st = (stagesList || []).find(s => s.stage_key === skey);
+  if (!st) return [];
+  if (Array.isArray(st.producible_components) && st.producible_components.length > 0) {
+    return st.producible_components;
+  }
+
+  // Fallback client-side derivation (mirrors backend _resolve_stage_producible_components)
+  const bomByCode = new Map((masterBomList || []).map(c => [String(c.component_id || '').toUpperCase(), c]));
+  const enrich = (code, fallbackName = '', fallbackUnit = 'pcs') => {
+    const up = String(code || '').trim().toUpperCase();
+    const mc = bomByCode.get(up);
+    return {
+      item_code: mc ? mc.component_id : String(code || '').trim(),
+      name: (mc && mc.component_name) || fallbackName || String(code || '').trim(),
+      unit: (mc && mc.unit) || fallbackUnit || 'pcs',
+      category: (mc && mc.category) || '',
+      is_traceable: mc ? Boolean(mc.is_traceable) : true
+    };
+  };
+
+  if (Array.isArray(st.output_items) && st.output_items.length > 0) {
+    return st.output_items
+      .filter(o => o && (o.item_code || o.code))
+      .map(o => enrich(o.item_code || o.code, o.name || '', o.unit || 'pcs'));
+  }
+  if (st.output_product_code) {
+    return [enrich(st.output_product_code, st.output_product_name || '', 'pcs')];
+  }
+  if (Array.isArray(st.bom_inputs) && st.bom_inputs.length > 0) {
+    return st.bom_inputs
+      .filter(b => b && (b.item_code || b.component_id || b.code))
+      .map(b => enrich(b.item_code || b.component_id || b.code, b.name || '', b.unit || 'pcs'));
+  }
+  if (Array.isArray(st.source_stages) && st.source_stages.length > 0) {
+    const seen = new Map();
+    st.source_stages.forEach(upKey => {
+      getProducibleComponentsForSourceStage(upKey, new Set(visited)).forEach(item => {
+        const up = String(item.item_code || '').toUpperCase();
+        if (up && !seen.has(up)) seen.set(up, item);
+      });
+    });
+    return Array.from(seen.values());
+  }
+
+  // First operational unit (Intake): active procured Master BoM items excluding downstream outputs
+  const downstreamOutputs = new Set();
+  (stagesList || []).forEach(ds => {
+    if (ds.stage_key === skey || ds.is_division || ds.unit_category === 'DIVISION') return;
+    if (ds.output_product_code) downstreamOutputs.add(String(ds.output_product_code).toUpperCase());
+    (ds.output_items || []).forEach(oi => {
+      if (oi && (oi.item_code || oi.code)) downstreamOutputs.add(String(oi.item_code || oi.code).toUpperCase());
+    });
+  });
+  return (masterBomList || [])
+    .filter(c => !downstreamOutputs.has(String(c.component_id || '').toUpperCase()))
+    .map(c => enrich(c.component_id, c.component_name, c.unit || 'pcs'));
+}
+
+let sourceInputsFilterMap = {};
+
+function filterConsumedInputsForSource(srcKey, query) {
+  sourceInputsFilterMap[srcKey] = String(query || '').trim().toLowerCase();
+  renderConsumedInputsBySource();
+}
+
+function toggleConsumedInputFromSource(srcKey, itemCode, isChecked) {
+  const codeUp = String(itemCode || '').trim().toUpperCase();
+  const cleanSrc = String(srcKey || '').trim();
+  const idx = (currentStageInputs || []).findIndex(
+    bi => String(bi.source_stage_key || '').trim() === cleanSrc && String(bi.item_code || '').trim().toUpperCase() === codeUp
+  );
+  if (isChecked && idx === -1) {
+    const prodList = getProducibleComponentsForSourceStage(cleanSrc);
+    const meta = prodList.find(p => String(p.item_code || '').trim().toUpperCase() === codeUp) || {};
+    currentStageInputs.push({
+      source_stage_key: cleanSrc,
+      item_code: meta.item_code || itemCode,
+      name: meta.name || itemCode,
+      unit: meta.unit || 'pcs',
+      quantity: 1
+    });
+  } else if (!isChecked && idx !== -1) {
+    currentStageInputs.splice(idx, 1);
+  }
+  updateStageSourcesBadge();
+  renderConsumedInputsBySource();
+}
+
+function updateConsumedInputQty(srcKey, itemCode, rawVal) {
+  const codeUp = String(itemCode || '').trim().toUpperCase();
+  const cleanSrc = String(srcKey || '').trim();
+  const item = (currentStageInputs || []).find(
+    bi => String(bi.source_stage_key || '').trim() === cleanSrc && String(bi.item_code || '').trim().toUpperCase() === codeUp
+  );
+  if (!item) return;
+  const parsed = parseFloat(rawVal);
+  item.quantity = (!isNaN(parsed) && parsed > 0) ? parsed : 1;
+}
+
+function selectAllConsumedInputsForSource(srcKey, selectAll) {
+  const cleanSrc = String(srcKey || '').trim();
+  const q = sourceInputsFilterMap[cleanSrc] || '';
+  const prodList = getProducibleComponentsForSourceStage(cleanSrc).filter(it => {
+    if (!q) return true;
+    return `${it.item_code || ''} ${it.name || ''} ${it.category || ''}`.toLowerCase().includes(q);
+  });
+  if (selectAll) {
+    prodList.forEach(meta => {
+      const codeUp = String(meta.item_code || '').trim().toUpperCase();
+      const exists = (currentStageInputs || []).some(
+        bi => String(bi.source_stage_key || '').trim() === cleanSrc && String(bi.item_code || '').trim().toUpperCase() === codeUp
+      );
+      if (!exists) {
+        currentStageInputs.push({
+          source_stage_key: cleanSrc,
+          item_code: meta.item_code,
+          name: meta.name || meta.item_code,
+          unit: meta.unit || 'pcs',
+          quantity: 1
+        });
+      }
+    });
+  } else {
+    const codesToRemove = new Set(prodList.map(m => String(m.item_code || '').trim().toUpperCase()));
+    currentStageInputs = (currentStageInputs || []).filter(
+      bi => !(String(bi.source_stage_key || '').trim() === cleanSrc && codesToRemove.has(String(bi.item_code || '').trim().toUpperCase()))
+    );
+  }
+  updateStageSourcesBadge();
+  renderConsumedInputsBySource();
+}
+
+function renderConsumedInputsBySource() {
+  const wrapper = document.getElementById('stage-source-consumed-inputs-wrapper');
+  const listEl = document.getElementById('stage-source-consumed-inputs-list');
+  updateStageSourcesBadge();
+
+  if (!wrapper || !listEl) return;
+  if (currentEditingIsFirstUnit) {
+    wrapper.classList.add('hidden');
+    return;
+  }
+  wrapper.classList.remove('hidden');
+
+  if (!Array.isArray(currentStageSources) || currentStageSources.length === 0) {
+    listEl.innerHTML = `
+      <div class="p-4 rounded-xl border border-dashed border-gray-300 bg-slate-50/60 text-center text-[11px] text-gray-500">
+        Select one or more <strong>Input Source Work Centers</strong> above to choose which components are consumed from each source.
+      </div>`;
+    return;
+  }
+
+  listEl.innerHTML = currentStageSources.map(srcKey => {
+    const srcStage = (stagesList || []).find(s => s.stage_key === srcKey);
+    const srcName = srcStage ? srcStage.name : srcKey;
+    const allProducible = getProducibleComponentsForSourceStage(srcKey);
+    const q = sourceInputsFilterMap[srcKey] || '';
+    const filtered = q
+      ? allProducible.filter(it => `${it.item_code || ''} ${it.name || ''} ${it.category || ''}`.toLowerCase().includes(q))
+      : allProducible;
+
+    const chosenMap = new Map();
+    (currentStageInputs || []).forEach(bi => {
+      if (String(bi.source_stage_key || '').trim() === srcKey) {
+        chosenMap.set(String(bi.item_code || '').trim().toUpperCase(), bi);
+      }
+    });
+    const chosenCount = chosenMap.size;
+    const escSrc = escapeHtml(srcKey);
+
+    const searchHtml = allProducible.length > 5
+      ? `<div class="relative px-3 pt-2">
+           <span class="absolute inset-y-0 left-5 top-2 flex items-center pointer-events-none text-gray-400 text-[11px]">🔍</span>
+           <input type="text" value="${escapeHtml(q)}" oninput="filterConsumedInputsForSource('${escSrc}', this.value)"
+                  placeholder="Filter components from ${escapeHtml(srcName)}..."
+                  class="w-full pl-7 pr-2.5 py-1 border border-gray-300 rounded-lg text-[11px] bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+         </div>`
+      : '';
+
+    const itemsHtml = filtered.length === 0
+      ? `<p class="text-gray-400 italic text-[11px] text-center py-3">No matching components available from ${escapeHtml(srcName)}.</p>`
+      : filtered.map(comp => {
+          const codeUp = String(comp.item_code || '').trim().toUpperCase();
+          const chosen = chosenMap.get(codeUp);
+          const isChecked = Boolean(chosen);
+          const escCode = escapeHtml(comp.item_code);
+          const traceBadge = comp.is_traceable === false
+            ? `<span class="px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[9px] font-bold">📦 Batch</span>`
+            : `<span class="px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-bold">🔒 Traceable</span>`;
+          return `
+            <div class="flex items-center justify-between gap-2 px-3 py-2 ${isChecked ? 'bg-emerald-50/40' : 'bg-white hover:bg-slate-50'} transition-colors">
+              <label class="flex items-center space-x-2.5 min-w-0 flex-1 cursor-pointer">
+                <input type="checkbox" ${isChecked ? 'checked' : ''}
+                       onchange="toggleConsumedInputFromSource('${escSrc}', '${escCode}', this.checked)"
+                       class="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500 shrink-0">
+                <span class="px-1.5 py-0.5 rounded font-mono font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] shrink-0">${escCode}</span>
+                <span class="font-semibold text-gray-800 text-[11px] truncate" title="${escapeHtml(comp.name)}">${escapeHtml(comp.name)}</span>
+                ${traceBadge}
+              </label>
+              ${isChecked ? `
+                <label class="flex items-center space-x-1 shrink-0 text-[10px] text-gray-600">
+                  <span>Qty:</span>
+                  <input type="number" min="0.01" step="any" value="${escapeHtml(chosen.quantity || 1)}"
+                         onchange="updateConsumedInputQty('${escSrc}', '${escCode}', this.value)"
+                         class="w-16 px-1.5 py-0.5 border border-emerald-300 rounded bg-white font-mono text-[11px] text-gray-800 focus:ring-1 focus:ring-emerald-500 focus:outline-none">
+                  <span class="text-gray-400">${escapeHtml(comp.unit || 'pcs')}</span>
+                </label>
+              ` : ''}
+            </div>`;
+        }).join('');
+
+    return `
+      <div class="border border-gray-200 rounded-xl overflow-hidden bg-slate-50/40">
+        <div class="px-3 py-2 bg-slate-100/80 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center space-x-2 min-w-0">
+            <span class="text-[11px] font-bold text-gray-500">From:</span>
+            <span class="px-2 py-0.5 rounded font-mono font-bold bg-indigo-600 text-white text-[10px]">${escSrc}</span>
+            <span class="font-bold text-gray-800 text-xs truncate">${escapeHtml(srcName)}</span>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${chosenCount > 0 ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' : 'bg-gray-200 text-gray-600'}">
+              ${chosenCount} / ${allProducible.length} selected
+            </span>
+          </div>
+          <div class="flex items-center space-x-2 text-[11px] shrink-0">
+            <button type="button" onclick="selectAllConsumedInputsForSource('${escSrc}', true)" class="text-emerald-700 hover:text-emerald-900 font-bold hover:underline">Select All</button>
+            <span class="text-gray-300">|</span>
+            <button type="button" onclick="selectAllConsumedInputsForSource('${escSrc}', false)" class="text-rose-600 hover:text-rose-800 font-semibold hover:underline">Clear</button>
+          </div>
+        </div>
+        ${searchHtml}
+        <div class="max-h-52 overflow-y-auto divide-y divide-gray-100 mt-1">
+          ${itemsHtml}
+        </div>
+      </div>`;
+  }).join('');
 }
 
 function renderStageSourcesChecklist(filterText = '') {
@@ -2539,6 +2802,7 @@ function renderStageSourcesChecklist(filterText = '') {
   if (currentEditingIsFirstUnit) {
     if (firstNotice) firstNotice.classList.remove('hidden');
     if (pickerWrapper) pickerWrapper.classList.add('hidden');
+    renderConsumedInputsBySource();
     return;
   }
 
@@ -2548,8 +2812,8 @@ function renderStageSourcesChecklist(filterText = '') {
 
   const q = String(filterText || '').trim().toLowerCase();
   const candidates = (stagesList || []).filter(s => {
-    const isComp = s.is_composite_unit || s.unit_category === 'COMPOSITE_UNIT' || s.is_group_unit;
-    if (isComp) return false;
+    const isDiv = s.is_division || s.is_composite_unit || s.unit_category === 'DIVISION' || s.unit_category === 'COMPOSITE_UNIT' || s.is_group_unit;
+    if (isDiv) return false;
     if (currentEditingStageKey && s.stage_key === currentEditingStageKey) return false;
     if (!q) return true;
     const hay = `${s.stage_key || ''} ${s.name || ''} ${s.parent_stage_key || ''}`.toLowerCase();
@@ -2558,6 +2822,7 @@ function renderStageSourcesChecklist(filterText = '') {
 
   if (candidates.length === 0) {
     listEl.innerHTML = `<p class="text-gray-400 italic text-[11px] text-center py-4">No matching source units found.</p>`;
+    renderConsumedInputsBySource();
     return;
   }
 
@@ -2576,6 +2841,8 @@ function renderStageSourcesChecklist(filterText = '') {
         <div class="shrink-0 ml-2">${parentLabel}</div>
       </label>`;
   }).join('');
+
+  renderConsumedInputsBySource();
 }
 
 function renderStageInputsList() {
@@ -2774,7 +3041,7 @@ async function saveStageCustomization(event) {
     is_subassembly: !isDivision && Boolean(parentKey),
     parent_stage_key: isDivision ? '' : parentKey,
     parent_division_key: isDivision ? '' : parentKey,
-    bom_inputs: [],
+    bom_inputs: (isDivision || currentEditingIsFirstUnit) ? [] : currentStageInputs,
     source_stages: (isDivision || currentEditingIsFirstUnit) ? [] : currentStageSources,
     output_items: isDivision ? [] : currentStageOutputs,
     output_product_code: isDivision ? '' : outputCompId,
@@ -2831,7 +3098,7 @@ function openBomCsvModal() {
   document.getElementById('settings-csv-modal-subtitle').textContent = 'Import new components or update existing BoM definitions for this Production Unit.';
   document.getElementById('settings-csv-columns-hint').innerHTML = `
     <div><strong class="text-slate-800">Required:</strong> <code class="px-1 py-0.5 rounded bg-indigo-50 text-indigo-800 font-mono">component_id</code>, <code class="px-1 py-0.5 rounded bg-indigo-50 text-indigo-800 font-mono">component_name</code></div>
-    <div class="mt-1"><strong class="text-slate-800">Optional:</strong> <code class="font-mono">category</code>, <code class="font-mono">is_traceable</code> (true/false), <code class="font-mono">unit</code> (default PCS), <code class="font-mono">supplier</code>, <code class="font-mono">description</code>, <code class="font-mono">is_active</code> (true/false)</div>
+    <div class="mt-1"><strong class="text-slate-800">Optional:</strong> <code class="font-mono">category</code>, <code class="font-mono">is_traceable</code> (true/false), <code class="font-mono">description</code></div>
   `;
   const fileEl = document.getElementById('settings-csv-file-input');
   if (fileEl) fileEl.value = '';
@@ -2864,9 +3131,9 @@ function downloadSettingsCsvSample() {
   if (mode === 'bom') {
     filename = 'master_bom_template.csv';
     content = [
-      'component_id,component_name,category,is_traceable,unit,supplier,description,is_active',
-      'COMP-RAW-001,Precision Machined Housing,Mechanical,true,PCS,Acme CNC Ltd,Serialized anodized aluminum housing,true',
-      'COMP-CON-001,M3x8 Stainless Screw,Fastener,false,PCS,Nordic Fasteners,Batch-tracked mounting hardware,true'
+      'component_id,component_name,category,is_traceable,description',
+      'COMP-RAW-001,Precision Machined Housing,Mechanical,true,Serialized anodized aluminum housing',
+      'COMP-CON-001,M3x8 Stainless Screw,Fastener,false,Batch-tracked mounting hardware'
     ].join('\n');
   } else {
     filename = 'recorded_parameters_template.csv';

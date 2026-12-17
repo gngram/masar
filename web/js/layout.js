@@ -417,7 +417,8 @@ const MasarLayout = {
     const isLanding = currentPath === 'index.html' || currentPath === '';
     if (isLanding && typeof AdminPortal !== 'undefined' && typeof AdminPortal.loadProductionUnits === 'function') {
       const isServerAdmin = typeof AuthState !== 'undefined' && AuthState.isServerAdmin && AuthState.isServerAdmin();
-      if (isServerAdmin) {
+      const isPUAdmin = typeof AdminPortal.isPUAdmin === 'function' && AdminPortal.isPUAdmin();
+      if (isServerAdmin || isPUAdmin) {
         if (event) event.preventDefault();
         AdminPortal.loadProductionUnits();
       }
@@ -1025,10 +1026,16 @@ const MasarLayout = {
     const countEl = document.getElementById('profile-units-count');
     const unitsListEl = document.getElementById('profile-allowed-units-list');
 
+    const isPUAdmin = !isServerAdmin && Array.isArray(user?.roles) && user.roles.some(r => {
+      const val = typeof r === 'string' ? r : (r && r.role ? r.role : '');
+      const up = String(val || '').trim().toUpperCase();
+      return up === 'PU_ADMIN' || up === 'PUADMIN';
+    });
+
     if (avatarEl) avatarEl.textContent = String(fullName || email || 'U').trim().charAt(0).toUpperCase() || 'U';
     if (nameEl) nameEl.textContent = fullName;
     if (emailEl) emailEl.textContent = email;
-    if (roleEl) roleEl.textContent = isServerAdmin ? 'Server Administrator' : (user && user.role ? user.role : 'Workstation User');
+    if (roleEl) roleEl.textContent = isServerAdmin ? 'Server Administrator' : (isPUAdmin ? 'Production Unit Administrator' : (user && user.role ? user.role : 'Workstation User'));
 
     if (!unitsListEl) return;
 

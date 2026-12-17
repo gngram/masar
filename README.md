@@ -71,16 +71,15 @@ Masar supports atomic CSV bulk uploads (UTF-8 `.csv`, up to 5 MB) for configurin
 | `component_name` | **Yes** | Text (max 255 chars) | — | Human-readable component name. |
 | `category` | No | Text (max 128 chars) | `""` | Component category (e.g., `Mechanical`, `Electronics`, `Consumable`). |
 | `is_traceable` | No | `true`/`false`, `yes`/`no`, `1`/`0`, `traced`/`untraced` | `true` | `true` for individually serialized parts; `false` for batch/lot consumables. |
-| `unit` | No | Text (max 32 chars) | `PCS` | Unit of measure (e.g., `PCS`, `ML`, `G`, `M`). |
-| `supplier` | No | Text (max 255 chars) | `""` | Preferred OEM or vendor name. |
 | `description` | No | Text | `""` | Technical specification or notes. |
-| `is_active` | No | `true`/`false`, `yes`/`no`, `1`/`0` | `true` | Marks component active in Master BoM. |
+
+*Only these 5 columns are allowed in Master BoM Components CSV uploads; any extra/unsupported columns are rejected.*
 
 **Example (`master_bom.csv`):**
 ```csv
-component_id,component_name,category,is_traceable,unit,supplier,description,is_active
-PEN-RAW-NIB,Tungsten-Carbide Nib Tip (0.7mm),Precision Tip,true,PCS,SwissTip Precision AG,0.7mm tungsten-carbide ball socket nib tip,true
-PEN-CON-INK,Archival Blue Ballpoint Ink (Bulk),Consumable,false,ML,KromaChem Inks GmbH,ISO 12757-2 oil-based archival blue ink,true
+component_id,component_name,category,is_traceable,description
+COMP-RAW-001,Precision Machined Housing,Mechanical,true,Serialized anodized aluminum housing
+COMP-CON-001,M3x8 Stainless Screw,Fastener,false,Batch-tracked mounting hardware
 ```
 
 ---
@@ -129,8 +128,6 @@ Every row is **strictly verified against the Production Unit's stored Master BoM
 | `batch_lot` | **Yes** | Non-empty string. | Manufacturer batch or lot number. |
 | `quantity` | **Yes** | Positive number (`> 0`); must be a whole integer (`>= 1`) for traced components. | Quantity received in this lot. |
 | `category` | No | If included & non-empty, must match stored `MasterBomComponent.category`. | Optional BoM cross-check column. |
-| `unit` | No | If included & non-empty, must match stored `MasterBomComponent.unit`. | Optional BoM cross-check column. |
-| `supplier` | No | If included & non-empty, must match stored `MasterBomComponent.supplier`. | Optional BoM cross-check column. |
 | `description` | No | If included & non-empty, must match stored `MasterBomComponent.description`. | Optional BoM cross-check column. |
 | `serial_number` | No | **Traced:** Optional (auto-generated if blank); if supplied, count must equal `quantity` (pipe-separated `\|` for multiple) and must not conflict with another stage/PU/component. **Untraced:** Must be blank. | Unique serial number(s) for traced items; matching existing SN in the same stage updates that record. |
 | `physical_condition` | No | `OK` or `Damaged` (default `OK`). | `Damaged` automatically flags `inspection_status = FAULTY`. |
@@ -145,7 +142,7 @@ Every row is **strictly verified against the Production Unit's stored Master BoM
 
 **Example (`received_bom_lot.csv`):**
 ```csv
-component_id,component_name,is_traceable,category,unit,po_number,batch_lot,quantity,serial_number,physical_condition,coc_received
-PEN-RAW-NIB,Tungsten-Carbide Nib Tip (0.7mm),true,Precision Tip,PCS,PO-PEN-2026-001,LOT-NIB-01,2,NIB-SN-001|NIB-SN-002,OK,YES
-PEN-CON-INK,Archival Blue Ballpoint Ink (Bulk),false,Consumable,ML,PO-PEN-2026-001,LOT-INK-01,500,,OK,YES
+component_id,component_name,category,is_traceable,description,po_number,batch_lot,quantity,serial_number,physical_condition,coc_received
+COMP-RAW-001,Precision Machined Housing,Mechanical,true,Serialized anodized aluminum housing,PO-2026-001,LOT-2026-A1,2,SN-001|SN-002,OK,YES
+COMP-CON-001,M3x8 Stainless Screw,Fastener,false,Batch-tracked mounting hardware,PO-2026-001,LOT-2026-B1,500,,OK,YES
 ```
