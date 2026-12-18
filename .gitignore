@@ -34,3 +34,7 @@ data/logs/
 *.db-wal
 *.db-shm
 
+# Auto-generated PDF instruction PNG slide caches
+data/stage_instructions/*/*_slides/
+
+
