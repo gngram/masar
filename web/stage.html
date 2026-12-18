@@ -424,26 +424,28 @@
                 <span class="text-lg">📷</span>
                 <h4 class="font-bold text-gray-900 text-xs">Tag / Barcode Scanner</h4>
               </div>
-              <span class="text-[10px] font-mono font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded">USB / Quick-Scan</span>
+              <span id="widget-scanner-mode-badge" class="text-[10px] font-mono font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded">USB / Camera</span>
             </div>
-            <p class="text-[11px] text-gray-500">Scan barcodes or QR codes to instantly verify components against stage BoM or stock.</p>
+            <p class="text-[11px] text-gray-500">Scan barcodes or QR codes to verify components and add sub-components or inspect BoM directly.</p>
 
             <div class="mt-3 relative">
-              <input type="text" id="widget-scanner-input" oninput="StagePage.handleScannerInput(this.value)" onkeydown="if(event.key==='Enter') StagePage.handleScannerInput(this.value)" placeholder="Scan tag or type barcode..." class="w-full pl-8 pr-16 py-2 text-xs border border-gray-300 rounded-xl font-mono focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+              <input type="text" id="widget-scanner-input" oninput="StagePage.handleScannerInput(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();StagePage.handleScannerInput(this.value);}" placeholder="Scan tag or type barcode / UID..." class="w-full pl-8 pr-16 py-2 text-xs border border-gray-300 rounded-xl font-mono focus:ring-2 focus:ring-emerald-500 focus:outline-none">
               <span class="absolute left-2.5 top-2.5 text-xs text-gray-400">🔍</span>
               <button type="button" onclick="StagePage.clearScannerInput()" class="absolute right-2 top-2 px-2 py-0.5 text-[10px] text-gray-400 hover:text-gray-600 font-bold">Clear</button>
             </div>
 
             <!-- Verification result banner -->
             <div id="widget-scanner-result" class="mt-2 text-[11px] p-2 rounded-lg border bg-slate-50 text-gray-500">
-              Ready for scanner input. Scan component barcode or enter serial number.
+              Ready for scanner input. Scan component barcode or enter UID / code.
             </div>
           </div>
 
-          <div class="pt-2 border-t border-emerald-100 flex items-center justify-between text-xs">
-            <span class="text-[10px] text-gray-400">Auto-matches Input BoM</span>
-            <button type="button" onclick="document.getElementById('widget-scanner-input')?.focus()" class="text-emerald-700 hover:text-emerald-900 font-bold flex items-center space-x-1">
-              <span>🎯</span><span>Focus Scanner</span>
+          <div class="pt-2 border-t border-emerald-100 flex items-center justify-between gap-2 text-xs">
+            <button type="button" onclick="StagePage.openCameraScannerForWidget()" class="text-slate-600 hover:text-emerald-800 font-semibold flex items-center space-x-1 text-[11px]" title="Open live camera barcode/QR scanner">
+              <span>📷</span><span>Camera</span>
+            </button>
+            <button type="button" onclick="StagePage.focusOrScanTag()" class="text-emerald-700 hover:text-emerald-900 font-bold flex items-center space-x-1" title="On phone: opens rear camera scanner. On desktop: focuses USB scanner input.">
+              <span id="btn-focus-scanner-icon">🎯</span><span id="btn-focus-scanner-label">Focus Scanner</span>
             </button>
           </div>
         </div>
@@ -461,16 +463,22 @@
             <p class="text-[11px] text-gray-500">Preview and print physical QR code and barcode labels for QA pass &amp; inventory tracking.</p>
 
             <!-- Physical Sticker Visual Preview -->
-            <div class="mt-3 p-3 bg-slate-50 rounded-xl border border-dashed border-gray-300 flex items-center space-x-3" id="widget-print-label-preview">
-              <!-- Live QR SVG -->
-              <div id="widget-print-qr-svg" class="w-14 h-14 bg-white border border-gray-200 rounded p-1 flex items-center justify-center shrink-0 shadow-2xs">
-                <!-- SVG dynamically inserted -->
+            <div class="mt-3 p-3 bg-slate-50 rounded-xl border border-dashed border-gray-300 space-y-2" id="widget-print-label-preview">
+              <div class="flex items-center space-x-3">
+                <!-- Live ISO QR SVG -->
+                <div id="widget-print-qr-svg" class="w-16 h-16 bg-white border border-gray-200 rounded p-0.5 flex items-center justify-center shrink-0 shadow-2xs">
+                  <!-- Real scannable ISO QR SVG dynamically inserted -->
+                </div>
+                <div class="min-w-0 flex-1 text-[10px] leading-tight space-y-0.5">
+                  <div class="font-mono font-black text-gray-900 truncate" id="widget-print-preview-code">PROD-001</div>
+                  <div class="font-mono text-indigo-700 font-bold truncate" id="widget-print-preview-sn">SN-00000000</div>
+                  <div class="text-gray-400 font-mono text-[9px]" id="widget-print-preview-date">2026-11-25 10:00</div>
+                  <span class="inline-block px-1 rounded text-[8px] font-bold bg-emerald-100 text-emerald-800">QA PASSED</span>
+                </div>
               </div>
-              <div class="min-w-0 flex-1 text-[10px] leading-tight space-y-0.5">
-                <div class="font-mono font-black text-gray-900 truncate" id="widget-print-preview-code">PROD-001</div>
-                <div class="font-mono text-indigo-700 font-bold truncate" id="widget-print-preview-sn">SN-00000000</div>
-                <div class="text-gray-400 font-mono text-[9px]" id="widget-print-preview-date">2026-11-25 10:00</div>
-                <span class="inline-block px-1 rounded text-[8px] font-bold bg-emerald-100 text-emerald-800">QA PASSED</span>
+              <!-- Live ISO Code 128B 1D Barcode SVG -->
+              <div id="widget-print-barcode-svg" class="w-full h-7 bg-white border border-gray-200 rounded px-1 py-0.5 overflow-hidden">
+                <!-- Real scannable Code 128B SVG dynamically inserted -->
               </div>
             </div>
           </div>
@@ -569,7 +577,7 @@
         <div class="flex flex-wrap items-center justify-between gap-3 p-3 bg-indigo-50/60 rounded-xl border border-indigo-200/80">
           <div class="text-xs text-indigo-950">
             <span class="font-bold">My Active Processing Queue</span>
-            <span class="text-indigo-700 ml-1.5">Shows components reserved by you at this Work Center. Expand <strong>▸</strong> on any component to view individual serial numbers, inspect <strong>Info</strong> (including attached PDFs), or mark a unit as <strong>Faulty</strong>.</span>
+            <span id="processing-queue-subtitle" class="text-indigo-700 ml-1.5">Click <strong>Start Work</strong> to begin working on an output or reserve upstream components at this Work Center.</span>
           </div>
           <div class="flex items-center space-x-2 shrink-0">
             <button type="button" id="btn-processing-work-selected" onclick="StagePage.workOnSelectedProcessingItems()" disabled
@@ -689,48 +697,9 @@
 
 
   <!-- ============================================================= -->
-  <!-- MODAL: INTERACTIVE BILL OF MATERIALS (BoM)                    -->
+  <!-- STACKED WINDOWS CONTAINER: INTERACTIVE COMPONENT BoM EXPLORER -->
   <!-- ============================================================= -->
-  <div id="modal-interactive-bom" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-2xl w-full shadow-2xl p-6 border border-gray-100 max-h-[90vh] flex flex-col">
-      <div class="flex items-center justify-between mb-2">
-        <div class="flex items-center space-x-2">
-          <span class="text-xl">🧬</span>
-          <div>
-            <h3 class="text-base font-bold text-gray-900" id="bom-modal-title">Bill of Materials (BoM)</h3>
-            <span class="text-xs font-mono text-indigo-600 font-bold" id="bom-modal-serial">SERIAL-NUMBER</span>
-          </div>
-        </div>
-        <button onclick="StagePage.closeModals()" class="text-gray-400 hover:text-gray-600 text-lg font-bold">✕</button>
-      </div>
-
-      <div class="overflow-y-auto space-y-4 my-4 flex-1 pr-1">
-        <!-- Immutable Fields Card -->
-        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs">
-          <h4 class="font-bold text-slate-700 mb-2 uppercase text-[10px] tracking-wider">Immutable Product Attributes</h4>
-          <div id="bom-modal-immutable-fields" class="grid grid-cols-2 gap-2 text-xs">
-            <!-- Dynamically populated -->
-          </div>
-        </div>
-
-        <!-- BoM Component Tree / Cards -->
-        <div class="border border-gray-200 rounded-xl overflow-hidden text-xs">
-          <div class="bg-gray-50 px-3 py-2 border-b border-gray-200 font-bold text-gray-700 uppercase text-[10px] tracking-wider">
-            Assembled Sub-Components & Serial Numbers
-          </div>
-          <div id="bom-modal-components-list" class="divide-y divide-gray-100">
-            <!-- Dynamically populated -->
-          </div>
-        </div>
-      </div>
-
-      <div class="flex items-center justify-end pt-3 border-t border-gray-100">
-        <button type="button" onclick="StagePage.closeModals()" class="px-5 py-2 bg-gray-800 hover:bg-gray-900 text-white rounded-lg text-xs font-bold shadow-sm">
-          Close BoM
-        </button>
-      </div>
-    </div>
-  </div>
+  <div id="bom-explorer-windows-root"></div>
 
 
 
@@ -1996,6 +1965,192 @@
     </div>
   </div>
 
+  <!-- ============================================================= -->
+  <!-- MODAL: PICK OUTPUT TO START WORK (MULTI-OUTPUT STAGES ONLY)   -->
+  <!-- ============================================================= -->
+  <div id="modal-pick-start-output" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-gray-100 overflow-hidden">
+      <div class="px-5 py-3.5 bg-gradient-to-r from-[#0f1d3a] to-[#1a315e] text-white flex items-center justify-between">
+        <div class="flex items-center space-x-2">
+          <span>▶</span>
+          <h3 class="text-sm font-bold">Select Output Component to Start</h3>
+        </div>
+        <button type="button" onclick="StagePage.closeModals()" class="text-white/80 hover:text-white text-sm font-bold px-2 py-0.5 rounded">✕</button>
+      </div>
+      <div id="pick-start-output-list" class="p-4 space-y-2 text-xs">
+        <!-- Dynamically populated for multi-output Work Centers -->
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================= -->
+  <!-- MODAL: RECORD STAGE DATA FOR IN-PROGRESS OUTPUT               -->
+  <!-- ============================================================= -->
+  <div id="modal-record-wip-data" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-xl w-full shadow-2xl border border-gray-100 max-h-[90vh] flex flex-col overflow-hidden">
+      <div class="px-6 py-4 bg-gradient-to-r from-[#0f1d3a] to-[#1a315e] text-white flex items-center justify-between">
+        <div class="flex items-center space-x-2.5">
+          <span class="text-lg">📝</span>
+          <div>
+            <h3 id="record-wip-modal-title" class="text-sm font-bold">Record Stage Data</h3>
+            <p class="text-[11px] text-sky-200">Record required parameters for this in-progress output. Unique ID will be assigned when marked completed.</p>
+          </div>
+        </div>
+        <button type="button" onclick="StagePage.closeModals()" class="text-white/80 hover:text-white text-sm font-bold px-2 py-1 rounded">✕</button>
+      </div>
+
+      <form id="form-record-wip-data" onsubmit="StagePage.submitRecordWipData(event)" class="p-6 space-y-4 text-xs overflow-y-auto flex-1">
+        <input type="hidden" id="record-wip-id" value="">
+
+        <!-- Traceable UID Prefix preference (UID is assigned only upon Mark Completed) -->
+        <div id="record-wip-uid-prefix-section" class="hidden p-3.5 bg-indigo-50/60 border border-indigo-200 rounded-xl space-y-1.5">
+          <label for="record-wip-uid-prefix" class="block font-bold text-indigo-950 text-xs">
+            🆔 UID Prefix <span class="text-indigo-600 font-normal">(optional — unique server-time ID will be assigned when marked completed)</span>
+          </label>
+          <input type="text" id="record-wip-uid-prefix"
+                 class="w-full px-3 py-1.5 border border-indigo-300 rounded-lg font-mono text-xs bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                 placeholder="Defaults to component code">
+        </div>
+
+        <!-- Untraced Output Quantity (shown only when output is non-traceable) -->
+        <div id="record-wip-qty-section" class="hidden p-3.5 bg-amber-50/60 border border-amber-200 rounded-xl space-y-1.5">
+          <label for="record-wip-output-qty" class="block font-bold text-amber-950 text-xs">📦 Output Quantity <span class="text-amber-700 font-normal">(Non-traceable batch output)</span></label>
+          <input type="number" id="record-wip-output-qty" min="0.01" step="any" value="1"
+                 class="w-40 px-3 py-1.5 border border-amber-300 rounded-lg font-mono text-xs bg-white focus:ring-2 focus:ring-amber-500 focus:outline-none">
+        </div>
+
+        <!-- Stage Assigned Parameters -->
+        <div class="space-y-2.5">
+          <div class="flex items-center justify-between border-b border-gray-100 pb-1.5">
+            <span class="font-extrabold text-gray-800 uppercase text-[10px] tracking-wider">📋 Required &amp; Optional Stage Parameters</span>
+            <span id="record-wip-params-count" class="text-[10px] text-gray-500 font-mono">0 params</span>
+          </div>
+          <div id="record-wip-params-container" class="space-y-3">
+            <!-- Dynamically populated with assigned stage parameters -->
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end space-x-2 pt-3 border-t border-gray-100">
+          <button type="button" onclick="StagePage.closeModals()" class="px-4 py-2 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-100 font-semibold text-xs">
+            Cancel
+          </button>
+          <button type="submit" id="btn-submit-record-wip"
+                  class="px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm inline-flex items-center space-x-1.5">
+            <span>💾</span><span>Save Data</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ============================================================= -->
+  <!-- MODAL: ADD SUB-COMPONENTS TO IN-PROGRESS OUTPUT               -->
+  <!-- ============================================================= -->
+  <div id="modal-wip-add-subcomponents" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-4xl w-full shadow-2xl border border-gray-100 max-h-[90vh] flex flex-col overflow-hidden">
+      <div class="px-6 py-4 bg-gradient-to-r from-[#0f1d3a] to-[#1a315e] text-white flex items-center justify-between gap-3">
+        <div class="flex items-center space-x-2.5 min-w-0">
+          <span class="text-xl">🧩</span>
+          <div class="min-w-0">
+            <div class="flex items-center space-x-2 flex-wrap">
+              <h3 id="wip-subcomp-modal-title" class="text-sm font-extrabold truncate">Add Sub-Components</h3>
+              <span id="wip-subcomp-progress-badge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-400/20 text-amber-200 border border-amber-300/40">0 / 0 Ready</span>
+            </div>
+            <p id="wip-subcomp-modal-subtitle" class="text-[11px] text-sky-200 mt-0.5">Add all required input BoM components and quantities below before finishing this output.</p>
+          </div>
+        </div>
+        <div class="flex items-center space-x-2 shrink-0">
+          <button type="button" onclick="StagePage.scanSubcomponentForActiveWip()"
+                  class="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-xs font-bold inline-flex items-center space-x-1 shadow-xs transition-colors"
+                  title="Scan a sub-component QR/barcode with camera to add it">
+            <span>📷</span><span>Scan Sub-Component</span>
+          </button>
+          <button type="button" onclick="StagePage.closeModals()" class="text-white/80 hover:text-white text-sm font-bold px-2 py-1 rounded">✕</button>
+        </div>
+      </div>
+
+      <div id="wip-subcomp-checklist-container" class="p-6 space-y-3 overflow-y-auto flex-1 bg-slate-50/40 text-xs">
+        <!-- Dynamically populated checklist of required Input BoM components -->
+      </div>
+
+      <div class="px-6 py-3.5 bg-white border-t border-gray-200 flex flex-wrap items-center justify-between gap-3">
+        <div id="wip-subcomp-finish-hint" class="text-[11px] text-amber-700 font-semibold">
+          Add all required sub-components to enable Finish.
+        </div>
+        <div class="flex items-center space-x-2">
+          <button type="button" onclick="StagePage.closeModals()" class="px-4 py-2 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-100 font-semibold text-xs">
+            Done
+          </button>
+          <button type="button" id="btn-wip-modal-finish" onclick="StagePage.finishCurrentModalWipOutput()" disabled
+                  class="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white font-bold text-xs shadow-sm inline-flex items-center space-x-1.5 transition-colors">
+            <span>✅</span><span>Mark Completed</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================= -->
+  <!-- MODAL: LIVE CAMERA BARCODE / QR SCANNER (MOBILE & WEBCAM)     -->
+  <!-- ============================================================= -->
+  <div id="modal-camera-scanner" class="hidden fixed inset-0 z-[65] bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl overflow-hidden border border-slate-200">
+      <div class="px-5 py-3.5 bg-gradient-to-r from-[#0f1d3a] to-[#1a315e] text-white flex items-center justify-between">
+        <div class="flex items-center space-x-2">
+          <span class="text-lg">📷</span>
+          <h3 id="camera-scanner-title" class="text-sm font-bold">Camera Barcode / QR Scanner</h3>
+        </div>
+        <button type="button" onclick="MasarBarcodeTools.stopCameraScanner()" class="text-white/80 hover:text-white text-sm font-bold px-2 py-1 rounded">✕</button>
+      </div>
+
+      <div class="p-4 space-y-3">
+        <!-- Video Viewfinder with Reticle -->
+        <div class="relative w-full aspect-[4/3] bg-slate-950 rounded-xl overflow-hidden border border-slate-300">
+          <video id="camera-scanner-video" class="w-full h-full object-cover" autoplay muted playsinline></video>
+          <div class="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <div class="w-3/4 h-1/2 border-2 border-emerald-400/90 rounded-xl shadow-[0_0_0_9999px_rgba(0,0,0,0.35)] relative">
+              <div class="absolute inset-x-2 top-1/2 h-0.5 bg-emerald-400/80 animate-pulse"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Status Banner -->
+        <div id="camera-scanner-status" class="text-xs font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+          Starting camera...
+        </div>
+
+        <!-- Camera Controls + Photo Fallback -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div class="flex items-center space-x-2">
+            <button type="button" onclick="MasarBarcodeTools.toggleCameraFacing()"
+                    class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-bold">
+              🔄 Switch Camera
+            </button>
+            <button type="button" id="btn-camera-scanner-torch" onclick="MasarBarcodeTools.toggleCameraTorch()"
+                    class="hidden px-2.5 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 rounded-lg text-[11px] font-bold">
+              🔦 Flash
+            </button>
+          </div>
+          <label class="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-[11px] font-bold cursor-pointer">
+            📸 Capture Photo
+            <input type="file" accept="image/*" capture="environment" onchange="MasarBarcodeTools.decodeImageFile(this)" class="hidden">
+          </label>
+        </div>
+      </div>
+
+      <div class="px-4 py-3 bg-slate-50 border-t border-gray-200 flex items-center justify-between">
+        <button type="button" onclick="MasarBarcodeTools.stopCameraScanner(); document.getElementById('widget-scanner-input')?.focus();"
+                class="text-xs font-semibold text-indigo-700 hover:underline">
+          Type / USB Scan Manually
+        </button>
+        <button type="button" onclick="MasarBarcodeTools.stopCameraScanner()"
+                class="px-4 py-1.5 bg-gray-800 hover:bg-gray-900 text-white rounded-lg text-xs font-bold">
+          Close
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Container -->
   <div id="toast-container" class="fixed bottom-4 right-4 z-[70] space-y-2"></div>
 
@@ -2007,9 +2162,10 @@
     </div>
   </footer>
 
-  <script src="js/api.js?v=20261217e"></script>
+  <script src="js/api.js?v=20261218a"></script>
   <script src="js/layout.js?v=20261217b"></script>
   <script src="js/app.js?v=20261206b"></script>
-  <script src="js/stage.js?v=20261217f"></script>
+  <script src="js/barcode_tools.js?v=20261218a"></script>
+  <script src="js/stage.js?v=20261218e"></script>
 </body>
 </html>

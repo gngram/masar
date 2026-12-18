@@ -412,6 +412,33 @@ const AuthAPI = {
       body: { defect_reason: defectReason }
     }
   ),
+  listStageWipOutputs: (puId, stageKey) => apiFetch(
+    `/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/wip-outputs`
+  ),
+  startStageWipOutput: (puId, stageKey, payload) => apiFetch(
+    `/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/wip-outputs`,
+    { method: 'POST', body: payload }
+  ),
+  updateStageWipOutput: (puId, stageKey, wipId, payload) => apiFetch(
+    `/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/wip-outputs/${wipId}`,
+    { method: 'PUT', body: payload }
+  ),
+  cancelStageWipOutput: (puId, stageKey, wipId) => apiFetch(
+    `/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/wip-outputs/${wipId}`,
+    { method: 'DELETE' }
+  ),
+  addStageWipSubcomponent: (puId, stageKey, wipId, payload) => apiFetch(
+    `/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/wip-outputs/${wipId}/subcomponents`,
+    { method: 'POST', body: payload }
+  ),
+  removeStageWipSubcomponent: (puId, stageKey, wipId, sourceProductId) => apiFetch(
+    `/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/wip-outputs/${wipId}/subcomponents?source_product_id=${encodeURIComponent(sourceProductId)}`,
+    { method: 'DELETE' }
+  ),
+  finishStageWipOutput: (puId, stageKey, wipId, payload = {}) => apiFetch(
+    `/auth/production-units/${puId}/stages/${encodeURIComponent(stageKey)}/wip-outputs/${wipId}/finish`,
+    { method: 'POST', body: payload }
+  ),
   getStageNextComponentId: (puId, stageKey, productCode = '', prefix = '') => {
     const qs = new URLSearchParams();
     if (productCode) qs.set('product_code', productCode);

@@ -534,9 +534,9 @@
                       <div class="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <h5 class="font-bold text-gray-800 text-xs flex items-center space-x-1.5">
-                            <span>🧩</span><span>Consumed Input Components (from Selected Sources Only)</span>
+                            <span>🧩</span><span>Input BoM &amp; Required Quantities (from Selected Sources)</span>
                           </h5>
-                          <p class="text-[11px] text-gray-500 mt-0.5">Choose the specific component(s) this Work Center consumes from each selected Input Source above. Only chosen components will be selectable by operators at this Work Center.</p>
+                          <p class="text-[11px] text-gray-500 mt-0.5">Define the sub-components and exact required quantity of each consumed from the selected source(s). When this Work Center defines an output, operators cannot finish the output until all listed sub-components and quantities are added.</p>
                         </div>
                         <span id="stage-consumed-inputs-count-badge" class="text-[11px] font-mono text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                           0 Inputs Selected
@@ -1025,7 +1025,7 @@
   <script src="js/api.js?v=20261215a"></script>
   <script src="js/layout.js?v=20261210s"></script>
   <script src="js/app.js?v=20261206"></script>
-  <script src="js/settings.js?v=20261217c"></script>
+  <script src="js/settings.js?v=20261218a"></script>
   <script>
     function switchSettingsTab(tab, preserveSubView = false) {
       const normalized = tab === 'properties' ? 'parameters' : tab;

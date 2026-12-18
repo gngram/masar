@@ -222,12 +222,46 @@ class MasterBomComponentDetailView(APIView):
         return self.put(request, component_id)
 
     def delete(self, request, component_id):
+        from identity.models import PipelineStage
         comp = MasterBomComponent.objects.filter(component_id=component_id).first()
         if not comp and len(component_id) == 36:
             comp = MasterBomComponent.objects.filter(id=component_id).first()
         if not comp:
             return api_response(success=False, error="Component not found", status_code=status.HTTP_404_NOT_FOUND)
-        comp.delete()
+        del_code_up = (comp.component_id or '').strip().upper()
+        pu_id = comp.production_unit_id
+        with transaction.atomic():
+            comp.delete()
+            if del_code_up:
+                stage_qs = PipelineStage.objects.filter(production_unit_id=pu_id) if pu_id else PipelineStage.objects.all()
+                for st in stage_qs:
+                    changed = False
+                    if isinstance(st.bom_inputs, list) and st.bom_inputs:
+                        new_in = [
+                            bi for bi in st.bom_inputs
+                            if str((bi or {}).get('item_code') or (bi or {}).get('component_id') or (bi or {}).get('code') or '').strip().upper() != del_code_up
+                        ]
+                        if len(new_in) != len(st.bom_inputs):
+                            st.bom_inputs = new_in
+                            changed = True
+                    if isinstance(st.output_items, list) and st.output_items:
+                        new_out = [
+                            oi for oi in st.output_items
+                            if str((oi or {}).get('item_code') or (oi or {}).get('code') or (oi or {}).get('component_id') or '').strip().upper() != del_code_up
+                        ]
+                        if len(new_out) != len(st.output_items):
+                            st.output_items = new_out
+                            changed = True
+                    if str(st.output_product_code or '').strip().upper() == del_code_up:
+                        if isinstance(st.output_items, list) and st.output_items:
+                            st.output_product_code = st.output_items[0].get('item_code', '')
+                            st.output_product_name = st.output_items[0].get('name', '')
+                        else:
+                            st.output_product_code = ''
+                            st.output_product_name = ''
+                        changed = True
+                    if changed:
+                        st.save(update_fields=['bom_inputs', 'output_items', 'output_product_code', 'output_product_name'])
         return api_response(data={"message": f"Component '{component_id}' deleted successfully"})
 
 class ComponentPropertyDefinitionListView(APIView):

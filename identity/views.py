@@ -1501,12 +1501,13 @@ def _resolve_stage_producible_components(
                 continue
             _add_comp(mc.component_id, mc.component_name, mc.unit or 'pcs', mc.category or '', bool(mc.is_traceable))
 
-    # Include any existing product codes already recorded in this stage
+    # Include any existing product codes already recorded in this stage (only if still in active Master BoM when defined)
     for row in StageFinishedProduct.objects.filter(
         production_unit=pu, stage_key=skey
     ).values('product_code', 'product_name').distinct():
-        if row['product_code']:
-            _add_comp(row['product_code'], row['product_name'] or row['product_code'])
+        pcode = str(row['product_code'] or '').strip()
+        if pcode and (not bom_map or pcode.upper() in bom_map):
+            _add_comp(pcode, row['product_name'] or pcode)
 
     return list(found.values())
 
@@ -1686,11 +1687,12 @@ class StageAvailableInputsView(APIView):
         actor_id, _ = _get_request_actor(request)
         can_work = _user_can_work_in_stage(request, pu_id, stage_key)
 
-        # Consumed, dropped, and faulty/rejected components are excluded from downstream active input lists
+        # Consumed, dropped, in-progress WIP, and faulty/rejected components are excluded from downstream active input lists
         upstream_prods = StageFinishedProduct.objects.filter(
             production_unit=pu,
-            stage_key__in=prev_keys
-        ).exclude(status__in=['CONSUMED', 'DROPPED', 'REJECTED', 'FAULTY']).exclude(
+            stage_key__in=prev_keys,
+            consumed_by_product_id__isnull=True,
+        ).exclude(status__in=['CONSUMED', 'DROPPED', 'REJECTED', 'FAULTY', 'IN_PROGRESS']).exclude(
             inspection_status='FAULTY'
         ).order_by('-created_at') if prev_keys else StageFinishedProduct.objects.none()
 
@@ -1896,21 +1898,34 @@ class StageFinishedProductsView(APIView):
         if not include_dropped:
             prods = prods.exclude(status='DROPPED')
 
+        include_wip = str(request.query_params.get('include_wip', '')).lower() in ('true', '1', 'yes')
+        if not include_wip:
+            prods = prods.exclude(status='IN_PROGRESS')
+
         insp_status = request.query_params.get('inspection_status')
         if insp_status and insp_status != 'ALL':
             prods = prods.filter(inspection_status=insp_status)
 
         stage_obj = PipelineStage.objects.filter(production_unit_id=pu_id, stage_key=stage_key).first()
         is_incoming = _is_incoming_inspection_stage(stage_obj, stage_key)
+        bom_trace_map = {
+            c.component_id.strip().upper(): bool(c.is_traceable)
+            for c in MasterBomComponent.objects.filter(production_unit_id=pu_id)
+            if c.component_id
+        }
 
         res = []
         for p in prods:
             bom_list = p.bom_components if isinstance(p.bom_components, list) else []
             imm_obj = p.immutable_fields if isinstance(p.immutable_fields, dict) else {}
+            if 'is_traceable' in imm_obj:
+                is_tr = bool(imm_obj.get('is_traceable'))
+            else:
+                is_tr = bom_trace_map.get(str(p.product_code or '').strip().upper(), True)
             res.append({
                 "id": str(p.id),
                 "stage_key": p.stage_key,
-                "uid": str(imm_obj.get('uid') or p.serial_number or ''),
+                "uid": str(imm_obj.get('uid') or p.serial_number or '') if is_tr else '',
                 "serial_number": p.serial_number,
                 "product_code": p.product_code,
                 "product_name": p.product_name,
@@ -1919,7 +1934,7 @@ class StageFinishedProductsView(APIView):
                 "is_faulty": _is_product_faulty(p),
                 "defect_reason": p.defect_reason,
                 "component_origin": p.component_origin,
-                "is_traceable": bool(imm_obj.get('is_traceable', True)),
+                "is_traceable": is_tr,
                 "immutable_fields": p.immutable_fields,
                 "bom_components": bom_list,
                 "bom_count": len(bom_list),
@@ -2601,8 +2616,121 @@ class FinishedProductBoMView(APIView):
             s.stage_key: s.name
             for s in PipelineStage.objects.filter(production_unit_id=pu_id)
         }
+        bom_meta_map = {
+            c.component_id.strip().upper(): c
+            for c in MasterBomComponent.objects.filter(production_unit_id=pu_id)
+            if c.component_id
+        }
+        param_meta_map = {
+            tp.param_key: {
+                "label": tp.name or tp.param_key.replace('_', ' ').title(),
+                "unit": tp.unit or "",
+                "data_type": tp.data_type or "TEXT",
+            }
+            for tp in TrackingParameter.objects.filter(production_unit_id=pu_id)
+        }
 
-        def _collect_all_pdfs(prod_obj, nodes, stage_map):
+        def _is_traceable_for(code, imm_dict, fallback=True):
+            if isinstance(imm_dict, dict) and 'is_traceable' in imm_dict:
+                return bool(imm_dict.get('is_traceable'))
+            mc = bom_meta_map.get(str(code or '').strip().upper())
+            if mc is not None:
+                return bool(mc.is_traceable)
+            return bool(fallback)
+
+        def _extract_src_id(item_dict):
+            if not isinstance(item_dict, dict):
+                return ''
+            return str(
+                item_dict.get('source_product_id')
+                or item_dict.get('product_id')
+                or item_dict.get('id')
+                or ''
+            ).strip()
+
+        def _fetch_product(pid_str):
+            if not pid_str:
+                return None
+            try:
+                return StageFinishedProduct.objects.filter(
+                    production_unit_id=pu_id, id=uuid.UUID(pid_str)
+                ).first()
+            except (ValueError, TypeError):
+                return None
+
+        def _build_stage_history_entry(sp):
+            pvals = sp.parameter_values if isinstance(sp.parameter_values, dict) else {}
+            params_list = []
+            for k, v in pvals.items():
+                if v is None or str(v).strip() == '':
+                    continue
+                if isinstance(v, dict):
+                    raw_val = v.get('value', '')
+                    val_unit = v.get('unit', '')
+                else:
+                    raw_val = v
+                    val_unit = ''
+                if raw_val is None or str(raw_val).strip() == '':
+                    continue
+                meta = param_meta_map.get(k, {})
+                params_list.append({
+                    "key": k,
+                    "label": meta.get("label") or k.replace('_', ' ').title(),
+                    "unit": val_unit or meta.get("unit") or "",
+                    "data_type": meta.get("data_type") or "TEXT",
+                    "value": raw_val,
+                })
+            return {
+                "product_id": str(sp.id),
+                "stage_key": sp.stage_key,
+                "stage_name": stage_name_map.get(sp.stage_key, sp.stage_key),
+                "status": sp.status,
+                "inspection_status": sp.inspection_status,
+                "defect_reason": sp.defect_reason or "",
+                "created_by": sp.created_by,
+                "created_at": sp.created_at.isoformat() if sp.created_at else None,
+                "parameter_values": pvals,
+                "parameters": params_list,
+                "pdf_attachments": extract_pdf_refs_from_dicts(sp.immutable_fields, sp.parameter_values),
+            }
+
+        def _walk_passthrough_chain(prod_obj):
+            """Return chronological list [earliest, ..., prod_obj] of same-component pass-through records."""
+            chain = [prod_obj]
+            seen = {str(prod_obj.id)}
+            curr = prod_obj
+            curr_code_up = str(prod_obj.product_code or '').strip().upper()
+            while True:
+                raw_bom = curr.bom_components if isinstance(curr.bom_components, list) else []
+                parent_prod = None
+                if len(raw_bom) == 1 and isinstance(raw_bom[0], dict):
+                    entry_code = str(
+                        raw_bom[0].get('item_code')
+                        or raw_bom[0].get('product_code')
+                        or raw_bom[0].get('code')
+                        or ''
+                    ).strip().upper()
+                    src_id = _extract_src_id(raw_bom[0])
+                    if src_id and src_id not in seen and entry_code == curr_code_up:
+                        cand = _fetch_product(src_id)
+                        if cand and str(cand.product_code or '').strip().upper() == curr_code_up:
+                            parent_prod = cand
+                elif len(raw_bom) == 0:
+                    imm = curr.immutable_fields if isinstance(curr.immutable_fields, dict) else {}
+                    src_id = str(imm.get('source_product_id') or '').strip()
+                    if src_id and src_id not in seen:
+                        cand = _fetch_product(src_id)
+                        if cand and str(cand.product_code or '').strip().upper() == curr_code_up:
+                            parent_prod = cand
+                if not parent_prod:
+                    break
+                seen.add(str(parent_prod.id))
+                chain.append(parent_prod)
+                curr = parent_prod
+            chain.reverse()
+            return chain
+
+        def _collect_all_pdfs(prod_chain, nodes, stage_map):
             all_pdfs = []
             seen_ids = set()
 
@@ -2624,13 +2752,14 @@ class FinishedProductBoMView(APIView):
                         "source_stage_name": stage_map.get(src_stage_key, src_stage_key or ''),
                     })
 
-            _add_from_list(
-                extract_pdf_refs_from_dicts(prod_obj.immutable_fields, prod_obj.parameter_values),
-                prod_obj.product_code,
-                prod_obj.product_name,
-                prod_obj.serial_number,
-                prod_obj.stage_key,
-            )
+            for sp in prod_chain:
+                _add_from_list(
+                    extract_pdf_refs_from_dicts(sp.immutable_fields, sp.parameter_values),
+                    sp.product_code,
+                    sp.product_name,
+                    sp.serial_number,
+                    sp.stage_key,
+                )
 
             def _walk(node_list):
                 for n in (node_list or []):
@@ -2653,14 +2782,18 @@ class FinishedProductBoMView(APIView):
             for item in raw_list:
                 if not isinstance(item, dict):
                     continue
-                src_id = str(item.get('source_product_id') or '').strip()
+                src_id = _extract_src_id(item)
                 src_stage = item.get('source_stage_key') or ''
+                item_code = item.get('item_code') or item.get('product_code') or item.get('code') or ''
+                fallback_tr = item.get('is_traceable') if 'is_traceable' in item else True
+                is_tr = _is_traceable_for(item_code, {}, fallback=fallback_tr)
                 entry = {
                     "source_product_id": src_id or None,
-                    "item_code": item.get('item_code') or item.get('code') or '',
-                    "component_name": item.get('component_name') or item.get('name') or item.get('item_code') or '',
-                    "name": item.get('name') or item.get('component_name') or '',
-                    "uid": item.get('uid') or item.get('allocated_serial_number') or item.get('serial_number') or '',
+                    "item_code": item_code,
+                    "component_name": item.get('component_name') or item.get('name') or item_code or '',
+                    "name": item.get('name') or item.get('component_name') or item_code or '',
+                    "is_traceable": is_tr,
+                    "uid": (item.get('uid') or item.get('allocated_serial_number') or item.get('serial_number') or '') if is_tr else '',
                     "allocated_serial_number": item.get('allocated_serial_number') or item.get('serial_number') or '',
                     "serial_number": item.get('serial_number') or item.get('allocated_serial_number') or '',
                     "internal_component_id": item.get('internal_component_id') or '',
@@ -2672,55 +2805,75 @@ class FinishedProductBoMView(APIView):
                     "parameter_values": {},
                     "immutable_fields": {},
                     "pdf_attachments": [],
+                    "has_bom_explorer": False,
+                    "sub_bom_count": 0,
+                    "stage_history_count": 0,
                     "children": [],
                 }
                 if src_id and src_id not in visited:
-                    try:
-                        child_uuid = uuid.UUID(src_id)
-                        child_prod = StageFinishedProduct.objects.filter(
-                            production_unit_id=pu_id, id=child_uuid
-                        ).first()
-                        if child_prod:
-                            visited.add(src_id)
-                            child_imm = child_prod.immutable_fields if isinstance(child_prod.immutable_fields, dict) else {}
-                            entry["uid"] = str(child_imm.get('uid') or child_prod.serial_number or entry.get("uid") or '')
-                            entry["status"] = child_prod.status
-                            entry["inspection_status"] = child_prod.inspection_status
-                            entry["created_by"] = child_prod.created_by
-                            entry["created_at"] = child_prod.created_at.isoformat() if child_prod.created_at else None
-                            entry["parameter_values"] = child_prod.parameter_values or {}
-                            entry["immutable_fields"] = child_prod.immutable_fields or {}
-                            entry["pdf_attachments"] = extract_pdf_refs_from_dicts(
-                                child_prod.immutable_fields, child_prod.parameter_values
-                            )
-                            entry["children"] = _expand_bom(child_prod, visited)
-                    except (ValueError, TypeError):
-                        pass
+                    child_prod = _fetch_product(src_id)
+                    if child_prod:
+                        visited.add(src_id)
+                        child_imm = child_prod.immutable_fields if isinstance(child_prod.immutable_fields, dict) else {}
+                        child_tr = _is_traceable_for(child_prod.product_code, child_imm, fallback=is_tr)
+                        child_chain = _walk_passthrough_chain(child_prod)
+                        origin_child = child_chain[0]
+                        origin_raw_bom = origin_child.bom_components if isinstance(origin_child.bom_components, list) else []
+                        entry["is_traceable"] = child_tr
+                        entry["uid"] = str(child_imm.get('uid') or child_prod.serial_number or entry.get("uid") or '') if child_tr else ''
+                        entry["status"] = child_prod.status
+                        entry["inspection_status"] = child_prod.inspection_status
+                        entry["created_by"] = child_prod.created_by
+                        entry["created_at"] = child_prod.created_at.isoformat() if child_prod.created_at else None
+                        entry["parameter_values"] = child_prod.parameter_values or {}
+                        entry["immutable_fields"] = child_imm
+                        entry["pdf_attachments"] = extract_pdf_refs_from_dicts(
+                            child_imm, child_prod.parameter_values
+                        )
+                        entry["stage_history_count"] = len(child_chain)
+                        entry["sub_bom_count"] = len(origin_raw_bom)
+                        entry["has_bom_explorer"] = True
+                        entry["children"] = _expand_bom(child_prod, set(visited))
                 entries.append(entry)
             return entries
 
+        passthrough_chain = _walk_passthrough_chain(p)
+        stage_history = [_build_stage_history_entry(sp) for sp in passthrough_chain]
+        origin_prod = passthrough_chain[0]
+
         expanded_bom = _expand_bom(p, {str(p.id)})
-        all_pdf_attachments = _collect_all_pdfs(p, expanded_bom, stage_name_map)
+        direct_sub_components = (
+            _expand_bom(origin_prod, {str(sp.id) for sp in passthrough_chain})
+            if str(origin_prod.id) != str(p.id)
+            else expanded_bom
+        )
+        all_pdf_attachments = _collect_all_pdfs(passthrough_chain, expanded_bom, stage_name_map)
+
+        p_imm = p.immutable_fields if isinstance(p.immutable_fields, dict) else {}
+        p_tr = _is_traceable_for(p.product_code, p_imm, fallback=True)
         product_data = {
             "id": str(p.id),
             "stage_key": p.stage_key,
             "stage_name": stage_name_map.get(p.stage_key, p.stage_key),
             "product_name": p.product_name,
             "product_code": p.product_code,
-            "uid": str((p.immutable_fields or {}).get('uid') or p.serial_number or ''),
+            "is_traceable": p_tr,
+            "uid": str(p_imm.get('uid') or p.serial_number or '') if p_tr else '',
             "serial_number": p.serial_number,
             "status": p.status,
             "inspection_status": p.inspection_status,
             "defect_reason": p.defect_reason,
-            "immutable_fields": p.immutable_fields or {},
+            "immutable_fields": p_imm,
             "parameter_values": p.parameter_values or {},
-            "pdf_attachments": extract_pdf_refs_from_dicts(p.immutable_fields, p.parameter_values),
+            "pdf_attachments": extract_pdf_refs_from_dicts(p_imm, p.parameter_values),
             "all_pdf_attachments": all_pdf_attachments,
             "created_by": p.created_by,
             "created_at": p.created_at.isoformat() if p.created_at else None,
         }
         return JsonResponse({
             "product": product_data,
+            "stage_history": stage_history,
+            "sub_components": direct_sub_components,
             "bom": expanded_bom,
             "bom_components": expanded_bom,
             "all_pdf_attachments": all_pdf_attachments,
@@ -4404,6 +4557,883 @@ class ResolveFaultyProductView(APIView):
             "defect_reason": prod.defect_reason,
             "action": action,
             "message": msg,
+        })
+
+
+# =====================================================================
+# WIP OUTPUT WORKFLOW (Start Work -> Add Sub-Components -> Finish)
+# =====================================================================
+
+def _fmt_wip_qty(val):
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return "0"
+    if abs(f - round(f)) < 1e-6:
+        return str(int(round(f)))
+    return f"{f:.4f}".rstrip('0').rstrip('.')
+
+
+def _parse_wip_qty(val, default=0.0):
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def _get_stage_defined_outputs(stage_obj):
+    outputs = []
+    if not stage_obj or stage_obj.is_division:
+        return outputs
+    if isinstance(stage_obj.output_items, list) and len(stage_obj.output_items) > 0:
+        for oi in stage_obj.output_items:
+            if isinstance(oi, dict):
+                code = str(oi.get('item_code') or oi.get('code') or oi.get('component_id') or '').strip()
+                if code:
+                    outputs.append({
+                        "item_code": code,
+                        "name": str(oi.get('name') or oi.get('component_name') or code).strip(),
+                        "unit": str(oi.get('unit') or 'PCS').strip(),
+                    })
+    elif str(stage_obj.output_product_code or '').strip():
+        outputs.append({
+            "item_code": str(stage_obj.output_product_code).strip(),
+            "name": str(stage_obj.output_product_name or stage_obj.output_product_code).strip(),
+            "unit": "PCS",
+        })
+    return outputs
+
+
+def _evaluate_wip_bom_progress(pu, stage_obj, wip_prod):
+    """Evaluate required Input BoM vs added sub-components on an IN_PROGRESS output."""
+    stage_name_map = {
+        s.stage_key: s.name
+        for s in PipelineStage.objects.filter(production_unit=pu)
+    }
+    bom_meta_map = {
+        c.component_id.strip().upper(): c
+        for c in MasterBomComponent.objects.filter(production_unit=pu)
+        if c.component_id
+    }
+
+    raw_inputs = stage_obj.bom_inputs if isinstance(stage_obj.bom_inputs, list) else []
+    added_list = wip_prod.bom_components if isinstance(wip_prod.bom_components, list) else []
+
+    requirements = []
+    missing_list = []
+
+    for bi in raw_inputs:
+        if not isinstance(bi, dict):
+            continue
+        req_code = str(bi.get('item_code') or bi.get('component_id') or bi.get('code') or '').strip()
+        if not req_code:
+            continue
+        req_code_up = req_code.upper()
+        req_src = str(bi.get('source_stage_key') or '').strip()
+        req_qty = _parse_wip_qty(bi.get('quantity'), 1.0)
+        if req_qty <= 0:
+            req_qty = 1.0
+
+        mc = bom_meta_map.get(req_code_up)
+        is_tr = bool(mc.is_traceable) if mc is not None else True
+        comp_name = (mc.component_name if mc else '') or str(bi.get('name') or req_code).strip()
+
+        matched_items = []
+        added_qty = 0.0
+        for entry in added_list:
+            if not isinstance(entry, dict):
+                continue
+            ecode = str(entry.get('item_code') or entry.get('product_code') or entry.get('code') or '').strip().upper()
+            esrc = str(entry.get('source_stage_key') or '').strip()
+            if ecode != req_code_up:
+                continue
+            if req_src and esrc and esrc != req_src:
+                continue
+            eq = _parse_wip_qty(entry.get('quantity'), 1.0)
+            added_qty += max(eq, 0.0)
+            matched_items.append({
+                "source_product_id": str(entry.get('source_product_id') or entry.get('product_id') or entry.get('id') or ''),
+                "item_code": entry.get('item_code') or req_code,
+                "name": entry.get('name') or entry.get('component_name') or comp_name,
+                "source_stage_key": esrc or req_src,
+                "source_stage_name": stage_name_map.get(esrc or req_src, esrc or req_src),
+                "quantity": _fmt_wip_qty(eq),
+                "is_traceable": bool(entry.get('is_traceable', is_tr)),
+                "uid": str(entry.get('uid') or entry.get('serial_number') or '') if bool(entry.get('is_traceable', is_tr)) else '',
+                "batch_lot": str(entry.get('batch_lot') or ''),
+                "po_number": str(entry.get('po_number') or ''),
+            })
+
+        remaining = max(0.0, req_qty - added_qty)
+        is_complete = (added_qty + 1e-6) >= req_qty
+        req_obj = {
+            "source_stage_key": req_src,
+            "source_stage_name": stage_name_map.get(req_src, req_src or 'Upstream'),
+            "item_code": mc.component_id if mc else req_code,
+            "name": comp_name,
+            "is_traceable": is_tr,
+            "required_qty": _fmt_wip_qty(req_qty),
+            "required_qty_num": req_qty,
+            "added_qty": _fmt_wip_qty(added_qty),
+            "added_qty_num": added_qty,
+            "remaining_qty": _fmt_wip_qty(remaining),
+            "remaining_qty_num": remaining,
+            "is_complete": is_complete,
+            "added_items": matched_items,
+        }
+        requirements.append(req_obj)
+        if not is_complete:
+            missing_list.append(req_obj)
+
+    completed_count = sum(1 for r in requirements if r['is_complete'])
+    return {
+        "bom_requirements": requirements,
+        "total_required_types": len(requirements),
+        "completed_types": completed_count,
+        "missing_components": [
+            f"{m['name']} ({m['item_code']}: {m['added_qty']}/{m['required_qty']})"
+            for m in missing_list
+        ],
+        "can_finish": len(missing_list) == 0,
+    }
+
+
+def _evaluate_wip_params_progress(pu, stage_obj, wip_prod):
+    """Evaluate recorded stage parameters vs required assigned parameters on a WIP output."""
+    assigned_keys = list(stage_obj.assigned_parameters or []) if stage_obj else []
+    param_map = {
+        p.param_key: p
+        for p in TrackingParameter.objects.filter(production_unit=pu, param_key__in=assigned_keys)
+    }
+    pvals = wip_prod.parameter_values if isinstance(wip_prod.parameter_values, dict) else {}
+    recorded_keys = [
+        k for k in assigned_keys
+        if k in pvals and pvals[k] is not None and str(pvals[k]).strip() != ''
+    ]
+    missing_req = []
+    req_count = 0
+    for pk in assigned_keys:
+        pdef = param_map.get(pk)
+        if pdef and pdef.is_required:
+            req_count += 1
+            if pk not in recorded_keys:
+                missing_req.append(pdef.name or pk)
+    return {
+        "total_params": len(assigned_keys),
+        "required_params_count": req_count,
+        "recorded_params_count": len(recorded_keys),
+        "missing_required_params": missing_req,
+        "data_complete": len(missing_req) == 0,
+    }
+
+
+def _serialize_wip_output(pu, stage_obj, wip_prod):
+    imm = wip_prod.immutable_fields if isinstance(wip_prod.immutable_fields, dict) else {}
+    mc = MasterBomComponent.objects.filter(
+        production_unit=pu, component_id__iexact=wip_prod.product_code
+    ).first()
+    if 'is_traceable' in imm:
+        is_tr = bool(imm.get('is_traceable'))
+    else:
+        is_tr = bool(mc.is_traceable) if mc else True
+    bom_progress = _evaluate_wip_bom_progress(pu, stage_obj, wip_prod)
+    param_progress = _evaluate_wip_params_progress(pu, stage_obj, wip_prod)
+    bom_complete = bool(bom_progress['can_finish'])
+    data_complete = bool(param_progress['data_complete'])
+    is_in_progress = (wip_prod.status == 'IN_PROGRESS')
+    return {
+        "id": str(wip_prod.id),
+        "stage_key": wip_prod.stage_key,
+        "product_code": wip_prod.product_code,
+        "product_name": wip_prod.product_name,
+        "is_traceable": is_tr,
+        "uid": "" if is_in_progress else (str(imm.get('uid') or wip_prod.serial_number or '') if is_tr else ''),
+        "uid_prefix": str(imm.get('uid_prefix') or wip_prod.product_code or ''),
+        "serial_number": "" if is_in_progress else wip_prod.serial_number,
+        "quantity": str(imm.get('quantity') or '1'),
+        "status": wip_prod.status,
+        "parameter_values": wip_prod.parameter_values or {},
+        "bom_components": wip_prod.bom_components or [],
+        "created_by": wip_prod.created_by,
+        "created_at": wip_prod.created_at.isoformat() if wip_prod.created_at else None,
+        **bom_progress,
+        **param_progress,
+        "bom_complete": bom_complete,
+        "can_finish": bom_complete and data_complete,
+    }
+
+
+def _restore_wip_subcomponent_stock(pu, entry):
+    """Restore a single attached sub-component back to AVAILABLE stock (atomic helper)."""
+    if not isinstance(entry, dict):
+        return
+    src_id = str(entry.get('source_product_id') or entry.get('product_id') or entry.get('id') or '').strip()
+    if not src_id:
+        return
+    try:
+        src_uuid = uuid.UUID(src_id)
+    except (ValueError, TypeError):
+        return
+    src = StageFinishedProduct.objects.select_for_update().filter(
+        production_unit=pu, id=src_uuid
+    ).first()
+    if not src:
+        return
+    src_imm = dict(src.immutable_fields) if isinstance(src.immutable_fields, dict) else {}
+    is_tr = bool(src_imm.get('is_traceable', entry.get('is_traceable', True)))
+    if is_tr:
+        src.status = 'AVAILABLE'
+        src.reserved_by = ''
+        src.reserved_by_name = ''
+        src.reserved_for_stage = ''
+        src.reserved_at = None
+        src.consumed_by_product_id = None
+        src.consumed_in_stage = ''
+        src.consumed_at = None
+        src.save(update_fields=[
+            'status', 'reserved_by', 'reserved_by_name', 'reserved_for_stage',
+            'reserved_at', 'consumed_by_product_id', 'consumed_in_stage', 'consumed_at',
+        ])
+    else:
+        add_back = max(_parse_wip_qty(entry.get('quantity'), 0.0), 0.0)
+        cur_qty = max(_parse_wip_qty(src_imm.get('quantity'), 0.0), 0.0)
+        new_qty = cur_qty + add_back
+        src_imm['quantity'] = _fmt_wip_qty(new_qty)
+        src.immutable_fields = src_imm
+        if new_qty > 1e-6:
+            src.status = 'AVAILABLE'
+            src.consumed_by_product_id = None
+            src.consumed_in_stage = ''
+            src.consumed_at = None
+        src.save(update_fields=[
+            'immutable_fields', 'status', 'consumed_by_product_id',
+            'consumed_in_stage', 'consumed_at',
+        ])
+
+
+def _validate_stage_parameter_values(pu, stage_obj, raw_params):
+    """Validate parameter_values against the Work Center's assigned TrackingParameters."""
+    assigned_keys = list(stage_obj.assigned_parameters or []) if stage_obj else []
+    param_map = {
+        p.param_key: p
+        for p in TrackingParameter.objects.filter(production_unit=pu, param_key__in=assigned_keys)
+    }
+    clean = {}
+    for k, v in (raw_params or {}).items():
+        if v is None:
+            continue
+        sval = str(v).strip() if not isinstance(v, dict) else str(v.get('value', '')).strip()
+        if sval == '':
+            continue
+        pdef = param_map.get(k)
+        if pdef:
+            dtype = str(pdef.data_type or 'TEXT').upper()
+            if dtype == 'NUMERIC':
+                try:
+                    float(sval)
+                except ValueError:
+                    return {}, f"Parameter '{pdef.name}' must be a valid number."
+            elif dtype in ('SELECT', 'RADIO') and pdef.options:
+                opt_map = {str(o).strip().lower(): str(o).strip() for o in pdef.options}
+                if sval.lower() not in opt_map:
+                    return {}, f"Invalid option '{sval}' for '{pdef.name}'. Allowed: {', '.join(str(o) for o in pdef.options)}."
+                sval = opt_map[sval.lower()]
+        clean[k] = sval
+
+    for pk in assigned_keys:
+        pdef = param_map.get(pk)
+        if pdef and pdef.is_required and pk not in clean:
+            return {}, f"Required parameter '{pdef.name}' must be recorded."
+
+    return clean, None
+
+
+class StageWipOutputsView(APIView):
+    """GET/POST /api/v1/auth/production-units/<pu_id>/stages/<stage_key>/wip-outputs
+
+    Manages operator-specific IN_PROGRESS output entries for Work Centers that define outputs.
+    """
+
+    def get(self, request, pu_id, stage_key):
+        pu = ProductionUnit.objects.filter(id=pu_id).first()
+        if not pu:
+            return JsonResponse({"error": "Production Unit not found"}, status=status.HTTP_404_NOT_FOUND)
+        stage_obj = PipelineStage.objects.filter(production_unit=pu, stage_key=stage_key).first()
+        if not stage_obj:
+            return JsonResponse({"error": "Work Center not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        user_email, _ = _get_request_actor(request)
+        if not user_email:
+            return JsonResponse({"error": "Authentication required"}, status=status.HTTP_401_UNAUTHORIZED)
+
+        wips = StageFinishedProduct.objects.filter(
+            production_unit=pu,
+            stage_key=stage_key,
+            status='IN_PROGRESS',
+        ).order_by('-created_at')
+        my_wips = [w for w in wips if str(w.reserved_by or '').strip().lower() == user_email]
+
+        serialized = [_serialize_wip_output(pu, stage_obj, w) for w in my_wips]
+        return JsonResponse({
+            "wip_outputs": serialized,
+            "data": serialized,
+            "defined_outputs": _get_stage_defined_outputs(stage_obj),
+            "count": len(serialized),
+        })
+
+    def post(self, request, pu_id, stage_key):
+        if not _user_can_work_in_stage(request, pu_id, stage_key):
+            return _workstation_forbidden_response(request, pu_id, stage_key)
+
+        pu = ProductionUnit.objects.filter(id=pu_id).first()
+        if not pu:
+            return JsonResponse({"error": "Production Unit not found"}, status=status.HTTP_404_NOT_FOUND)
+        stage_obj = PipelineStage.objects.filter(production_unit=pu, stage_key=stage_key).first()
+        if not stage_obj or stage_obj.is_division:
+            return JsonResponse({"error": "Work Center not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        defined_outputs = _get_stage_defined_outputs(stage_obj)
+        if not defined_outputs:
+            return JsonResponse(
+                {"error": "This Work Center has no output component defined. Reserve upstream inputs instead."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        req_code = str(request.data.get('product_code') or '').strip()
+        if not req_code:
+            chosen_out = defined_outputs[0]
+        else:
+            chosen_out = next(
+                (o for o in defined_outputs if o['item_code'].upper() == req_code.upper()),
+                None,
+            )
+            if not chosen_out:
+                return JsonResponse(
+                    {"error": f"Output component '{req_code}' is not configured on Work Center '{stage_obj.name}'."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        mc = MasterBomComponent.objects.filter(
+            production_unit=pu, component_id__iexact=chosen_out['item_code']
+        ).first()
+        product_code = mc.component_id if mc else chosen_out['item_code']
+        product_name = (mc.component_name if mc else '') or chosen_out['name']
+        is_traceable = bool(mc.is_traceable) if mc is not None else True
+
+        actor_email, actor_name = _get_request_actor(request)
+
+        # Create a clean IN_PROGRESS entry with NO recorded data and NO UID assigned yet.
+        # Data is recorded via the "Record Data" button, and UID is assigned on completion.
+        with transaction.atomic():
+            placeholder_sn = f"__WIP__-{uuid.uuid4().hex[:12]}"
+            imm_fields = {
+                "is_traceable": is_traceable,
+                "uid": "",
+                "uid_prefix": _sanitize_uid_prefix(product_code, product_code) if is_traceable else "",
+                "quantity": "1",
+                "unit": (mc.unit if mc else chosen_out.get('unit')) or "PCS",
+                "wip_output": True,
+            }
+
+            wip = StageFinishedProduct.objects.create(
+                production_unit=pu,
+                stage_key=stage_key,
+                serial_number=placeholder_sn,
+                product_code=product_code,
+                product_name=product_name,
+                status='IN_PROGRESS',
+                inspection_status='OK',
+                component_origin='SUBASSEMBLY_OUTPUT',
+                immutable_fields=imm_fields,
+                bom_components=[],
+                parameter_values={},
+                reserved_by=actor_email,
+                reserved_by_name=actor_name,
+                reserved_for_stage=stage_key,
+                reserved_at=timezone.now(),
+                created_by=actor_name,
+            )
+
+            _log_audit(
+                actor_name,
+                'WIP_OUTPUT_STARTED',
+                'StageFinishedProduct',
+                wip.id,
+                production_unit_id=pu.id,
+                details={
+                    "stage_key": stage_key,
+                    "product_code": product_code,
+                    "is_traceable": is_traceable,
+                },
+            )
+
+        return JsonResponse(
+            {
+                "success": True,
+                "wip_output": _serialize_wip_output(pu, stage_obj, wip),
+                "message": f"Started work on {product_name}. Add sub-components and record data before completing.",
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class StageWipOutputDetailView(APIView):
+    """PUT/DELETE /api/v1/auth/production-units/<pu_id>/stages/<stage_key>/wip-outputs/<wip_id>"""
+
+    def put(self, request, pu_id, stage_key, wip_id):
+        if not _user_can_work_in_stage(request, pu_id, stage_key):
+            return _workstation_forbidden_response(request, pu_id, stage_key)
+
+        pu = ProductionUnit.objects.filter(id=pu_id).first()
+        stage_obj = PipelineStage.objects.filter(production_unit=pu, stage_key=stage_key).first() if pu else None
+        if not pu or not stage_obj:
+            return JsonResponse({"error": "Work Center not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        actor_email, _ = _get_request_actor(request)
+
+        with transaction.atomic():
+            wip = StageFinishedProduct.objects.select_for_update().filter(
+                production_unit=pu, stage_key=stage_key, id=wip_id, status='IN_PROGRESS'
+            ).first()
+            if not wip:
+                return JsonResponse({"error": "In-progress output entry not found."}, status=status.HTTP_404_NOT_FOUND)
+            if str(wip.reserved_by or '').strip().lower() != actor_email:
+                return JsonResponse({"error": "You can only edit your own in-progress output entry."}, status=status.HTTP_403_FORBIDDEN)
+
+            if 'parameter_values' in request.data and isinstance(request.data['parameter_values'], dict):
+                clean_params, param_err = _validate_stage_parameter_values(pu, stage_obj, request.data['parameter_values'])
+                if param_err:
+                    return JsonResponse({"error": param_err}, status=status.HTTP_400_BAD_REQUEST)
+                wip.parameter_values = clean_params
+
+            imm = dict(wip.immutable_fields) if isinstance(wip.immutable_fields, dict) else {}
+            is_tr = bool(imm.get('is_traceable', True))
+            if is_tr and 'uid_prefix' in request.data:
+                raw_pref = str(request.data.get('uid_prefix') or '').strip()
+                imm['uid_prefix'] = _sanitize_uid_prefix(raw_pref, wip.product_code)
+                wip.immutable_fields = imm
+            if not is_tr and 'quantity' in request.data:
+                q = _parse_wip_qty(request.data.get('quantity'), 0.0)
+                if q <= 0:
+                    return JsonResponse({"error": "Output quantity must be greater than 0."}, status=status.HTTP_400_BAD_REQUEST)
+                imm['quantity'] = _fmt_wip_qty(q)
+                wip.immutable_fields = imm
+
+            wip.save(update_fields=['parameter_values', 'immutable_fields'])
+            link_pdf_attachments_to_product(pu, wip, wip.immutable_fields, wip.parameter_values)
+
+        return JsonResponse({
+            "success": True,
+            "wip_output": _serialize_wip_output(pu, stage_obj, wip),
+            "message": "Stage data recorded successfully.",
+        })
+
+    def delete(self, request, pu_id, stage_key, wip_id):
+        if not _user_can_work_in_stage(request, pu_id, stage_key):
+            return _workstation_forbidden_response(request, pu_id, stage_key)
+
+        pu = ProductionUnit.objects.filter(id=pu_id).first()
+        if not pu:
+            return JsonResponse({"error": "Production Unit not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        actor_email, actor_name = _get_request_actor(request)
+
+        with transaction.atomic():
+            wip = StageFinishedProduct.objects.select_for_update().filter(
+                production_unit=pu, stage_key=stage_key, id=wip_id, status='IN_PROGRESS'
+            ).first()
+            if not wip:
+                return JsonResponse({"error": "In-progress output entry not found."}, status=status.HTTP_404_NOT_FOUND)
+            if str(wip.reserved_by or '').strip().lower() != actor_email:
+                return JsonResponse({"error": "You can only cancel your own in-progress output entry."}, status=status.HTTP_403_FORBIDDEN)
+
+            for entry in (wip.bom_components or []):
+                _restore_wip_subcomponent_stock(pu, entry)
+
+            wip_code = wip.product_code
+            wip_sn = wip.serial_number
+            wip_uuid = wip.id
+            wip.delete()
+
+            _log_audit(
+                actor_name,
+                'WIP_OUTPUT_CANCELLED',
+                'StageFinishedProduct',
+                wip_uuid,
+                production_unit_id=pu.id,
+                details={"stage_key": stage_key, "product_code": wip_code, "serial_number": wip_sn},
+            )
+
+        return JsonResponse({"success": True, "message": "In-progress entry cancelled and sub-components returned to stock."})
+
+
+class StageWipSubcomponentsView(APIView):
+    """POST/DELETE /api/v1/auth/production-units/<pu_id>/stages/<stage_key>/wip-outputs/<wip_id>/subcomponents"""
+
+    def post(self, request, pu_id, stage_key, wip_id):
+        if not _user_can_work_in_stage(request, pu_id, stage_key):
+            return _workstation_forbidden_response(request, pu_id, stage_key)
+
+        pu = ProductionUnit.objects.filter(id=pu_id).first()
+        stage_obj = PipelineStage.objects.filter(production_unit=pu, stage_key=stage_key).first() if pu else None
+        if not pu or not stage_obj:
+            return JsonResponse({"error": "Work Center not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        src_id_raw = str(request.data.get('source_product_id') or '').strip()
+        if not src_id_raw:
+            return JsonResponse({"error": "source_product_id is required."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            src_uuid = uuid.UUID(src_id_raw)
+        except (ValueError, TypeError):
+            return JsonResponse({"error": "Invalid source_product_id."}, status=status.HTTP_400_BAD_REQUEST)
+
+        actor_email, actor_name = _get_request_actor(request)
+
+        with transaction.atomic():
+            wip = StageFinishedProduct.objects.select_for_update().filter(
+                production_unit=pu, stage_key=stage_key, id=wip_id, status='IN_PROGRESS'
+            ).first()
+            if not wip:
+                return JsonResponse({"error": "In-progress output entry not found."}, status=status.HTTP_404_NOT_FOUND)
+            if str(wip.reserved_by or '').strip().lower() != actor_email:
+                return JsonResponse({"error": "You can only modify your own in-progress output entry."}, status=status.HTTP_403_FORBIDDEN)
+
+            src = StageFinishedProduct.objects.select_for_update().filter(
+                production_unit=pu, id=src_uuid
+            ).first()
+            if not src:
+                return JsonResponse({"error": "Source component not found."}, status=status.HTTP_404_NOT_FOUND)
+            if _is_product_faulty(src):
+                return JsonResponse({"error": "Cannot add a FAULTY component as a sub-component."}, status=status.HTTP_409_CONFLICT)
+
+            # Match against configured stage.bom_inputs
+            progress = _evaluate_wip_bom_progress(pu, stage_obj, wip)
+            src_code_up = str(src.product_code or '').strip().upper()
+            req_match = next(
+                (
+                    r for r in progress['bom_requirements']
+                    if r['item_code'].upper() == src_code_up
+                    and (not r['source_stage_key'] or r['source_stage_key'] == src.stage_key)
+                ),
+                None,
+            )
+            if not req_match:
+                return JsonResponse(
+                    {"error": f"Component '{src.product_code}' from '{src.stage_key}' is not in this Work Center's configured Input BoM."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            remaining_req = req_match['remaining_qty_num']
+            if remaining_req <= 1e-6:
+                return JsonResponse(
+                    {"error": f"Required quantity ({req_match['required_qty']}) for '{req_match['name']}' is already satisfied."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            src_imm = dict(src.immutable_fields) if isinstance(src.immutable_fields, dict) else {}
+            is_tr = bool(src_imm.get('is_traceable', req_match['is_traceable']))
+            bom_list = list(wip.bom_components) if isinstance(wip.bom_components, list) else []
+
+            if is_tr:
+                # Traceable unit: must be AVAILABLE or RESERVED by this same user for this stage (and not already attached)
+                already_attached = any(
+                    str((e or {}).get('source_product_id') or '') == str(src.id)
+                    for e in bom_list
+                )
+                if already_attached:
+                    return JsonResponse({"error": "This traceable unit is already added to this output."}, status=status.HTTP_409_CONFLICT)
+
+                if src.status == 'AVAILABLE':
+                    pass
+                elif src.status == 'RESERVED' and str(src.reserved_by or '').strip().lower() == actor_email and src.reserved_for_stage == stage_key and src.consumed_by_product_id is None:
+                    pass
+                else:
+                    return JsonResponse({"error": "This traceable unit is not available (already reserved or consumed)."}, status=status.HTTP_409_CONFLICT)
+
+                src.status = 'RESERVED'
+                src.reserved_by = actor_email
+                src.reserved_by_name = actor_name
+                src.reserved_for_stage = stage_key
+                src.reserved_at = timezone.now()
+                src.consumed_by_product_id = wip.id
+                src.save(update_fields=[
+                    'status', 'reserved_by', 'reserved_by_name',
+                    'reserved_for_stage', 'reserved_at', 'consumed_by_product_id',
+                ])
+
+                uid_val = str(src_imm.get('uid') or src.serial_number or '')
+                bom_list.append({
+                    "source_product_id": str(src.id),
+                    "product_id": str(src.id),
+                    "item_code": src.product_code,
+                    "component_name": src.product_name,
+                    "name": src.product_name,
+                    "source_stage_key": src.stage_key,
+                    "quantity": "1",
+                    "is_traceable": True,
+                    "uid": uid_val,
+                    "serial_number": src.serial_number,
+                })
+            else:
+                # Non-traceable batch lot: deduct requested quantity from available stock
+                if src.status != 'AVAILABLE' and not (
+                    src.status == 'RESERVED' and str(src.reserved_by or '').strip().lower() == actor_email and src.reserved_for_stage == stage_key
+                ):
+                    return JsonResponse({"error": "This batch lot is not available."}, status=status.HTTP_409_CONFLICT)
+
+                lot_avail = _parse_wip_qty(src_imm.get('quantity'), 0.0)
+                if lot_avail <= 1e-6:
+                    return JsonResponse({"error": "Selected batch lot has no remaining stock quantity."}, status=status.HTTP_409_CONFLICT)
+
+                req_add_raw = request.data.get('quantity')
+                if req_add_raw is None or str(req_add_raw).strip() == '':
+                    qty_to_add = min(remaining_req, lot_avail)
+                else:
+                    qty_to_add = _parse_wip_qty(req_add_raw, 0.0)
+
+                if qty_to_add <= 0:
+                    return JsonResponse({"error": "Quantity to add must be greater than 0."}, status=status.HTTP_400_BAD_REQUEST)
+                if qty_to_add > lot_avail + 1e-6:
+                    return JsonResponse(
+                        {"error": f"Requested quantity ({_fmt_wip_qty(qty_to_add)}) exceeds available stock in this lot ({_fmt_wip_qty(lot_avail)})."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if qty_to_add > remaining_req + 1e-6:
+                    return JsonResponse(
+                        {"error": f"Requested quantity ({_fmt_wip_qty(qty_to_add)}) exceeds remaining required BoM quantity ({_fmt_wip_qty(remaining_req)})."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                new_lot_qty = max(0.0, lot_avail - qty_to_add)
+                src_imm['quantity'] = _fmt_wip_qty(new_lot_qty)
+                src.immutable_fields = src_imm
+                if new_lot_qty <= 1e-6:
+                    src.status = 'CONSUMED'
+                    src.consumed_by_product_id = wip.id
+                    src.consumed_in_stage = stage_key
+                    src.consumed_at = timezone.now()
+                else:
+                    src.status = 'AVAILABLE'
+                    src.reserved_by = ''
+                    src.reserved_by_name = ''
+                    src.reserved_for_stage = ''
+                    src.reserved_at = None
+                src.save(update_fields=[
+                    'immutable_fields', 'status', 'reserved_by', 'reserved_by_name',
+                    'reserved_for_stage', 'reserved_at', 'consumed_by_product_id',
+                    'consumed_in_stage', 'consumed_at',
+                ])
+
+                existing_entry = next(
+                    (e for e in bom_list if str((e or {}).get('source_product_id') or '') == str(src.id)),
+                    None,
+                )
+                if existing_entry:
+                    merged_qty = _parse_wip_qty(existing_entry.get('quantity'), 0.0) + qty_to_add
+                    existing_entry['quantity'] = _fmt_wip_qty(merged_qty)
+                else:
+                    bom_list.append({
+                        "source_product_id": str(src.id),
+                        "product_id": str(src.id),
+                        "item_code": src.product_code,
+                        "component_name": src.product_name,
+                        "name": src.product_name,
+                        "source_stage_key": src.stage_key,
+                        "quantity": _fmt_wip_qty(qty_to_add),
+                        "is_traceable": False,
+                        "batch_lot": str(src_imm.get('batch_lot') or (src.parameter_values or {}).get('batch') or ''),
+                        "po_number": str(src_imm.get('po_number') or (src.parameter_values or {}).get('po_number') or ''),
+                    })
+
+            wip.bom_components = bom_list
+            wip.save(update_fields=['bom_components'])
+
+        return JsonResponse({
+            "success": True,
+            "wip_output": _serialize_wip_output(pu, stage_obj, wip),
+            "message": f"Added {src.product_name} to in-progress output.",
+        })
+
+    def delete(self, request, pu_id, stage_key, wip_id):
+        if not _user_can_work_in_stage(request, pu_id, stage_key):
+            return _workstation_forbidden_response(request, pu_id, stage_key)
+
+        pu = ProductionUnit.objects.filter(id=pu_id).first()
+        stage_obj = PipelineStage.objects.filter(production_unit=pu, stage_key=stage_key).first() if pu else None
+        if not pu or not stage_obj:
+            return JsonResponse({"error": "Work Center not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        src_id_raw = str(
+            request.query_params.get('source_product_id')
+            or (request.data.get('source_product_id') if isinstance(request.data, dict) else '')
+            or ''
+        ).strip()
+        if not src_id_raw:
+            return JsonResponse({"error": "source_product_id is required."}, status=status.HTTP_400_BAD_REQUEST)
+
+        actor_email, _ = _get_request_actor(request)
+
+        with transaction.atomic():
+            wip = StageFinishedProduct.objects.select_for_update().filter(
+                production_unit=pu, stage_key=stage_key, id=wip_id, status='IN_PROGRESS'
+            ).first()
+            if not wip:
+                return JsonResponse({"error": "In-progress output entry not found."}, status=status.HTTP_404_NOT_FOUND)
+            if str(wip.reserved_by or '').strip().lower() != actor_email:
+                return JsonResponse({"error": "You can only modify your own in-progress output entry."}, status=status.HTTP_403_FORBIDDEN)
+
+            bom_list = list(wip.bom_components) if isinstance(wip.bom_components, list) else []
+            removed = [e for e in bom_list if str((e or {}).get('source_product_id') or '') == src_id_raw]
+            if not removed:
+                return JsonResponse({"error": "Sub-component not found on this output."}, status=status.HTTP_404_NOT_FOUND)
+
+            for entry in removed:
+                _restore_wip_subcomponent_stock(pu, entry)
+
+            wip.bom_components = [e for e in bom_list if str((e or {}).get('source_product_id') or '') != src_id_raw]
+            wip.save(update_fields=['bom_components'])
+
+        return JsonResponse({
+            "success": True,
+            "wip_output": _serialize_wip_output(pu, stage_obj, wip),
+            "message": "Sub-component removed and returned to available stock.",
+        })
+
+
+class StageWipFinishView(APIView):
+    """POST /api/v1/auth/production-units/<pu_id>/stages/<stage_key>/wip-outputs/<wip_id>/finish
+
+    Finalizes an IN_PROGRESS output ONLY when all Input BoM sub-components & quantities are satisfied.
+    """
+
+    def post(self, request, pu_id, stage_key, wip_id):
+        if not _user_can_work_in_stage(request, pu_id, stage_key):
+            return _workstation_forbidden_response(request, pu_id, stage_key)
+
+        pu = ProductionUnit.objects.filter(id=pu_id).first()
+        stage_obj = PipelineStage.objects.filter(production_unit=pu, stage_key=stage_key).first() if pu else None
+        if not pu or not stage_obj:
+            return JsonResponse({"error": "Work Center not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        actor_email, actor_name = _get_request_actor(request)
+
+        with transaction.atomic():
+            wip = StageFinishedProduct.objects.select_for_update().filter(
+                production_unit=pu, stage_key=stage_key, id=wip_id, status='IN_PROGRESS'
+            ).first()
+            if not wip:
+                return JsonResponse({"error": "In-progress output entry not found."}, status=status.HTTP_404_NOT_FOUND)
+            if str(wip.reserved_by or '').strip().lower() != actor_email:
+                return JsonResponse({"error": "You can only finish your own in-progress output entry."}, status=status.HTTP_403_FORBIDDEN)
+
+            progress = _evaluate_wip_bom_progress(pu, stage_obj, wip)
+            if not progress['can_finish']:
+                missing_str = ", ".join(progress['missing_components'])
+                return JsonResponse(
+                    {
+                        "error": f"Cannot complete product until all required input BoM sub-components are added. Missing: {missing_str}",
+                        "missing_components": progress['missing_components'],
+                        "bom_requirements": progress['bom_requirements'],
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if 'parameter_values' in request.data and isinstance(request.data['parameter_values'], dict):
+                clean_params, param_err = _validate_stage_parameter_values(pu, stage_obj, request.data['parameter_values'])
+                if param_err:
+                    return JsonResponse({"error": param_err}, status=status.HTTP_400_BAD_REQUEST)
+                wip.parameter_values = clean_params
+            else:
+                _, param_err = _validate_stage_parameter_values(pu, stage_obj, wip.parameter_values or {})
+                if param_err:
+                    return JsonResponse(
+                        {"error": f"Cannot complete product before recording required stage data: {param_err}"},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+            now_ts = timezone.now()
+            # Transition all attached traceable sub-components from RESERVED -> CONSUMED
+            for entry in (wip.bom_components or []):
+                if not isinstance(entry, dict):
+                    continue
+                if not bool(entry.get('is_traceable', True)):
+                    continue
+                src_id = str(entry.get('source_product_id') or '').strip()
+                if not src_id:
+                    continue
+                try:
+                    src = StageFinishedProduct.objects.select_for_update().filter(
+                        production_unit=pu, id=uuid.UUID(src_id)
+                    ).first()
+                    if src:
+                        src.status = 'CONSUMED'
+                        src.consumed_by_product_id = wip.id
+                        src.consumed_in_stage = stage_key
+                        src.consumed_at = now_ts
+                        src.save(update_fields=['status', 'consumed_by_product_id', 'consumed_in_stage', 'consumed_at'])
+                except (ValueError, TypeError):
+                    pass
+
+            # Assign Unique ID (UID) right upon completion
+            imm = dict(wip.immutable_fields) if isinstance(wip.immutable_fields, dict) else {}
+            is_tr = bool(imm.get('is_traceable', True))
+            if is_tr:
+                req_prefix = str(
+                    request.data.get('uid_prefix')
+                    or imm.get('uid_prefix')
+                    or wip.product_code
+                ).strip()
+                uid_val, clean_prefix, _, _ = _generate_server_timestamp_uid(pu, stage_key, req_prefix, wip.product_code)
+                wip.serial_number = uid_val
+                imm['uid'] = uid_val
+                imm['uid_prefix'] = clean_prefix
+            else:
+                lot_sn, _, _, _ = _generate_server_timestamp_uid(pu, stage_key, f"LOT-{wip.product_code}", wip.product_code)
+                wip.serial_number = lot_sn
+                imm['uid'] = ''
+            imm.pop('wip_output', None)
+            wip.immutable_fields = imm
+
+            wip.status = 'AVAILABLE'
+            wip.reserved_by = ''
+            wip.reserved_by_name = ''
+            wip.reserved_for_stage = ''
+            wip.reserved_at = None
+            wip.created_at = now_ts
+            wip.save(update_fields=[
+                'serial_number', 'immutable_fields', 'status', 'parameter_values',
+                'reserved_by', 'reserved_by_name', 'reserved_for_stage', 'reserved_at', 'created_at',
+            ])
+            link_pdf_attachments_to_product(pu, wip, wip.immutable_fields, wip.parameter_values)
+
+            _log_audit(
+                actor_name,
+                'WIP_OUTPUT_COMPLETED',
+                'StageFinishedProduct',
+                wip.id,
+                production_unit_id=pu.id,
+                details={
+                    "stage_key": stage_key,
+                    "product_code": wip.product_code,
+                    "uid": imm.get('uid', ''),
+                    "serial_number": wip.serial_number,
+                    "subcomponents_count": len(wip.bom_components or []),
+                },
+            )
+
+        return JsonResponse({
+            "success": True,
+            "id": str(wip.id),
+            "product_code": wip.product_code,
+            "product_name": wip.product_name,
+            "uid": imm.get('uid', ''),
+            "serial_number": wip.serial_number,
+            "status": wip.status,
+            "message": (
+                f"Completed {wip.product_name} (UID: {imm['uid']}) and moved to Finished Components."
+                if imm.get('uid')
+                else f"Completed {wip.product_name} and moved to Finished Components."
+            ),
         })
 
 

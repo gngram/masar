@@ -2759,6 +2759,7 @@ function renderConsumedInputsBySource() {
                 <label class="flex items-center space-x-1 shrink-0 text-[10px] text-gray-600">
                   <span>Qty:</span>
                   <input type="number" min="0.01" step="any" value="${escapeHtml(chosen.quantity || 1)}"
+                         oninput="updateConsumedInputQty('${escSrc}', '${escCode}', this.value)"
                          onchange="updateConsumedInputQty('${escSrc}', '${escCode}', this.value)"
                          class="w-16 px-1.5 py-0.5 border border-emerald-300 rounded bg-white font-mono text-[11px] text-gray-800 focus:ring-1 focus:ring-emerald-500 focus:outline-none">
                   <span class="text-gray-400">${escapeHtml(comp.unit || 'pcs')}</span>

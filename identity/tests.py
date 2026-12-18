@@ -2279,6 +2279,210 @@ class TraceableServerTimestampUidTest(TestCase):
         self.assertEqual(bom_data['bom'][0]['uid'], uid1)
 
 
+class WipOutputStartWorkWorkflowTest(TestCase):
+    """Tests Start Work on an output-creating Work Center:
+    1. Starting work records stage parameters and creates an IN_PROGRESS entry in Processing (hidden from Finished).
+    2. Operator adds traced & untraced sub-components matching Input BoM quantities (deducting batch qty cleanly).
+    3. Finishing is strictly blocked (HTTP 400) until ALL Input BoM sub-components & quantities are added.
+    4. Removing a sub-component or cancelling WIP restores upstream stock quantities & AVAILABLE status.
+    5. Finishing once all sub-components are added releases the product to Finished Components and consumes traced units.
+    """
+
+    def setUp(self):
+        from identity.models import TrackingParameter
+        self.pu = ProductionUnit.objects.create(code='PU_WIP_TEST', name='WIP Start Work PU')
+        MasterBomComponent.objects.create(
+            production_unit=self.pu, component_id='SUB-TR', component_name='Traced Core', is_traceable=True
+        )
+        MasterBomComponent.objects.create(
+            production_unit=self.pu, component_id='SUB-NT', component_name='Fastener Bolt', is_traceable=False
+        )
+        MasterBomComponent.objects.create(
+            production_unit=self.pu, component_id='OUT-KIT', component_name='Assembled Kit', is_traceable=True
+        )
+        TrackingParameter.objects.create(
+            production_unit=self.pu,
+            param_key='build_notes',
+            name='Build Notes',
+            param_type='COMPONENT_PROPERTY',
+            data_type='TEXT',
+            is_required=True,
+        )
+
+        self.wc_in = PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='WC-IN', name='Upstream Store',
+            sequence_num=1, unit_category=WorkUnitCategory.WORK_CENTER, stage_role=StageRole.INTAKE,
+        )
+        self.wc_out = PipelineStage.objects.create(
+            production_unit=self.pu, stage_key='WC-OUT', name='Kit Assembly',
+            sequence_num=2, unit_category=WorkUnitCategory.WORK_CENTER, stage_role=StageRole.PACKAGE,
+            source_stages=['WC-IN'],
+            bom_inputs=[
+                {'source_stage_key': 'WC-IN', 'item_code': 'SUB-TR', 'name': 'Traced Core', 'quantity': 2, 'unit': 'PCS'},
+                {'source_stage_key': 'WC-IN', 'item_code': 'SUB-NT', 'name': 'Fastener Bolt', 'quantity': 10, 'unit': 'PCS'},
+            ],
+            output_items=[{'item_code': 'OUT-KIT', 'name': 'Assembled Kit', 'unit': 'PCS'}],
+            output_product_code='OUT-KIT',
+            output_product_name='Assembled Kit',
+            assigned_parameters=['build_notes'],
+        )
+
+        self.op = TenantUser.objects.create(email='wip.op@test.local', full_name='WIP Operator', is_active=True)
+        self.op.set_password('TestPass123!')
+        self.op.save()
+        UserRole.objects.create(user=self.op, production_unit=self.pu, role='Operator:WC-OUT')
+        self.tok = self.client.post(
+            '/api/v1/identity/login',
+            {'email': 'wip.op@test.local', 'password': 'TestPass123!'},
+            content_type='application/json',
+        ).json()['token']
+        self.hdr = {'HTTP_AUTHORIZATION': f'Bearer {self.tok}'}
+
+        # Seed 2 traced cores + 1 batch of 25 bolts at WC-IN
+        self.tr1 = StageFinishedProduct.objects.create(
+            production_unit=self.pu, stage_key='WC-IN', serial_number='SUB-TR-20261218-000001',
+            product_code='SUB-TR', product_name='Traced Core', status='AVAILABLE', inspection_status='OK',
+            immutable_fields={'is_traceable': True, 'uid': 'SUB-TR-20261218-000001', 'quantity': '1'},
+            created_by='Upstream Op',
+        )
+        self.tr2 = StageFinishedProduct.objects.create(
+            production_unit=self.pu, stage_key='WC-IN', serial_number='SUB-TR-20261218-000002',
+            product_code='SUB-TR', product_name='Traced Core', status='AVAILABLE', inspection_status='OK',
+            immutable_fields={'is_traceable': True, 'uid': 'SUB-TR-20261218-000002', 'quantity': '1'},
+            created_by='Upstream Op',
+        )
+        self.nt_lot = StageFinishedProduct.objects.create(
+            production_unit=self.pu, stage_key='WC-IN', serial_number='LOT-BOLT-01',
+            product_code='SUB-NT', product_name='Fastener Bolt', status='AVAILABLE', inspection_status='OK',
+            immutable_fields={'is_traceable': False, 'quantity': '25', 'batch_lot': 'B-BOLT-1'},
+            created_by='Upstream Op',
+        )
+
+    def test_start_work_add_subcomponents_and_strict_finish(self):
+        base = f'/api/v1/auth/production-units/{self.pu.id}/stages/WC-OUT'
+
+        # 1. Start Work creates a blank IN_PROGRESS entry with NO data filled and NO UID assigned
+        r_start = self.client.post(
+            f'{base}/wip-outputs',
+            {'product_code': 'OUT-KIT'},
+            content_type='application/json',
+            **self.hdr,
+        )
+        self.assertEqual(r_start.status_code, 201)
+        wip = r_start.json()['wip_output']
+        wip_id = wip['id']
+        self.assertEqual(wip['uid'], '')
+        self.assertEqual(wip['serial_number'], '')
+        self.assertEqual(wip['parameter_values'], {})
+        self.assertFalse(wip['bom_complete'])
+        self.assertFalse(wip['data_complete'])
+        self.assertFalse(wip['can_finish'])
+        self.assertEqual(wip['total_required_types'], 2)
+        self.assertEqual(wip['completed_types'], 0)
+
+        # Verify hidden from Finished Components list while IN_PROGRESS
+        fin_before = self.client.get(f'{base}/products', **self.hdr).json()['products']
+        self.assertEqual(len(fin_before), 0)
+
+        # 2. Trying to Mark Completed before adding sub-components -> blocked with 400
+        r_early = self.client.post(f'{base}/wip-outputs/{wip_id}/finish', {}, content_type='application/json', **self.hdr)
+        self.assertEqual(r_early.status_code, 400)
+        self.assertEqual(len(r_early.json()['missing_components']), 2)
+
+        # 3. Add 1st traced unit + 10 bolts from 25-lot (leaving 15 in lot) -> still missing 2nd traced unit
+        r_add_tr1 = self.client.post(
+            f'{base}/wip-outputs/{wip_id}/subcomponents',
+            {'source_product_id': str(self.tr1.id)},
+            content_type='application/json',
+            **self.hdr,
+        )
+        self.assertEqual(r_add_tr1.status_code, 200)
+        self.assertFalse(r_add_tr1.json()['wip_output']['bom_complete'])
+
+        r_add_nt = self.client.post(
+            f'{base}/wip-outputs/{wip_id}/subcomponents',
+            {'source_product_id': str(self.nt_lot.id), 'quantity': '10'},
+            content_type='application/json',
+            **self.hdr,
+        )
+        self.assertEqual(r_add_nt.status_code, 200)
+        self.assertEqual(r_add_nt.json()['wip_output']['completed_types'], 1)
+        self.nt_lot.refresh_from_db()
+        self.assertEqual(self.nt_lot.immutable_fields['quantity'], '15')
+        self.assertEqual(self.nt_lot.status, 'AVAILABLE')
+
+        # Remove bolts and verify lot quantity restores to 25, then re-add 10
+        r_rem_nt = self.client.delete(
+            f'{base}/wip-outputs/{wip_id}/subcomponents?source_product_id={self.nt_lot.id}',
+            **self.hdr,
+        )
+        self.assertEqual(r_rem_nt.status_code, 200)
+        self.nt_lot.refresh_from_db()
+        self.assertEqual(self.nt_lot.immutable_fields['quantity'], '25')
+
+        self.client.post(
+            f'{base}/wip-outputs/{wip_id}/subcomponents',
+            {'source_product_id': str(self.nt_lot.id), 'quantity': '10'},
+            content_type='application/json',
+            **self.hdr,
+        )
+
+        # 4. Add 2nd traced core -> bom_complete is True, but required data is NOT recorded yet so Mark Completed is blocked (400)
+        r_add_tr2 = self.client.post(
+            f'{base}/wip-outputs/{wip_id}/subcomponents',
+            {'source_product_id': str(self.tr2.id)},
+            content_type='application/json',
+            **self.hdr,
+        )
+        self.assertEqual(r_add_tr2.status_code, 200)
+        self.assertTrue(r_add_tr2.json()['wip_output']['bom_complete'])
+        self.assertFalse(r_add_tr2.json()['wip_output']['data_complete'])
+        self.assertFalse(r_add_tr2.json()['wip_output']['can_finish'])
+
+        r_no_data = self.client.post(f'{base}/wip-outputs/{wip_id}/finish', {}, content_type='application/json', **self.hdr)
+        self.assertEqual(r_no_data.status_code, 400)
+
+        # 5. Record Data via dedicated PUT endpoint (UID still not assigned until completed)
+        r_rec = self.client.put(
+            f'{base}/wip-outputs/{wip_id}',
+            {'parameter_values': {'build_notes': 'Shift 1'}, 'uid_prefix': 'KIT-A'},
+            content_type='application/json',
+            **self.hdr,
+        )
+        self.assertEqual(r_rec.status_code, 200)
+        rec_wip = r_rec.json()['wip_output']
+        self.assertEqual(rec_wip['uid'], '')
+        self.assertTrue(rec_wip['data_complete'])
+        self.assertTrue(rec_wip['can_finish'])
+
+        # 6. Mark Completed -> assigns unique server-time UID, consumes traced units, and moves to Finished Components
+        r_fin = self.client.post(f'{base}/wip-outputs/{wip_id}/finish', {}, content_type='application/json', **self.hdr)
+        self.assertEqual(r_fin.status_code, 200)
+        assigned_uid = r_fin.json()['uid']
+        self.assertTrue(assigned_uid.startswith('KIT-A-'))
+
+        fin_after = self.client.get(f'{base}/products', **self.hdr).json()['products']
+        self.assertEqual(len(fin_after), 1)
+        self.assertEqual(fin_after[0]['id'], wip_id)
+        self.assertEqual(fin_after[0]['uid'], assigned_uid)
+        self.assertEqual(fin_after[0]['status'], 'AVAILABLE')
+
+        self.tr1.refresh_from_db()
+        self.tr2.refresh_from_db()
+        self.assertEqual(self.tr1.status, 'CONSUMED')
+        self.assertEqual(self.tr2.status, 'CONSUMED')
+
+        # 7. Verify BoM Explorer returns the finished kit's stage data and all sub-components
+        bom_res = self.client.get(
+            f'/api/v1/auth/production-units/{self.pu.id}/products/{wip_id}/bom',
+            **self.hdr,
+        ).json()
+        self.assertEqual(len(bom_res['stage_history']), 1)
+        self.assertEqual(bom_res['stage_history'][0]['parameter_values']['build_notes'], 'Shift 1')
+        self.assertEqual(len(bom_res['sub_components']), 3)
+
+
+
 
 
 

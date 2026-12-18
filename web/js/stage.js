@@ -210,18 +210,20 @@ const StagePage = {
 
   loadStageData: async function() {
     try {
-      const [stagesResp, usersResp, prodsResp, procResp, paramsResp, availResp] = await Promise.all([
+      const [stagesResp, usersResp, prodsResp, procResp, paramsResp, availResp, wipResp] = await Promise.all([
         AuthAPI.listAssemblyStages(this.currentPU.id, "ALL"),
         AuthAPI.listPUUsers(this.currentPU.id).catch(() => ({ users: [] })),
         AuthAPI.listFinishedProducts(this.currentPU.id, this.currentStageKey).catch(() => ({ products: [] })),
         AuthAPI.listProcuredComponents(this.currentPU.id).catch(() => ({ components: [] })),
         AuthAPI.getStageParameters(this.currentPU.id, this.currentStageKey).catch(() => ({ parameters: [] })),
-        AuthAPI.getStageAvailableInputs(this.currentPU.id, this.currentStageKey).catch(() => null)
+        AuthAPI.getStageAvailableInputs(this.currentPU.id, this.currentStageKey).catch(() => null),
+        AuthAPI.listStageWipOutputs(this.currentPU.id, this.currentStageKey).catch(() => ({ wip_outputs: [] }))
       ]);
 
       this.stages = (stagesResp.stages || []).sort((a, b) => (a.sequence_num || 0) - (b.sequence_num || 0));
       this.users = usersResp.users || [];
       this.finishedProducts = prodsResp.products || [];
+      this.wipOutputs = Array.isArray(wipResp && wipResp.wip_outputs) ? wipResp.wip_outputs : [];
       this.canWorkFromBackend = (typeof prodsResp.can_work === 'boolean') ? prodsResp.can_work : undefined;
       this.isIncomingInspectionFromBackend = (typeof prodsResp.is_incoming_inspection === 'boolean') ? prodsResp.is_incoming_inspection : undefined;
       this.procuredComponents = procResp.components || [];
@@ -366,9 +368,17 @@ const StagePage = {
   _prefetchAvailableInputsForScanner: async function() {
     if (!this.currentPU || !this.currentStageKey) return;
     try {
-      const resp = (typeof AuthAPI !== 'undefined' && typeof AuthAPI.getStageAvailableInputs === 'function')
-        ? await AuthAPI.getStageAvailableInputs(this.currentPU.id, this.currentStageKey)
-        : await apiFetch(`/auth/production-units/${this.currentPU.id}/stages/${encodeURIComponent(this.currentStageKey)}/available-inputs`);
+      const [resp, wipResp] = await Promise.all([
+        (typeof AuthAPI !== 'undefined' && typeof AuthAPI.getStageAvailableInputs === 'function')
+          ? AuthAPI.getStageAvailableInputs(this.currentPU.id, this.currentStageKey)
+          : apiFetch(`/auth/production-units/${this.currentPU.id}/stages/${encodeURIComponent(this.currentStageKey)}/available-inputs`),
+        (typeof AuthAPI !== 'undefined' && typeof AuthAPI.listStageWipOutputs === 'function')
+          ? AuthAPI.listStageWipOutputs(this.currentPU.id, this.currentStageKey).catch(() => null)
+          : Promise.resolve(null)
+      ]);
+      if (wipResp && Array.isArray(wipResp.wip_outputs)) {
+        this.wipOutputs = wipResp.wip_outputs;
+      }
       if (resp && Array.isArray(resp.items)) {
         this.availableInputItems = resp.items;
         this.availableInputSource = resp.input_source || this.availableInputSource || 'BOM';
@@ -384,17 +394,43 @@ const StagePage = {
     }
   },
 
+  _getStageDefinedOutputs: function() {
+    const st = this.currentStage;
+    if (!st) return [];
+    if (Array.isArray(st.output_items) && st.output_items.length > 0) {
+      return st.output_items
+        .filter(o => o && (o.item_code || o.code || o.component_id))
+        .map(o => ({
+          item_code: o.item_code || o.code || o.component_id,
+          name: o.name || o.component_name || o.item_code || o.code,
+          unit: o.unit || 'PCS'
+        }));
+    }
+    if (st.output_product_code) {
+      return [{
+        item_code: st.output_product_code,
+        name: st.output_product_name || st.output_product_code,
+        unit: 'PCS'
+      }];
+    }
+    return [];
+  },
+
+  _stageHasOutput: function() {
+    return this._getStageDefinedOutputs().length > 0;
+  },
+
   getMyProcessingItems: function() {
     return (this.availableInputItems || []).filter(
-      it => it && it.source_type === 'PREVIOUS_STAGE' && Boolean(it.reserved_by_me)
+      it => it && it.source_type === 'PREVIOUS_STAGE' && Boolean(it.reserved_by_me) && !it.consumed_by_product_id
     );
   },
 
   _hasProcessingTab: function() {
     return Boolean(
       this.canWorkInCurrentStage()
-      && this.availableInputSource === 'PREVIOUS_STAGE'
       && !this.isFirstOperationalUnit
+      && (this.availableInputSource === 'PREVIOUS_STAGE' || this._stageHasOutput())
     );
   },
 
@@ -409,8 +445,8 @@ const StagePage = {
 
     if (addBtnIcon && addBtnLabel) {
       if (showProcessing) {
-        addBtnIcon.textContent = '🔒';
-        addBtnLabel.textContent = 'Reserve Components';
+        addBtnIcon.textContent = '▶';
+        addBtnLabel.textContent = 'Start Work';
       } else {
         addBtnIcon.textContent = '+';
         addBtnLabel.textContent = 'Add Product';
@@ -433,7 +469,7 @@ const StagePage = {
     if (btnProc) btnProc.classList.remove('hidden');
 
     if (!preserveTab && !this._stageTabUserSelected) {
-      const myCount = this.getMyProcessingItems().length;
+      const myCount = this.getMyProcessingItems().length + (this.wipOutputs || []).length;
       this.activeStageTab = myCount > 0 ? 'processing' : 'finished';
     }
 
@@ -551,9 +587,20 @@ const StagePage = {
   renderProcessingQueue: function() {
     const tbody = document.getElementById('stage-processing-tbody');
     const badgeEl = document.getElementById('tab-badge-stage-processing');
+    const workSelBtn = document.getElementById('btn-processing-work-selected');
+    const subEl = document.getElementById('processing-queue-subtitle');
     const myItems = this.getMyProcessingItems();
+    const myWips = Array.isArray(this.wipOutputs) ? this.wipOutputs : [];
+    const totalCount = myWips.length + myItems.length;
+    const hasOutput = this._stageHasOutput();
 
-    if (badgeEl) badgeEl.textContent = String(myItems.length);
+    if (badgeEl) badgeEl.textContent = String(totalCount);
+    if (workSelBtn) workSelBtn.classList.toggle('hidden', myItems.length === 0);
+    if (subEl) {
+      subEl.innerHTML = hasOutput
+        ? 'Active outputs started by you. Use <strong>Add Sub-Components</strong> and <strong>Record Data</strong>, then click <strong>Mark Completed</strong> to assign UID and move to Finished Components.'
+        : 'Components you started work on at this Work Center. Expand <strong>▸</strong> on traceable items to view UIDs, inspect <strong>Info</strong>, or mark a unit as <strong>Faulty</strong>.';
+    }
 
     // Keep only still-valid selections
     const validIds = new Set(myItems.map(it => it.id));
@@ -564,16 +611,19 @@ const StagePage = {
 
     if (!tbody) return;
 
-    if (myItems.length === 0) {
+    if (totalCount === 0) {
+      const emptyDesc = hasOutput
+        ? 'Click Start Work to create a new in-progress output entry, then add sub-components and record required data before marking completed.'
+        : 'Click Start Work to pick available components from the previous Work Center and start processing them here.';
       tbody.innerHTML = `
         <tr>
           <td colspan="5" class="py-12 text-center text-gray-500">
             <div class="text-2xl mb-1.5">⚙️</div>
-            <p class="font-bold text-xs text-gray-700">No components currently in your Processing queue.</p>
-            <p class="text-[11px] text-gray-500 mt-1">Reserve available components from the previous Work Center to start working on them here.</p>
+            <p class="font-bold text-xs text-gray-700">No active work in your Processing queue.</p>
+            <p class="text-[11px] text-gray-500 mt-1">${emptyDesc}</p>
             <button type="button" onclick="StagePage.openAddProductModal()"
                     class="mt-3 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold inline-flex items-center space-x-1.5 shadow-sm">
-              <span>🔒</span><span>Reserve Components</span>
+              <span>▶</span><span>Start Work</span>
             </button>
           </td>
         </tr>`;
@@ -581,9 +631,93 @@ const StagePage = {
     }
 
     if (!this.expandedProcessingGroups) this.expandedProcessingGroups = new Set();
-    const groups = this._groupProcessingItems(myItems);
-
     const rowsHtml = [];
+
+    // 1. Render WIP Output Entries (no UID assigned until marked completed)
+    myWips.forEach(wip => {
+      const isTr = wip.is_traceable !== false;
+      const typePill = isTr
+        ? `<span class="px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9px] font-bold">🔒 Traceable (UID on Complete)</span>`
+        : `<span class="px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[9px] font-bold">📦 Batch</span>`;
+      const reqTotal = Number(wip.total_required_types || 0);
+      const reqDone = Number(wip.completed_types || 0);
+      const bomComplete = Boolean(wip.bom_complete);
+      const dataComplete = Boolean(wip.data_complete);
+      const canFinish = Boolean(wip.can_finish);
+      const totalParams = Number(wip.total_params || 0);
+      const recParams = Number(wip.recorded_params_count || 0);
+
+      const blockers = [];
+      if (!bomComplete && wip.missing_components && wip.missing_components.length > 0) {
+        blockers.push(`Missing sub-components: ${wip.missing_components.join(', ')}`);
+      }
+      if (!dataComplete && wip.missing_required_params && wip.missing_required_params.length > 0) {
+        blockers.push(`Missing required data: ${wip.missing_required_params.join(', ')}`);
+      }
+      const completeTip = blockers.length > 0
+        ? `Cannot mark completed yet. ${blockers.join(' | ')}`
+        : 'All sub-components & required data verified — click to assign UID and move to Finished Components!';
+
+      const bomPill = reqTotal === 0
+        ? `<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">✅ No Sub-Components Required</span>`
+        : (bomComplete
+          ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-bold">✅ Sub-Components: ${reqDone}/${reqTotal}</span>`
+          : `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold">🧩 Sub-Components: ${reqDone}/${reqTotal}</span>`);
+
+      const dataPill = totalParams === 0
+        ? ''
+        : (dataComplete
+          ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-bold">✅ Data: ${recParams}/${totalParams}</span>`
+          : `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold">📝 Data: ${recParams}/${totalParams}</span>`);
+
+      rowsHtml.push(`
+        <tr class="bg-indigo-50/25 hover:bg-indigo-50/50 transition-colors border-b border-indigo-100">
+          <td class="py-3 px-3 text-center">
+            <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-indigo-100 text-indigo-700 text-xs font-bold" title="Output In Progress">⚙️</span>
+          </td>
+          <td class="py-3 px-3">
+            <div class="font-bold text-gray-900">${this._escapeHtml(wip.product_name || wip.product_code)}</div>
+            <div class="flex items-center space-x-1.5 mt-0.5 flex-wrap gap-y-1">
+              <span class="font-mono text-[10px] text-purple-700 bg-purple-50 px-1.5 py-0.2 rounded border border-purple-200 font-bold">${this._escapeHtml(wip.product_code || '')}</span>
+              ${typePill}
+            </div>
+          </td>
+          <td class="py-3 px-3">
+            <div class="flex flex-wrap items-center gap-1.5">
+              ${bomPill}
+              ${dataPill}
+            </div>
+          </td>
+          <td class="py-3 px-2 text-center font-extrabold text-emerald-700">
+            ${this._escapeHtml(wip.quantity || '1')}
+          </td>
+          <td class="py-3 px-3 text-right whitespace-nowrap space-x-1">
+            <button type="button" onclick="StagePage.openWipSubcomponentsModal('${wip.id}')"
+                    class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-xs font-bold transition-all inline-flex items-center space-x-1 shadow-xs"
+                    title="Add or inspect required input BoM sub-components">
+              <span>➕</span><span>Add Sub-Components</span>
+            </button>
+            <button type="button" onclick="StagePage.openRecordWipDataModal('${wip.id}')"
+                    class="px-2.5 py-1 ${dataComplete ? 'bg-slate-100 hover:bg-amber-50 text-slate-800 border-slate-300' : 'bg-amber-500 hover:bg-amber-600 text-white border-amber-500'} border rounded text-xs font-bold transition-all inline-flex items-center space-x-1 shadow-xs"
+                    title="Record required stage parameters">
+              <span>📝</span><span>Record Data</span>
+            </button>
+            <button type="button" onclick="StagePage.finishWipOutput('${wip.id}')" ${canFinish ? '' : 'disabled'}
+                    class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 disabled:text-gray-500 disabled:cursor-not-allowed text-white rounded text-xs font-bold transition-all inline-flex items-center space-x-1 shadow-xs"
+                    title="${this._escapeHtml(completeTip)}">
+              <span>✅</span><span>Mark Completed</span>
+            </button>
+            <button type="button" onclick="StagePage.cancelWipOutput('${wip.id}')"
+                    class="px-2 py-1 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 rounded text-xs font-semibold transition-all inline-flex items-center space-x-1"
+                    title="Cancel in-progress entry and return added sub-components to stock">
+              <span>✕</span><span>Cancel</span>
+            </button>
+          </td>
+        </tr>
+      `);
+    });
+
+    const groups = this._groupProcessingItems(myItems);
     groups.forEach(group => {
       const allBulk = group.items.every(it => it.is_traceable === false);
 
@@ -817,89 +951,353 @@ const StagePage = {
     await this.selectAddProductInput(idxToUse >= 0 ? idxToUse : 0, chosenItems);
   },
 
-  openBoMModal: async function(productId) {
+  bomExplorerWindows: [],
+  bomWindowCounter: 0,
+
+  openBoMModal: async function(productId, opts = {}) {
+    if (!this.currentPU || !productId) return;
+    const asNewWindow = Boolean(opts && opts.asNewWindow);
     try {
       const resp = await AuthAPI.getFinishedProductBoM(this.currentPU.id, productId);
-      const prod = (resp.product && typeof resp.product === 'object') ? resp.product : { product_name: resp.product || 'Component', product_code: '', serial_number: '' };
-      const bom = resp.bom || resp.bom_components || [];
+      const prod = (resp.product && typeof resp.product === 'object')
+        ? resp.product
+        : { product_name: resp.product || 'Component', product_code: '', serial_number: '' };
+      const stageHistory = Array.isArray(resp.stage_history) ? resp.stage_history : [];
+      const subComponents = Array.isArray(resp.sub_components)
+        ? resp.sub_components
+        : (Array.isArray(resp.bom) ? resp.bom : (resp.bom_components || []));
 
-      const modalTitle = document.getElementById('bom-modal-title');
-      const modalSerial = document.getElementById('bom-modal-serial');
-      const immContainer = document.getElementById('bom-modal-immutable-fields');
-      const compContainer = document.getElementById('bom-modal-components-list');
-
-      if (modalTitle) modalTitle.textContent = `${prod.product_name || 'Component'}${prod.product_code ? ` (${prod.product_code})` : ''}`;
-      if (modalSerial) modalSerial.textContent = `SERIAL: ${prod.serial_number || 'N/A'}${prod.stage_name ? ` • ${prod.stage_name}` : ''}`;
-
-      // Immutable Fields
-      if (immContainer) {
-        const imm = prod.immutable_fields || {};
-        const entries = Object.entries(imm).filter(([k, v]) => v !== '' && v !== null && v !== undefined && !k.startsWith('source_'));
-        if (entries.length === 0) {
-          immContainer.innerHTML = `<span class="col-span-2 text-gray-400 italic">No custom immutable attributes recorded.</span>`;
-        } else {
-          immContainer.innerHTML = entries.map(([k, v]) => `
-            <div class="p-2 bg-white rounded border border-gray-200">
-              <span class="text-gray-500 font-bold block text-[10px]">${this._escapeHtml(k.replace(/_/g, ' '))}:</span>
-              <span class="font-mono text-gray-900 font-bold text-xs">${this._formatDisplayParamValue(v)}</span>
-            </div>
-          `).join('');
-        }
+      if (!asNewWindow) {
+        this.bomExplorerWindows = [];
       }
+      this.bomWindowCounter = (this.bomWindowCounter || 0) + 1;
+      const winId = `bom-win-${this.bomWindowCounter}`;
+      this.bomExplorerWindows.push({
+        winId,
+        product: prod,
+        stageHistory,
+        subComponents,
+        expandedGroups: new Set()
+      });
+      this.renderBoMExplorerWindows();
+    } catch (err) {
+      showToast('Failed to load Component BoM Explorer: ' + err.message, 'error');
+    }
+  },
 
-      // Recursive Multi-Level BoM Component Tree
-      const renderBomNodes = (nodes, depth = 0) => {
-        return nodes.map((item, idx) => {
-          const children = Array.isArray(item.children) ? item.children : [];
-          const indentStyle = depth > 0 ? `margin-left: ${Math.min(depth, 4) * 18}px; border-left: 2px solid #c7d2fe;` : '';
-          const snVal = item.allocated_serial_number || item.serial_number || '';
-          const srcLabel = item.source_stage_name || item.source_stage_key || 'Master BoM';
-          const compName = item.component_name || item.name || item.item_code || 'Component';
-          const pdfList = Array.isArray(item.pdf_attachments) ? item.pdf_attachments : [];
-          const pdfRowHtml = pdfList.length > 0 ? `
-            <div class="mt-1.5 flex flex-wrap gap-1.5">
-              ${pdfList.map(att => this._formatDisplayParamValue(att.ref || `pdf:${att.id}:${att.filename}`)).join('')}
-            </div>` : '';
-          return `
-            <div style="${indentStyle}" class="${depth > 0 ? 'pl-3 bg-indigo-50/20' : 'bg-white'}">
-              <div class="p-3 hover:bg-slate-50 transition-colors flex items-center justify-between gap-2">
+  closeBoMExplorerWindow: function(winId) {
+    if (!winId) {
+      this.bomExplorerWindows = [];
+    } else {
+      this.bomExplorerWindows = (this.bomExplorerWindows || []).filter(w => w.winId !== winId);
+    }
+    this.renderBoMExplorerWindows();
+  },
+
+  toggleBoMSubGroupExpand: function(winId, groupKey) {
+    const win = (this.bomExplorerWindows || []).find(w => w.winId === winId);
+    if (!win) return;
+    if (win.expandedGroups.has(groupKey)) {
+      win.expandedGroups.delete(groupKey);
+    } else {
+      win.expandedGroups.add(groupKey);
+    }
+    this.renderBoMExplorerWindows();
+  },
+
+  _groupBoMSubComponents: function(items) {
+    const groups = [];
+    const byKey = new Map();
+    (items || []).forEach(it => {
+      const code = String(it.item_code || it.product_code || it.code || it.component_name || it.name || 'UNKNOWN').trim();
+      const name = String(it.component_name || it.name || code).trim();
+      const isTraceable = (it.is_traceable !== false);
+      const key = `${code.toUpperCase()}||${isTraceable ? 'T' : 'NT'}`;
+      if (!byKey.has(key)) {
+        const g = {
+          key,
+          item_code: code,
+          component_name: name,
+          is_traceable: isTraceable,
+          source_stage_name: it.source_stage_name || it.source_stage_key || 'Master BoM',
+          items: []
+        };
+        byKey.set(key, g);
+        groups.push(g);
+      }
+      byKey.get(key).items.push(it);
+    });
+    return groups;
+  },
+
+  renderBoMExplorerWindows: function() {
+    const root = document.getElementById('bom-explorer-windows-root');
+    if (!root) return;
+    const wins = this.bomExplorerWindows || [];
+    if (wins.length === 0) {
+      root.innerHTML = '';
+      return;
+    }
+
+    root.innerHTML = wins.map((win, winIdx) => {
+      const prod = win.product || {};
+      const isTraceable = (prod.is_traceable !== false);
+      const uidVal = isTraceable ? (prod.uid || prod.serial_number || '') : '';
+      const zIdx = 50 + (winIdx * 5);
+      const offsetX = Math.min(winIdx, 5) * 18;
+      const offsetY = Math.min(winIdx, 5) * 14;
+      const winEsc = this._escapeHtml(win.winId);
+
+      // 1. Stage-by-Stage Recorded Data (all data recorded at each stage till this point)
+      const stageHistoryHtml = (win.stageHistory && win.stageHistory.length > 0)
+        ? win.stageHistory.map((sh, sIdx) => {
+            const params = Array.isArray(sh.parameters) ? sh.parameters : [];
+            const dateTxt = sh.created_at ? new Date(sh.created_at).toLocaleString() : '—';
+            const isFaulty = String(sh.inspection_status || '').toUpperCase() === 'FAULTY' || String(sh.inspection_status || '').toUpperCase() === 'REJECTED';
+            const statusPill = isFaulty
+              ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">❌ FAULTY</span>`
+              : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">✅ OK</span>`;
+            const paramsGridHtml = params.length > 0
+              ? `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
+                  ${params.map(pr => `
+                    <div class="p-2 bg-slate-50 rounded-lg border border-slate-200/80">
+                      <span class="text-[10px] font-bold text-slate-500 uppercase tracking-wide block">${this._escapeHtml(pr.label || pr.key)}</span>
+                      <div class="text-xs font-bold text-slate-900 mt-0.5 break-words">
+                        ${this._formatDisplayParamValue(pr.value, pr.unit || '')}
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>`
+              : `<div class="text-[11px] text-gray-400 italic mt-1.5">No stage parameters recorded at this Work Center.</div>`;
+            return `
+              <div class="p-3.5 bg-white rounded-xl border border-slate-200 shadow-2xs">
+                <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                  <div class="flex items-center space-x-2">
+                    <span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-indigo-600 text-white font-mono font-bold text-[10px]">${sIdx + 1}</span>
+                    <span class="font-extrabold text-slate-900 text-xs">${this._escapeHtml(sh.stage_name || sh.stage_key)}</span>
+                    <span class="font-mono text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">${this._escapeHtml(sh.stage_key)}</span>
+                    ${statusPill}
+                  </div>
+                  <div class="text-[10px] text-slate-500">
+                    <span class="font-semibold text-slate-700">${this._escapeHtml(sh.created_by || 'Operator')}</span>
+                    <span class="mx-1">·</span>
+                    <span>${this._escapeHtml(dateTxt)}</span>
+                  </div>
+                </div>
+                ${sh.defect_reason ? `<div class="mt-2 px-2.5 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-800 font-semibold">Defect: ${this._escapeHtml(sh.defect_reason)}</div>` : ''}
+                ${paramsGridHtml}
+              </div>
+            `;
+          }).join('')
+        : `<div class="p-4 text-center text-gray-400 italic text-xs bg-slate-50 rounded-xl border border-slate-200">No stage parameters recorded yet.</div>`;
+
+      // 2. Sub-Components (Untraced -> Quantity only; Traced -> Expandable tree of UIDs; each with BoM Explorer button if applicable)
+      const groups = this._groupBoMSubComponents(win.subComponents);
+      let subCompsHtml = '';
+      if (groups.length === 0) {
+        subCompsHtml = `<div class="p-5 text-center text-gray-400 italic text-xs">No sub-components (raw / intake component).</div>`;
+      } else {
+        subCompsHtml = groups.map((group, gIdx) => {
+          const gEsc = this._escapeHtml(group.key);
+          // Untraced sub-component: show Component Name + Code + Quantity + BoM Explorer button (if applicable)
+          if (!group.is_traceable) {
+            const totalQty = group.items.reduce((acc, it) => {
+              const n = parseFloat(it.quantity);
+              return acc + (Number.isFinite(n) && n > 0 ? n : 1);
+            }, 0);
+            const qtyDisplay = Number.isInteger(totalQty) ? String(totalQty) : totalQty.toFixed(2);
+            const explorerItems = group.items.filter(it => it.has_bom_explorer && it.source_product_id);
+            let explorerBtnHtml = '';
+            if (explorerItems.length === 1) {
+              const sid = this._escapeHtml(explorerItems[0].source_product_id);
+              explorerBtnHtml = `
+                <button type="button" onclick="StagePage.openBoMModal('${sid}', { asNewWindow: true })"
+                        class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold transition-colors inline-flex items-center space-x-1 shadow-xs"
+                        title="Open BoM Explorer in a new window for ${this._escapeHtml(group.component_name)}">
+                  <span>🧬</span><span>BoM Explorer</span><span>↗</span>
+                </button>`;
+            } else if (explorerItems.length > 1) {
+              explorerBtnHtml = explorerItems.map((it, li) => `
+                <button type="button" onclick="StagePage.openBoMModal('${this._escapeHtml(it.source_product_id)}', { asNewWindow: true })"
+                        class="px-2 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[10px] font-bold transition-colors inline-flex items-center space-x-1 shadow-xs"
+                        title="Open BoM Explorer for Lot ${li + 1}">
+                  <span>🧬</span><span>BoM #${li + 1}</span><span>↗</span>
+                </button>`).join(' ');
+            }
+
+            return `
+              <div class="p-3 bg-white hover:bg-slate-50 transition-colors flex flex-wrap items-center justify-between gap-2">
                 <div class="flex items-center space-x-3 min-w-0">
-                  <div class="w-6 h-6 ${depth === 0 ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-purple-50 text-purple-700 border-purple-200'} font-mono font-bold text-[10px] flex items-center justify-center rounded border shrink-0">
-                    ${depth === 0 ? idx + 1 : '↳'}
+                  <div class="w-6 h-6 bg-amber-50 text-amber-800 border border-amber-200 font-mono font-bold text-[10px] flex items-center justify-center rounded shrink-0">
+                    ${gIdx + 1}
                   </div>
                   <div class="min-w-0">
-                    <span class="font-bold text-gray-900 text-xs block truncate">${this._escapeHtml(compName)}</span>
-                    <span class="font-mono text-gray-500 block text-[10px]">
-                      Code: ${this._escapeHtml(item.item_code || 'N/A')} • Source: ${this._escapeHtml(srcLabel)} • Qty: ${this._escapeHtml(item.quantity || '1')}
-                    </span>
-                    ${pdfRowHtml}
+                    <div class="flex items-center space-x-2 flex-wrap">
+                      <span class="font-bold text-gray-900 text-xs">${this._escapeHtml(group.component_name)}</span>
+                      <span class="font-mono text-[10px] text-indigo-700 bg-indigo-50 px-1.5 py-0.2 rounded border border-indigo-100 font-bold">${this._escapeHtml(group.item_code)}</span>
+                      <span class="px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[9px] font-bold">📦 Untraced</span>
+                    </div>
+                    <div class="text-[10px] text-gray-500 mt-0.5">
+                      From: <span class="font-semibold text-gray-700">${this._escapeHtml(group.source_stage_name)}</span>
+                    </div>
                   </div>
                 </div>
-                <div class="text-right shrink-0">
-                  <span class="text-[9px] text-gray-500 uppercase font-bold block">Allocated Serial</span>
-                  <span class="font-mono font-bold text-[11px] ${snVal ? 'text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200' : 'text-gray-400 italic'}">
-                    ${this._escapeHtml(snVal || 'Unserialized')}
+                <div class="flex items-center space-x-2 shrink-0">
+                  <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono font-extrabold text-xs">
+                    Qty: ${this._escapeHtml(qtyDisplay)}
                   </span>
+                  ${explorerBtnHtml}
                 </div>
               </div>
-              ${children.length > 0 ? `<div class="divide-y divide-indigo-100/60 border-t border-indigo-100/60">${renderBomNodes(children, depth + 1)}</div>` : ''}
-            </div>`;
-        }).join('');
-      };
+            `;
+          }
 
-      if (compContainer) {
-        if (bom.length === 0) {
-          compContainer.innerHTML = `<div class="p-4 text-center text-gray-400 italic text-xs">No sub-components attached to this product's BoM.</div>`;
-        } else {
-          compContainer.innerHTML = renderBomNodes(bom, 0);
-        }
+          // Traced sub-component: collapsible tree (▸ / ▾) expanding to individual UIDs + BoM Explorer button (if applicable)
+          const isExpanded = win.expandedGroups.has(group.key);
+          const unitsCount = group.items.length;
+          const childrenRowsHtml = isExpanded
+            ? `<div class="bg-slate-50/80 border-t border-indigo-100 divide-y divide-slate-200/70">
+                ${group.items.map((it, uIdx) => {
+                  const unitUid = it.uid || it.serial_number || 'N/A';
+                  const hasExp = Boolean(it.has_bom_explorer && it.source_product_id);
+                  return `
+                    <div class="py-2.5 px-3 pl-10 flex flex-wrap items-center justify-between gap-2 hover:bg-indigo-50/40 transition-colors">
+                      <div class="flex items-center space-x-2.5 border-l-2 border-indigo-300 pl-3 min-w-0">
+                        <span class="inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-full bg-indigo-100 text-indigo-800 font-mono font-bold text-[10px]">
+                          ${uIdx + 1}
+                        </span>
+                        <span class="font-mono font-extrabold text-indigo-900 bg-white px-2.5 py-0.5 rounded border border-indigo-200 text-[11px] shadow-2xs">
+                          🆔 ${this._escapeHtml(unitUid)}
+                        </span>
+                        <span class="text-[10px] text-slate-500">From: ${this._escapeHtml(it.source_stage_name || it.source_stage_key || 'Previous Unit')}</span>
+                      </div>
+                      <div class="shrink-0">
+                        ${hasExp ? `
+                          <button type="button" onclick="StagePage.openBoMModal('${this._escapeHtml(it.source_product_id)}', { asNewWindow: true })"
+                                  class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold transition-colors inline-flex items-center space-x-1 shadow-xs"
+                                  title="Open BoM Explorer in a new window for ${this._escapeHtml(unitUid)}">
+                            <span>🧬</span><span>BoM Explorer</span><span>↗</span>
+                          </button>
+                        ` : ''}
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>`
+            : '';
+
+          return `
+            <div class="bg-white">
+              <div class="p-3 hover:bg-indigo-50/30 transition-colors flex flex-wrap items-center justify-between gap-2 ${isExpanded ? 'bg-slate-50/60' : ''}">
+                <div class="flex items-center space-x-2.5 min-w-0">
+                  <button type="button" onclick="StagePage.toggleBoMSubGroupExpand('${winEsc}', '${gEsc}')"
+                          class="w-6 h-6 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 flex items-center justify-center font-extrabold text-xs shrink-0 transition-colors"
+                          title="${isExpanded ? 'Collapse traced units' : 'Expand to view individual traced UIDs'}">
+                    ${isExpanded ? '▾' : '▸'}
+                  </button>
+                  <div class="min-w-0 cursor-pointer" onclick="StagePage.toggleBoMSubGroupExpand('${winEsc}', '${gEsc}')">
+                    <div class="flex items-center space-x-2 flex-wrap">
+                      <span class="font-bold text-gray-900 text-xs">${this._escapeHtml(group.component_name)}</span>
+                      <span class="font-mono text-[10px] text-indigo-700 bg-indigo-50 px-1.5 py-0.2 rounded border border-indigo-100 font-bold">${this._escapeHtml(group.item_code)}</span>
+                      <span class="px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[9px] font-bold">🔒 Traced</span>
+                    </div>
+                    <div class="text-[10px] text-gray-500 mt-0.5">
+                      From: <span class="font-semibold text-gray-700">${this._escapeHtml(group.source_stage_name)}</span> · click ▸ for UIDs
+                    </div>
+                  </div>
+                </div>
+                <div class="flex items-center space-x-2 shrink-0">
+                  <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono font-extrabold text-xs">
+                    Qty: ${unitsCount}
+                  </span>
+                  <button type="button" onclick="StagePage.toggleBoMSubGroupExpand('${winEsc}', '${gEsc}')"
+                          class="px-2.5 py-1 bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 rounded-lg text-[11px] font-bold transition-colors inline-flex items-center space-x-1">
+                    <span>${isExpanded ? '▾' : '▸'}</span><span>Units (${unitsCount})</span>
+                  </button>
+                </div>
+              </div>
+              ${childrenRowsHtml}
+            </div>
+          `;
+        }).join('');
       }
 
-      const modal = document.getElementById('modal-interactive-bom');
-      if (modal) modal.classList.remove('hidden');
-    } catch (err) {
-      showToast('Failed to load Bill of Materials: ' + err.message, 'error');
-    }
+      return `
+        <div class="fixed inset-0 bg-black/45 backdrop-blur-[1px] flex items-center justify-center p-4" style="z-index: ${zIdx};">
+          <div class="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-indigo-200/80 max-h-[88vh] flex flex-col overflow-hidden"
+               style="transform: translate(${offsetX}px, ${offsetY}px);">
+            <!-- Window Header -->
+            <div class="px-6 py-4 bg-gradient-to-r from-[#0f1d3a] to-[#1a315e] text-white flex items-center justify-between gap-3 shrink-0">
+              <div class="flex items-center space-x-3 min-w-0">
+                <span class="text-xl shrink-0">🧬</span>
+                <div class="min-w-0">
+                  <div class="flex items-center space-x-2 flex-wrap">
+                    <h3 class="text-sm font-extrabold truncate">${this._escapeHtml(prod.product_name || 'Component')}</h3>
+                    ${prod.product_code ? `<span class="font-mono text-[10px] bg-white/15 text-sky-100 px-2 py-0.5 rounded font-bold">${this._escapeHtml(prod.product_code)}</span>` : ''}
+                    ${wins.length > 1 ? `<span class="text-[10px] font-bold bg-indigo-500/40 text-indigo-100 px-2 py-0.5 rounded border border-indigo-300/30">Window #${winIdx + 1}</span>` : ''}
+                  </div>
+                  <div class="flex items-center space-x-2 mt-1 text-[11px] text-sky-200 flex-wrap">
+                    ${isTraceable && uidVal
+                      ? `<span class="font-mono font-bold bg-emerald-500/20 text-emerald-200 px-2 py-0.5 rounded border border-emerald-400/30">🆔 ${this._escapeHtml(uidVal)}</span>`
+                      : `<span class="font-bold bg-amber-500/20 text-amber-200 px-2 py-0.5 rounded border border-amber-400/30">📦 Untraced Component</span>`}
+                    ${prod.stage_name ? `<span>• Current Work Center: <strong class="text-white">${this._escapeHtml(prod.stage_name)}</strong></span>` : ''}
+                  </div>
+                </div>
+              </div>
+              <button type="button" onclick="StagePage.closeBoMExplorerWindow('${winEsc}')"
+                      class="text-white/80 hover:text-white hover:bg-white/10 rounded-lg px-2 py-1 text-base font-bold transition-colors shrink-0"
+                      title="Close this BoM Explorer window">✕</button>
+            </div>
+
+            <!-- Window Body -->
+            <div class="overflow-y-auto p-6 space-y-5 flex-1 bg-slate-50/40">
+              <!-- Section 1: Stage-by-Stage Recorded Data -->
+              <div>
+                <div class="flex items-center justify-between mb-2.5">
+                  <h4 class="font-extrabold text-slate-800 uppercase text-[11px] tracking-wider flex items-center space-x-1.5">
+                    <span>📋</span>
+                    <span>Data Recorded Across Stages (${win.stageHistory.length})</span>
+                  </h4>
+                  <span class="text-[10px] text-slate-500">All stage parameters recorded up to current Work Center</span>
+                </div>
+                <div class="space-y-2.5">
+                  ${stageHistoryHtml}
+                </div>
+              </div>
+
+              <!-- Section 2: Sub-Components BoM -->
+              <div class="border border-gray-200 rounded-xl overflow-hidden bg-white shadow-2xs">
+                <div class="bg-slate-100/90 px-4 py-2.5 border-b border-gray-200 flex items-center justify-between">
+                  <span class="font-extrabold text-slate-800 uppercase text-[11px] tracking-wider">
+                    🧩 Component BoM — Sub-Components (${groups.length})
+                  </span>
+                  <span class="text-[10px] text-slate-500">Untraced shown as Qty · Traced expandable as UID tree</span>
+                </div>
+                <div class="divide-y divide-gray-100">
+                  ${subCompsHtml}
+                </div>
+              </div>
+            </div>
+
+            <!-- Window Footer -->
+            <div class="px-6 py-3 bg-white border-t border-gray-200 flex items-center justify-between shrink-0">
+              <div>
+                ${wins.length > 1 ? `
+                  <button type="button" onclick="StagePage.closeBoMExplorerWindow()"
+                          class="px-3 py-1.5 text-xs font-semibold text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors">
+                    Close All (${wins.length})
+                  </button>
+                ` : ''}
+              </div>
+              <button type="button" onclick="StagePage.closeBoMExplorerWindow('${winEsc}')"
+                      class="px-5 py-2 bg-gray-800 hover:bg-gray-900 text-white rounded-lg text-xs font-bold shadow-sm">
+                Close Window
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
   },
 
   openComponentTraceabilityModal: async function(productIdOrSerial) {
@@ -1118,7 +1516,6 @@ const StagePage = {
     this._compInfoHistory = [];
     const modals = [
       'modal-edit-stage',
-      'modal-interactive-bom',
       'modal-add-stage-product',
       'modal-add-stage-field',
       'modal-receive-intake',
@@ -1134,17 +1531,57 @@ const StagePage = {
       'modal-input-component-info',
       'modal-replace-input',
       'modal-discard-input-faulty',
-      'modal-resolve-faulty'
+      'modal-resolve-faulty',
+      'modal-pick-start-output',
+      'modal-record-wip-data',
+      'modal-wip-add-subcomponents'
     ];
     modals.forEach(id => {
       const el = document.getElementById(id);
       if (el) el.classList.add('hidden');
     });
+    this.closeBoMExplorerWindow();
+    if (typeof MasarBarcodeTools !== 'undefined' && typeof MasarBarcodeTools.stopCameraScanner === 'function') {
+      MasarBarcodeTools.stopCameraScanner();
+    }
   },
 
   filterByInspection: function(status) {
     this.currentInspectionFilter = status;
     this.renderProductsRegistry();
+  },
+
+  toggleFinishedGroupExpand: function(groupKey) {
+    if (!this.expandedFinishedGroups) this.expandedFinishedGroups = new Set();
+    if (this.expandedFinishedGroups.has(groupKey)) {
+      this.expandedFinishedGroups.delete(groupKey);
+    } else {
+      this.expandedFinishedGroups.add(groupKey);
+    }
+    this.renderProductsRegistry();
+  },
+
+  _groupFinishedProducts: function(products) {
+    const groups = [];
+    const byKey = new Map();
+    (products || []).forEach(p => {
+      const code = String(p.product_code || p.product_name || 'UNKNOWN').trim();
+      const isTraceable = (p.is_traceable !== false);
+      const key = `${code.toUpperCase()}||${isTraceable ? 'T' : 'NT'}`;
+      if (!byKey.has(key)) {
+        const g = {
+          key,
+          product_code: code,
+          product_name: p.product_name || code,
+          is_traceable: isTraceable,
+          items: []
+        };
+        byKey.set(key, g);
+        groups.push(g);
+      }
+      byKey.get(key).items.push(p);
+    });
+    return groups;
   },
 
   renderProductsRegistry: function() {
@@ -1340,17 +1777,16 @@ const StagePage = {
     const standardKeys = ['quantity', 'storage location', 'storage', 'manufacturer', 'manufacture'];
     const dynamicFields = customFields.filter(f => !standardKeys.includes(f.toLowerCase().trim()));
 
-    // Dynamic thead
+    // Dynamic thead (no UID/Serial column — components listed by name; traceable items expand to show UIDs)
     thead.innerHTML = `
       <tr>
-        <th class="py-2.5 px-3">UID / Serial</th>
-        <th class="py-2.5 px-3">Product Name & Code</th>
+        <th class="py-2.5 px-3">Component Name &amp; Code</th>
         <th class="py-2.5 px-3 text-center">Status</th>
         <th class="py-2.5 px-3">Notes / Defect</th>
         <th class="py-2.5 px-2 text-center">Quantity</th>
         <th class="py-2.5 px-3">Storage Location</th>
         <th class="py-2.5 px-3">Manufacturer / Vendor</th>
-        ${dynamicFields.map(f => `<th class="py-2.5 px-3">${f}</th>`).join('')}
+        ${dynamicFields.map(f => `<th class="py-2.5 px-3">${this._escapeHtml(f)}</th>`).join('')}
         <th class="py-2.5 px-3 text-center">Parameters</th>
         <th class="py-2.5 px-3">Registered By / Date</th>
         <th class="py-2.5 px-3 text-right">Actions</th>
@@ -1359,7 +1795,7 @@ const StagePage = {
 
     // Dynamic tbody
     if (displayProducts.length === 0) {
-      const colSpan = 10 + dynamicFields.length;
+      const colSpan = 9 + dynamicFields.length;
       let emptyMsg = 'No products registered in this stage yet.';
       if (stageKey === 'RECEIVE') {
         emptyMsg = 'No material received yet. Click "📥 Receive Material" above to log vendor parts.';
@@ -1387,7 +1823,9 @@ const StagePage = {
       return;
     }
 
-    tbody.innerHTML = displayProducts.map(p => {
+    if (!this.expandedFinishedGroups) this.expandedFinishedGroups = new Set();
+
+    const buildProductDetailCells = (p) => {
       const imm = p.immutable_fields || {};
       const qty = imm['Quantity'] || imm['quantity'] || '1';
       const storage = imm['Storage Location'] || imm['storage'] || imm['Storage'] || '—';
@@ -1428,94 +1866,192 @@ const StagePage = {
         return `<td class="py-2.5 px-3 font-medium text-gray-700">${rendered}</td>`;
       }).join('');
 
-      return `
-        <tr class="hover:bg-slate-50 transition-colors ${isFaulty ? 'bg-rose-50/20' : (isPending ? 'bg-amber-50/20' : '')}">
+      const rowTint = isFaulty ? 'bg-rose-50/20' : (isPending ? 'bg-amber-50/20' : '');
+      const cellsHtml = `
+        <td class="py-2.5 px-3 text-center">${statusBadge}</td>
+        <td class="py-2.5 px-3 max-w-xs">${defectNote}</td>
+        <td class="py-2.5 px-2 text-center font-bold text-emerald-700 bg-emerald-50/30 rounded">${this._escapeHtml(qty)}</td>
+        <td class="py-2.5 px-3 text-gray-700 font-medium">
+          <span class="inline-flex items-center space-x-1"><span>📍</span><span>${this._escapeHtml(storage)}</span></span>
+        </td>
+        <td class="py-2.5 px-3 text-gray-700 font-medium">
+          <span class="inline-flex items-center space-x-1"><span>🏭</span><span>${this._escapeHtml(manufacturer)}</span></span>
+        </td>
+        ${dynamicCells}
+        <td class="py-2.5 px-3 text-center">
+          <button onclick="StagePage.openParametersLedgerModal('${p.id}')"
+                  class="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition-all inline-flex items-center space-x-1"
+                  title="View Carried-Forward Parameters Ledger">
+            <span>📊</span><span>${recordedParamsCount} Params</span>
+          </button>
+        </td>
+        <td class="py-2.5 px-3 text-gray-700 text-xs">
+          <div class="inline-flex items-center space-x-1.5 font-bold text-gray-800">
+            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
+            <span class="truncate max-w-[140px]" title="${this._escapeHtml(createdBy)}">${this._escapeHtml(createdBy)}</span>
+          </div>
+          <div class="text-[10px] text-gray-400 mt-0.5">${dateStr}</div>
+        </td>
+        <td class="py-2.5 px-3 text-right space-x-1 whitespace-nowrap">
+          ${canWork && (stageKey === 'VERIFY' || stageKey === 'VERIFY_STORE' || stageKey === 'INSPECT' || isPending) ? `
+            <button onclick="StagePage.openInspectActionModal('${p.id}')"
+                    class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold transition-all inline-flex items-center space-x-1 shadow-sm"
+                    title="Perform Quality Inspection & Categorize Traceability">
+              <span>🔍</span><span>Inspect</span>
+            </button>
+          ` : ''}
+          ${canWork ? `
+            <button onclick="StagePage.openEditProductPropertiesModal('${p.id}')"
+                    class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded text-xs font-bold transition-all inline-flex items-center space-x-1"
+                    title="Edit mutable properties">
+              <span>✏️</span><span>Edit</span>
+            </button>
+          ` : ''}
+          ${canWork && isFaulty ? `
+            <button type="button" onclick="StagePage.openResolveFaultyModal('${p.id}')"
+                    class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold transition-all inline-flex items-center space-x-1 shadow-sm"
+                    title="Fix this faulty component or keep it as faulty">
+              <span>🔧</span><span>Fix</span>
+            </button>
+          ` : ''}
+          ${canWork && isIncomingInspection && isFaulty ? `
+            <button type="button" onclick="StagePage.openDropFaultyModal('${p.id}', 'stage')"
+                    class="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded text-xs font-bold transition-all inline-flex items-center space-x-1 shadow-sm"
+                    title="Drop / scrap this faulty component">
+              <span>🗑️</span><span>Drop</span>
+            </button>
+          ` : ''}
+          <button onclick="StagePage.openBoMModal('${p.id}')"
+                  class="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded text-xs font-bold transition-all inline-flex items-center space-x-1"
+                  title="View full component Bill of Materials">
+            <span>🧬</span><span>BoM${bomCount > 0 ? ` (${bomCount})` : ''}</span>
+          </button>
+        </td>
+      `;
+      return { rowTint, cellsHtml };
+    };
+
+    const groups = this._groupFinishedProducts(displayProducts);
+    const rowsHtml = [];
+
+    groups.forEach(group => {
+      // Non-traceable components: flat row(s) listed by component name only (no UID/Serial, no tree)
+      if (!group.is_traceable) {
+        group.items.forEach(p => {
+          const { rowTint, cellsHtml } = buildProductDetailCells(p);
+          rowsHtml.push(`
+            <tr class="hover:bg-slate-50 transition-colors ${rowTint}">
+              <td class="py-2.5 px-3">
+                <button type="button" onclick="StagePage.openComponentTraceabilityModal('${p.id}')"
+                        class="font-bold text-gray-900 hover:text-indigo-700 text-left transition-colors cursor-pointer"
+                        title="Click to view component traceability lifecycle">
+                  ${this._escapeHtml(p.product_name || p.product_code)}
+                </button>
+                <div class="flex items-center space-x-1.5 mt-0.5">
+                  <span class="font-mono text-[10px] text-indigo-700 bg-indigo-50 px-1.5 py-0.2 rounded border border-indigo-100 font-bold">${this._escapeHtml(p.product_code || '')}</span>
+                  <span class="px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[9px] font-bold">📦 Batch</span>
+                </div>
+              </td>
+              ${cellsHtml}
+            </tr>
+          `);
+        });
+        return;
+      }
+
+      // Traceable component group: listed by component name with expandable tree (▸ / ▾) revealing individual UIDs/serials
+      const escKey = this._escapeHtml(group.key);
+      const isExpanded = this.expandedFinishedGroups.has(group.key);
+      const totalUnits = group.items.length;
+      const faultyUnits = group.items.filter(p => this.isProductFaulty(p)).length;
+      const okUnits = totalUnits - faultyUnits;
+
+      const groupStatusBadge = faultyUnits === 0
+        ? `<span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">✅ ${okUnits} AVAILABLE</span>`
+        : (okUnits === 0
+          ? `<span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">❌ ${faultyUnits} FAULTY</span>`
+          : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 mr-1">✅ ${okUnits}</span><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">❌ ${faultyUnits}</span>`);
+
+      const groupNote = faultyUnits > 0
+        ? `<span class="text-rose-700 font-bold text-xs">${faultyUnits} faulty unit(s) — expand ▸ to inspect</span>`
+        : `<span class="text-gray-400 italic text-[11px]">Conforming</span>`;
+
+      const latestItem = group.items[0];
+      const latestDate = latestItem && latestItem.created_at ? new Date(latestItem.created_at).toLocaleDateString() : '--';
+      const latestBy = (latestItem && latestItem.created_by) || 'Admin';
+      const blankDynamicCells = dynamicFields.map(() => `<td class="py-2.5 px-3 text-gray-400">—</td>`).join('');
+
+      rowsHtml.push(`
+        <tr class="hover:bg-indigo-50/30 transition-colors ${isExpanded ? 'bg-slate-50/70' : 'bg-white'}">
           <td class="py-2.5 px-3">
-            <div class="flex flex-col space-y-0.5">
-              <button type="button" onclick="StagePage.openComponentTraceabilityModal('${p.id}')"
-                      class="font-mono font-extrabold text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100/90 px-2 py-0.5 rounded border border-indigo-100 text-[11px] transition-colors cursor-pointer text-left w-fit"
-                      title="Click to view full component traceability lifecycle">
-                🆔 ${this._escapeHtml(p.uid || p.serial_number)}
+            <div class="flex items-center space-x-2.5">
+              <button type="button" onclick="StagePage.toggleFinishedGroupExpand('${escKey}')"
+                      class="w-6 h-6 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 flex items-center justify-center font-extrabold text-xs shrink-0 transition-colors"
+                      title="${isExpanded ? 'Collapse UIDs' : 'Expand to view individual UIDs / Serial Numbers'}">
+                ${isExpanded ? '▾' : '▸'}
               </button>
-              ${p.uid && p.serial_number && p.uid !== p.serial_number ? `<span class="font-mono text-[10px] text-gray-500 pl-1">SN: ${this._escapeHtml(p.serial_number)}</span>` : ''}
+              <div class="min-w-0 cursor-pointer" onclick="StagePage.toggleFinishedGroupExpand('${escKey}')">
+                <div class="font-bold text-gray-900">${this._escapeHtml(group.product_name)}</div>
+                <div class="flex items-center space-x-1.5 mt-0.5">
+                  <span class="font-mono text-[10px] text-indigo-700 bg-indigo-50 px-1.5 py-0.2 rounded border border-indigo-100 font-bold">${this._escapeHtml(group.product_code)}</span>
+                  <span class="text-[10px] text-gray-500">click ▸ for UIDs</span>
+                </div>
+              </div>
             </div>
           </td>
-          <td class="py-2.5 px-3">
-            <div class="font-bold text-gray-900">${p.product_name}</div>
-            <div class="font-mono text-[10px] text-gray-500">${p.product_code}</div>
-          </td>
-          <td class="py-2.5 px-3 text-center">
-            ${statusBadge}
-          </td>
-          <td class="py-2.5 px-3 max-w-xs">
-            ${defectNote}
-          </td>
-          <td class="py-2.5 px-2 text-center font-bold text-emerald-700 bg-emerald-50/30 rounded">
-            ${qty}
-          </td>
-          <td class="py-2.5 px-3 text-gray-700 font-medium">
-            <span class="inline-flex items-center space-x-1">
-              <span>📍</span><span>${storage}</span>
-            </span>
-          </td>
-          <td class="py-2.5 px-3 text-gray-700 font-medium">
-            <span class="inline-flex items-center space-x-1">
-              <span>🏭</span><span>${manufacturer}</span>
-            </span>
-          </td>
-          ${dynamicCells}
-          <td class="py-2.5 px-3 text-center">
-            <button onclick="StagePage.openParametersLedgerModal('${p.id}')"
-                    class="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition-all inline-flex items-center space-x-1"
-                    title="View Carried-Forward Parameters Ledger">
-              <span>📊</span><span>${recordedParamsCount} Params</span>
-            </button>
-          </td>
+          <td class="py-2.5 px-3 text-center">${groupStatusBadge}</td>
+          <td class="py-2.5 px-3 max-w-xs">${groupNote}</td>
+          <td class="py-2.5 px-2 text-center font-extrabold text-emerald-700 bg-emerald-50/30 rounded">${totalUnits}</td>
+          <td class="py-2.5 px-3 text-gray-400">—</td>
+          <td class="py-2.5 px-3 text-gray-400">—</td>
+          ${blankDynamicCells}
+          <td class="py-2.5 px-3 text-center text-[10px] text-gray-400 italic">Expand ▸</td>
           <td class="py-2.5 px-3 text-gray-700 text-xs">
             <div class="inline-flex items-center space-x-1.5 font-bold text-gray-800">
               <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-              <span class="truncate max-w-[140px]" title="${createdBy}">${createdBy}</span>
+              <span class="truncate max-w-[140px]" title="${this._escapeHtml(latestBy)}">${this._escapeHtml(latestBy)}</span>
             </div>
-            <div class="text-[10px] text-gray-400 mt-0.5">${dateStr}</div>
+            <div class="text-[10px] text-gray-400 mt-0.5">${latestDate}</div>
           </td>
-          <td class="py-2.5 px-3 text-right space-x-1 whitespace-nowrap">
-            ${canWork && (stageKey === 'VERIFY' || stageKey === 'VERIFY_STORE' || stageKey === 'INSPECT' || isPending) ? `
-              <button onclick="StagePage.openInspectActionModal('${p.id}')"
-                      class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold transition-all inline-flex items-center space-x-1 shadow-sm"
-                      title="Perform Quality Inspection & Categorize Traceability">
-                <span>🔍</span><span>Inspect</span>
-              </button>
-            ` : ''}
-            ${canWork ? `
-              <button onclick="StagePage.openEditProductPropertiesModal('${p.id}')"
-                      class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded text-xs font-bold transition-all inline-flex items-center space-x-1"
-                      title="Edit mutable properties">
-                <span>✏️</span><span>Edit</span>
-              </button>
-            ` : ''}
-            ${canWork && isFaulty ? `
-              <button type="button" onclick="StagePage.openResolveFaultyModal('${p.id}')"
-                      class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold transition-all inline-flex items-center space-x-1 shadow-sm"
-                      title="Fix this faulty component or keep it as faulty">
-                <span>🔧</span><span>Fix</span>
-              </button>
-            ` : ''}
-            ${canWork && isIncomingInspection && isFaulty ? `
-              <button type="button" onclick="StagePage.openDropFaultyModal('${p.id}', 'stage')"
-                      class="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded text-xs font-bold transition-all inline-flex items-center space-x-1 shadow-sm"
-                      title="Drop / scrap this faulty component">
-                <span>🗑️</span><span>Drop</span>
-              </button>
-            ` : ''}
-            <button onclick="StagePage.openBoMModal('${p.id}')"
-                    class="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded text-xs font-bold transition-all inline-flex items-center space-x-1"
-                    title="View full component Bill of Materials">
-              <span>🧬</span><span>BoM${bomCount > 0 ? ` (${bomCount})` : ''}</span>
+          <td class="py-2.5 px-3 text-right whitespace-nowrap">
+            <button type="button" onclick="StagePage.toggleFinishedGroupExpand('${escKey}')"
+                    class="px-2.5 py-1 bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 rounded text-xs font-bold transition-all inline-flex items-center space-x-1"
+                    title="Expand to view individual traceable UIDs">
+              <span>${isExpanded ? '▾' : '▸'}</span><span>Units (${totalUnits})</span>
             </button>
           </td>
         </tr>
-      `;
-    }).join('');
+      `);
+
+      if (isExpanded) {
+        group.items.forEach((p, idx) => {
+          const { rowTint, cellsHtml } = buildProductDetailCells(p);
+          const itemUid = p.uid || p.serial_number || 'N/A';
+          rowsHtml.push(`
+            <tr class="bg-slate-50/80 hover:bg-indigo-50/40 transition-colors border-t border-slate-200/70 ${rowTint}">
+              <td class="py-2.5 px-3 pl-10">
+                <div class="flex items-center space-x-2 border-l-2 border-indigo-300 pl-3">
+                  <span class="inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-full bg-indigo-100 text-indigo-800 font-mono font-bold text-[10px]">
+                    ${idx + 1}
+                  </span>
+                  <div class="flex flex-col space-y-0.5">
+                    <button type="button" onclick="StagePage.openComponentTraceabilityModal('${p.id}')"
+                            class="font-mono font-extrabold text-indigo-800 bg-white hover:bg-indigo-50 px-2.5 py-0.5 rounded border border-indigo-200 text-[11px] transition-colors cursor-pointer text-left w-fit shadow-2xs"
+                            title="Click to view full component traceability lifecycle">
+                      🆔 ${this._escapeHtml(itemUid)}
+                    </button>
+                    ${p.uid && p.serial_number && p.uid !== p.serial_number ? `<span class="font-mono text-[10px] text-gray-500 pl-1">SN: ${this._escapeHtml(p.serial_number)}</span>` : ''}
+                  </div>
+                </div>
+              </td>
+              ${cellsHtml}
+            </tr>
+          `);
+        });
+      }
+    });
+
+    tbody.innerHTML = rowsHtml.join('');
   },
 
   // ==========================================
@@ -2170,6 +2706,11 @@ const StagePage = {
       showToast('Read-only access: you are not assigned to work in this unit.', 'error');
       return;
     }
+    // On downstream Work Centers with defined output(s), Start Work immediately creates a blank WIP entry
+    if (!this.isFirstOperationalUnit && this._stageHasOutput()) {
+      await this.startWorkOnStageOutput();
+      return;
+    }
     const nameEl = document.getElementById('modal-product-stage-name');
     if (nameEl && this.currentStage) nameEl.textContent = this.currentStage.name;
 
@@ -2371,10 +2912,11 @@ const StagePage = {
     listEl.innerHTML = filtered.map(item => {
       const origIdx = allItems.indexOf(item);
       const isPrev = item.source_type === 'PREVIOUS_STAGE';
-      const itemUid = item.uid || item.serial_number || '';
-      const snBadge = itemUid
+      const isItemTraceable = (item.is_traceable !== false);
+      const itemUid = isItemTraceable ? (item.uid || item.serial_number || '') : '';
+      const snBadge = isItemTraceable && itemUid
         ? `<span class="px-1.5 py-0.5 rounded font-mono bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px]">UID: ${this._escapeHtml(itemUid)}</span>`
-        : '';
+        : (!isItemTraceable ? `<span class="px-1.5 py-0.5 rounded font-bold bg-amber-50 text-amber-800 border border-amber-200 text-[10px]">📦 Batch</span>` : '');
 
       if (!isPrev) {
         // First operational unit: Master BoM 1-click selection
@@ -4318,6 +4860,13 @@ const StagePage = {
     if (scannerCard) {
       if (widgets.tag_scanner && widgets.tag_scanner.enabled === true) {
         scannerCard.classList.remove('hidden');
+        const isPhone = typeof MasarBarcodeTools !== 'undefined' && MasarBarcodeTools.isMobileOrPhoneDevice();
+        const modeBadge = document.getElementById('widget-scanner-mode-badge');
+        const focusIcon = document.getElementById('btn-focus-scanner-icon');
+        const focusLabel = document.getElementById('btn-focus-scanner-label');
+        if (modeBadge) modeBadge.textContent = isPhone ? 'Phone Camera' : 'USB / Camera';
+        if (focusIcon) focusIcon.textContent = isPhone ? '📷' : '🎯';
+        if (focusLabel) focusLabel.textContent = isPhone ? 'Focus Scanner (Camera)' : 'Focus Scanner';
       } else {
         scannerCard.classList.add('hidden');
       }
@@ -4495,6 +5044,114 @@ const StagePage = {
     showToast(`Generated tag "${tag}" queued for new product — select an input component to apply.`, 'success');
   },
 
+  focusOrScanTag: async function() {
+    const isPhone = typeof MasarBarcodeTools !== 'undefined' && MasarBarcodeTools.isMobileOrPhoneDevice();
+    if (isPhone && MasarBarcodeTools.supportsCameraApi()) {
+      const started = await this.openCameraScannerForWidget();
+      if (started) return;
+    }
+    const input = document.getElementById('widget-scanner-input');
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  },
+
+  openCameraScannerForWidget: async function() {
+    if (typeof MasarBarcodeTools === 'undefined') return false;
+    return await MasarBarcodeTools.startCameraScanner((decoded) => {
+      const input = document.getElementById('widget-scanner-input');
+      if (input) input.value = decoded;
+      this.handleScannerInput(decoded);
+    }, { title: 'Scan Component QR / Barcode' });
+  },
+
+  scanSubcomponentForActiveWip: async function() {
+    if (!this.activeSubcompWipId || typeof MasarBarcodeTools === 'undefined') return;
+    const wipId = this.activeSubcompWipId;
+    await MasarBarcodeTools.startCameraScanner(async (decoded) => {
+      const q = String(decoded || '').trim().toLowerCase();
+      if (!q) return;
+      await this._prefetchAvailableInputsForScanner();
+      const wip = (this.wipOutputs || []).find(w => w.id === wipId);
+      if (!wip) return;
+
+      const avail = (this.availableInputItems || []).filter(
+        it => it && it.source_type === 'PREVIOUS_STAGE' && (it.status === 'AVAILABLE' || it.reserved_by_me)
+      );
+      const match = avail.find(it =>
+        (it.uid && String(it.uid).toLowerCase() === q) ||
+        (it.serial_number && String(it.serial_number).toLowerCase() === q) ||
+        (it.internal_component_id && String(it.internal_component_id).toLowerCase() === q) ||
+        (it.item_code && String(it.item_code).toLowerCase() === q) ||
+        (it.id && String(it.id).toLowerCase() === q)
+      );
+      if (!match) {
+        showToast(`Scanned "${decoded}" — no matching available upstream sub-component found.`, 'error');
+        return;
+      }
+
+      const req = (wip.bom_requirements || []).find(r =>
+        String(r.item_code || '').toUpperCase() === String(match.item_code || '').toUpperCase() &&
+        (!r.source_stage_key || r.source_stage_key === match.stage_key)
+      );
+      if (!req) {
+        showToast(`Scanned "${match.name}" (${match.item_code}) is not in this stage's Input BoM.`, 'error');
+        return;
+      }
+      if (req.is_complete) {
+        showToast(`Required quantity for "${req.name}" is already complete (${req.added_qty}/${req.required_qty}).`, 'info');
+        return;
+      }
+
+      try {
+        const payload = { source_product_id: match.id };
+        if (match.is_traceable === false) {
+          const lotAvail = parseFloat(match.quantity) || 0;
+          const addQty = Math.min(req.remaining_qty_num || 1, lotAvail > 0 ? lotAvail : (req.remaining_qty_num || 1));
+          payload.quantity = String(addQty);
+        }
+        await AuthAPI.addStageWipSubcomponent(this.currentPU.id, this.currentStageKey, wipId, payload);
+        await this._prefetchAvailableInputsForScanner();
+        this.renderWipSubcomponentsModal();
+        showToast(`Scanned & added: ${match.name} (${match.item_code})`, 'success');
+      } catch (err) {
+        showToast(err.message || 'Could not add scanned sub-component.', 'error');
+      }
+    }, { title: 'Scan Sub-Component QR / Barcode' });
+  },
+
+  quickAddScannedSubcomponent: async function(sourceProductId) {
+    const myWips = Array.isArray(this.wipOutputs) ? this.wipOutputs : [];
+    if (myWips.length === 0) {
+      showToast('No active in-progress output found. Click Start Work first.', 'error');
+      return;
+    }
+    const wip = myWips[0];
+    const match = (this.availableInputItems || []).find(it => it.id === sourceProductId);
+    if (!match) {
+      showToast('Scanned component is no longer available.', 'error');
+      return;
+    }
+    const req = (wip.bom_requirements || []).find(r =>
+      String(r.item_code || '').toUpperCase() === String(match.item_code || '').toUpperCase() &&
+      (!r.source_stage_key || r.source_stage_key === match.stage_key)
+    );
+    const payload = { source_product_id: match.id };
+    if (match.is_traceable === false && req) {
+      const lotAvail = parseFloat(match.quantity) || 0;
+      const addQty = Math.min(req.remaining_qty_num || 1, lotAvail > 0 ? lotAvail : (req.remaining_qty_num || 1));
+      payload.quantity = String(addQty);
+    }
+    try {
+      await AuthAPI.addStageWipSubcomponent(this.currentPU.id, this.currentStageKey, wip.id, payload);
+      await this.refreshStageWorkspace();
+      showToast(`Added ${match.name} to ${wip.product_name}!`, 'success');
+    } catch (err) {
+      showToast(err.message || 'Failed to add scanned sub-component.', 'error');
+    }
+  },
+
   handleScannerInput: function(val) {
     const inputStr = (val || '').trim();
     const resultEl = document.getElementById('widget-scanner-result');
@@ -4502,7 +5159,7 @@ const StagePage = {
 
     if (!inputStr) {
       resultEl.className = 'mt-2 text-[11px] p-2 rounded-lg border bg-slate-50 text-gray-500';
-      resultEl.innerHTML = 'Ready for scanner input. Scan component barcode or enter serial number.';
+      resultEl.innerHTML = 'Ready for scanner input. Scan component barcode or enter UID / code.';
       return;
     }
 
@@ -4511,6 +5168,7 @@ const StagePage = {
     // 1. Check live upstream source_stages inputs (availableInputItems)
     const availInputs = Array.isArray(this.availableInputItems) ? this.availableInputItems : [];
     const matchedUpstream = availInputs.find(it =>
+      (it.uid && String(it.uid).toLowerCase() === lowerVal) ||
       (it.serial_number && String(it.serial_number).toLowerCase() === lowerVal) ||
       (it.internal_component_id && String(it.internal_component_id).toLowerCase() === lowerVal) ||
       (it.item_code && String(it.item_code).toLowerCase() === lowerVal) ||
@@ -4521,9 +5179,24 @@ const StagePage = {
       const srcLabel = matchedUpstream.source_type === 'PREVIOUS_STAGE'
         ? `From ${matchedUpstream.stage_name || matchedUpstream.stage_key}`
         : 'Master BoM Component';
-      const snText = matchedUpstream.serial_number ? `SN: ${matchedUpstream.serial_number} | ` : '';
+      const isTr = matchedUpstream.is_traceable !== false;
+      const uidText = isTr && (matchedUpstream.uid || matchedUpstream.serial_number)
+        ? `UID: ${matchedUpstream.uid || matchedUpstream.serial_number} | `
+        : '';
       const qtyText = matchedUpstream.quantity ? `Qty: ${matchedUpstream.quantity}` : '';
       const statusText = matchedUpstream.status ? `Status: ${matchedUpstream.status}` : 'Ready';
+
+      const myWips = Array.isArray(this.wipOutputs) ? this.wipOutputs : [];
+      const canAddToWip = matchedUpstream.source_type === 'PREVIOUS_STAGE' && myWips.length > 0 && matchedUpstream.id;
+      const canReserve = matchedUpstream.source_type === 'PREVIOUS_STAGE' && !this._stageHasOutput() && matchedUpstream.status === 'AVAILABLE' && matchedUpstream.id;
+      const actionsHtml = matchedUpstream.source_type === 'PREVIOUS_STAGE' && matchedUpstream.id
+        ? `<div class="mt-2 flex flex-wrap gap-1.5">
+            ${canAddToWip ? `<button type="button" onclick="StagePage.quickAddScannedSubcomponent('${this._escapeHtml(matchedUpstream.id)}')" class="px-2 py-0.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-[10px] font-bold">➕ Add to Active Output</button>` : ''}
+            ${canReserve ? `<button type="button" onclick="StagePage.reserveInputComponent('${this._escapeHtml(matchedUpstream.id)}')" class="px-2 py-0.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-[10px] font-bold">▶ Start Work</button>` : ''}
+            <button type="button" onclick="StagePage.openInputComponentInfoModal('${this._escapeHtml(matchedUpstream.id)}')" class="px-2 py-0.5 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded text-[10px] font-bold">ℹ️ Info</button>
+          </div>`
+        : '';
+
       resultEl.className = 'mt-2 text-[11px] p-2.5 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-900';
       resultEl.innerHTML = `
         <div class="flex items-center space-x-1.5 font-bold mb-0.5">
@@ -4531,38 +5204,41 @@ const StagePage = {
         </div>
         <div>
           <strong>${this._escapeHtml(matchedUpstream.name || matchedUpstream.item_code)}</strong> (${this._escapeHtml(matchedUpstream.item_code || 'N/A')})
-          <span class="block text-[10px] text-emerald-700 mt-0.5">${this._escapeHtml(srcLabel)} | ${this._escapeHtml(snText)}${this._escapeHtml(statusText)}${qtyText ? ' | ' + this._escapeHtml(qtyText) : ''}</span>
+          <span class="block text-[10px] text-emerald-700 mt-0.5">${this._escapeHtml(srcLabel)} | ${this._escapeHtml(uidText)}${this._escapeHtml(statusText)}${qtyText ? ' | ' + this._escapeHtml(qtyText) : ''}</span>
         </div>
+        ${actionsHtml}
       `;
+      const labelVal = (isTr && (matchedUpstream.uid || matchedUpstream.serial_number)) || matchedUpstream.item_code || inputStr;
       const printCode = document.getElementById('widget-print-preview-code');
       if (printCode) printCode.textContent = matchedUpstream.item_code || 'INPUT-ITEM';
       const printSn = document.getElementById('widget-print-preview-sn');
-      if (printSn) printSn.textContent = matchedUpstream.serial_number || inputStr;
-      this.renderLiveQrSvg(matchedUpstream.serial_number || inputStr);
+      if (printSn) printSn.textContent = labelVal;
+      this.renderLiveQrSvg(labelVal);
       return;
     }
 
     // 2. Check BoM inputs configured on current stage
     const bomInputs = (this.currentStage && Array.isArray(this.currentStage.bom_inputs)) ? this.currentStage.bom_inputs : [];
-    const matchedBom = bomInputs.find(b => 
-      (b.component_id && b.component_id.toLowerCase() === lowerVal) ||
-      (b.part_number && b.part_number.toLowerCase() === lowerVal) ||
-      (b.name && b.name.toLowerCase().includes(lowerVal))
-    );
+    const matchedBom = bomInputs.find(b => {
+      const code = (b.item_code || b.component_id || b.part_number || '').toLowerCase();
+      return (code && code === lowerVal) || (b.name && b.name.toLowerCase().includes(lowerVal));
+    });
 
     if (matchedBom) {
+      const bCode = matchedBom.item_code || matchedBom.component_id || matchedBom.part_number || 'N/A';
+      const bQty = matchedBom.quantity || matchedBom.quantity_required || 1;
       resultEl.className = 'mt-2 text-[11px] p-2.5 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-900';
       resultEl.innerHTML = `
         <div class="flex items-center space-x-1.5 font-bold mb-0.5">
-          <span>✅</span><span>BoM Component Verified:</span>
+          <span>✅</span><span>Input BoM Component Verified:</span>
         </div>
         <div>
-          <strong>${this._escapeHtml(matchedBom.name)}</strong> (${this._escapeHtml(matchedBom.component_id || matchedBom.part_number || 'N/A')})
-          <span class="block text-[10px] text-emerald-700 mt-0.5">Required Quantity: ${this._escapeHtml(matchedBom.quantity_required || 1)} | Unit: ${matchedBom.is_subassembly ? 'Yes' : 'No'}</span>
+          <strong>${this._escapeHtml(matchedBom.name || bCode)}</strong> (${this._escapeHtml(bCode)})
+          <span class="block text-[10px] text-emerald-700 mt-0.5">Required Qty: ${this._escapeHtml(bQty)}${matchedBom.source_stage_key ? ' | Source: ' + this._escapeHtml(matchedBom.source_stage_key) : ''}</span>
         </div>
       `;
       const printCode = document.getElementById('widget-print-preview-code');
-      if (printCode) printCode.textContent = matchedBom.component_id || matchedBom.part_number || 'BOM-ITEM';
+      if (printCode) printCode.textContent = bCode;
       const printSn = document.getElementById('widget-print-preview-sn');
       if (printSn) printSn.textContent = inputStr;
       this.renderLiveQrSvg(inputStr);
@@ -4571,34 +5247,40 @@ const StagePage = {
 
     // 3. Check finished products in current stage
     const prods = this.finishedProducts || [];
-    const matchedProd = prods.find(p => 
+    const matchedProd = prods.find(p =>
+      (p.uid && String(p.uid).toLowerCase() === lowerVal) ||
       (p.serial_number && p.serial_number.toLowerCase() === lowerVal) ||
       (p.product_code && p.product_code.toLowerCase() === lowerVal) ||
       (p.id && String(p.id) === lowerVal)
     );
 
     if (matchedProd) {
+      const prodLabel = (matchedProd.is_traceable !== false && (matchedProd.uid || matchedProd.serial_number)) || matchedProd.product_code;
       resultEl.className = 'mt-2 text-[11px] p-2.5 rounded-lg border border-indigo-300 bg-indigo-50 text-indigo-900';
       resultEl.innerHTML = `
         <div class="flex items-center space-x-1.5 font-bold mb-0.5">
-          <span>📦</span><span>Stage Product Match:</span>
+          <span>📦</span><span>Finished Component Match:</span>
         </div>
         <div>
           <strong>${this._escapeHtml(matchedProd.product_name)}</strong> (${this._escapeHtml(matchedProd.product_code)})
-          <span class="block text-[10px] text-indigo-700 mt-0.5">SN: ${this._escapeHtml(matchedProd.serial_number)} | Status: ${this._escapeHtml(matchedProd.status || 'AVAILABLE')}</span>
+          <span class="block text-[10px] text-indigo-700 mt-0.5">${matchedProd.is_traceable !== false ? `UID: ${this._escapeHtml(matchedProd.uid || matchedProd.serial_number)} | ` : ''}Status: ${this._escapeHtml(matchedProd.status || 'AVAILABLE')}</span>
+        </div>
+        <div class="mt-2 flex flex-wrap gap-1.5">
+          <button type="button" onclick="StagePage.openBoMModal('${this._escapeHtml(matchedProd.id)}')" class="px-2 py-0.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-[10px] font-bold">🧬 BoM Explorer</button>
+          <button type="button" onclick="StagePage.openComponentTraceabilityModal('${this._escapeHtml(matchedProd.id)}')" class="px-2 py-0.5 bg-white hover:bg-indigo-100 text-indigo-800 border border-indigo-300 rounded text-[10px] font-bold">ℹ️ Traceability</button>
         </div>
       `;
       const printCode = document.getElementById('widget-print-preview-code');
       if (printCode) printCode.textContent = matchedProd.product_code;
       const printSn = document.getElementById('widget-print-preview-sn');
-      if (printSn) printSn.textContent = matchedProd.serial_number;
-      this.renderLiveQrSvg(matchedProd.serial_number);
+      if (printSn) printSn.textContent = prodLabel;
+      this.renderLiveQrSvg(prodLabel);
       return;
     }
 
     // 4. Check procured inventory components
     const procured = this.procuredComponents || [];
-    const matchedProc = procured.find(c => 
+    const matchedProc = procured.find(c =>
       (c.lot_number && c.lot_number.toLowerCase() === lowerVal) ||
       (c.item_code && c.item_code.toLowerCase() === lowerVal) ||
       (c.item_name && c.item_name.toLowerCase().includes(lowerVal))
@@ -4624,7 +5306,7 @@ const StagePage = {
       <div class="flex items-center space-x-1 font-semibold">
         <span>⚠️</span><span>Scanned: "<strong>${this._escapeHtml(inputStr)}</strong>"</span>
       </div>
-      <span class="block text-[10px] text-amber-800 mt-0.5">No direct BoM or Inventory match. Tag can be assigned as a new product serial.</span>
+      <span class="block text-[10px] text-amber-800 mt-0.5">No direct BoM or stock match found at this Work Center.</span>
     `;
     this.renderLiveQrSvg(inputStr);
   },
@@ -4639,87 +5321,26 @@ const StagePage = {
   },
 
   renderLiveQrSvg: function(text) {
-    const container = document.getElementById('widget-print-qr-svg');
-    if (!container) return;
-
+    const qrContainer = document.getElementById('widget-print-qr-svg');
+    const barContainer = document.getElementById('widget-print-barcode-svg');
     const data = String(text || 'MASAR');
-    let hash = 0;
-    for (let i = 0; i < data.length; i++) {
-      hash = ((hash << 5) - hash) + data.charCodeAt(i);
-      hash |= 0;
+    if (typeof MasarBarcodeTools !== 'undefined') {
+      if (qrContainer) qrContainer.innerHTML = MasarBarcodeTools.generateQrSvg(data);
+      if (barContainer) barContainer.innerHTML = MasarBarcodeTools.generateCode128Svg(data, 28);
     }
-
-    const size = 21;
-    const matrix = Array.from({ length: size }, () => Array(size).fill(false));
-
-    // Finder patterns helper (7x7 at ox, oy)
-    const drawFinder = (ox, oy) => {
-      for (let r = 0; r < 7; r++) {
-        for (let c = 0; c < 7; c++) {
-          const isBorder = (r === 0 || r === 6 || c === 0 || c === 6);
-          const isCenter = (r >= 2 && r <= 4 && c >= 2 && c <= 4);
-          matrix[oy + r][ox + c] = (isBorder || isCenter);
-        }
-      }
-    };
-
-    drawFinder(0, 0);
-    drawFinder(size - 7, 0);
-    drawFinder(0, size - 7);
-
-    // Timing patterns
-    for (let i = 8; i < size - 8; i++) {
-      matrix[6][i] = (i % 2 === 0);
-      matrix[i][6] = (i % 2 === 0);
-    }
-
-    // Function to check if (r, c) is inside finder pattern areas
-    const inFinderArea = (r, c) => {
-      if (r <= 7 && c <= 7) return true;
-      if (r <= 7 && c >= size - 8) return true;
-      if (r >= size - 8 && c <= 7) return true;
-      return false;
-    };
-
-    let h = Math.abs(hash) || 12345;
-    for (let r = 0; r < size; r++) {
-      for (let c = 0; c < size; c++) {
-        if (inFinderArea(r, c) || (r === 6) || (c === 6)) {
-          continue;
-        }
-        const bit = ((h ^ (r * 33 + c * 47)) * 1103515245 + 12345) & 0x7FFFFFFF;
-        matrix[r][c] = (bit % 100) < 48;
-      }
-    }
-
-    let rects = '';
-    for (let r = 0; r < size; r++) {
-      for (let c = 0; c < size; c++) {
-        if (matrix[r][c]) {
-          rects += `<rect x="${c}" y="${r}" width="1.02" height="1.02" fill="#0f172a" />`;
-        }
-      }
-    }
-
-    container.innerHTML = `
-      <svg viewBox="0 0 ${size} ${size}" class="w-full h-full" shape-rendering="crispEdges">
-        <rect width="${size}" height="${size}" fill="#ffffff" />
-        ${rects}
-      </svg>
-    `;
   },
 
   printTagSticker: function() {
     const codeEl = document.getElementById('widget-print-preview-code');
     const snEl = document.getElementById('widget-print-preview-sn');
     const dateEl = document.getElementById('widget-print-preview-date');
-    const qrContainer = document.getElementById('widget-print-qr-svg');
 
     const code = codeEl ? codeEl.textContent.trim() : 'PROD';
     const sn = snEl ? snEl.textContent.trim() : 'SN-0000';
     const dateStr = dateEl ? dateEl.textContent.trim() : new Date().toISOString().slice(0, 10);
     const stageName = this.currentStage ? this.currentStage.name : 'Manufacturing Unit';
-    const qrSvg = qrContainer ? qrContainer.innerHTML : '';
+    const qrSvg = typeof MasarBarcodeTools !== 'undefined' ? MasarBarcodeTools.generateQrSvg(sn) : '';
+    const barSvg = typeof MasarBarcodeTools !== 'undefined' ? MasarBarcodeTools.generateCode128Svg(sn, 26) : '';
 
     const printWin = window.open('', '_blank', 'width=480,height=320');
     if (printWin) {
@@ -4728,101 +5349,43 @@ const StagePage = {
         <html>
         <head>
           <meta charset="utf-8">
-          <title>Sticker Tag - ${sn}</title>
+          <title>Sticker Tag - ${this._escapeHtml(sn)}</title>
           <style>
-            @page {
-              size: 50mm 30mm;
-              margin: 0;
-            }
+            @page { size: 50mm 30mm; margin: 0; }
             body {
-              margin: 0;
-              padding: 2mm;
+              margin: 0; padding: 1.5mm;
               font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-              background: #fff;
-              color: #000;
-              -webkit-print-color-adjust: exact;
-              print-color-adjust: exact;
+              background: #fff; color: #000;
+              -webkit-print-color-adjust: exact; print-color-adjust: exact;
             }
             .label-card {
-              width: 46mm;
-              height: 26mm;
-              box-sizing: border-box;
-              border: 1px solid #111;
-              border-radius: 2mm;
-              padding: 1.5mm;
-              display: flex;
-              align-items: center;
-              justify-content: space-between;
-              overflow: hidden;
+              width: 47mm; height: 27mm; box-sizing: border-box;
+              border: 0.5pt solid #111; border-radius: 1.5mm; padding: 1.2mm;
+              display: flex; flex-direction: column; justify-content: space-between; overflow: hidden;
             }
-            .qr-col {
-              width: 19mm;
-              height: 19mm;
-              flex-shrink: 0;
-              display: flex;
-              align-items: center;
-              justify-content: center;
-            }
-            .qr-col svg {
-              width: 100%;
-              height: 100%;
-            }
-            .meta-col {
-              flex: 1;
-              min-width: 0;
-              margin-left: 2mm;
-              display: flex;
-              flex-direction: column;
-              justify-content: center;
-              line-height: 1.15;
-            }
-            .item-code {
-              font-size: 8pt;
-              font-weight: 900;
-              white-space: nowrap;
-              overflow: hidden;
-              text-overflow: ellipsis;
-            }
-            .serial-no {
-              font-size: 7pt;
-              font-weight: 700;
-              word-break: break-all;
-              margin-top: 0.5mm;
-            }
-            .unit-info {
-              font-size: 5.5pt;
-              color: #444;
-              margin-top: 0.5mm;
-              white-space: nowrap;
-              overflow: hidden;
-              text-overflow: ellipsis;
-            }
-            .qa-badge {
-              display: inline-block;
-              background: #000;
-              color: #fff;
-              font-size: 5.5pt;
-              font-weight: 900;
-              padding: 0.5mm 1.5mm;
-              border-radius: 0.5mm;
-              margin-top: 1mm;
-              align-self: flex-start;
-              letter-spacing: 0.5px;
-            }
+            .top-row { display: flex; align-items: center; justify-content: space-between; gap: 1.5mm; }
+            .qr-col { width: 16mm; height: 16mm; flex-shrink: 0; }
+            .qr-col svg { width: 100%; height: 100%; }
+            .meta-col { flex: 1; min-width: 0; line-height: 1.15; }
+            .item-code { font-size: 7.5pt; font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+            .serial-no { font-size: 6.5pt; font-weight: 700; word-break: break-all; margin-top: 0.4mm; }
+            .unit-info { font-size: 5pt; color: #333; margin-top: 0.4mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+            .barcode-row { width: 100%; height: 6.5mm; margin-top: 0.8mm; }
+            .barcode-row svg { width: 100%; height: 100%; }
           </style>
         </head>
         <body onload="window.focus(); window.print(); window.close();">
           <div class="label-card">
-            <div class="qr-col">
-              ${qrSvg}
+            <div class="top-row">
+              <div class="qr-col">${qrSvg}</div>
+              <div class="meta-col">
+                <div class="item-code">${this._escapeHtml(code)}</div>
+                <div class="serial-no">${this._escapeHtml(sn)}</div>
+                <div class="unit-info">${this._escapeHtml(stageName)}</div>
+                <div class="unit-info">${this._escapeHtml(dateStr)}</div>
+              </div>
             </div>
-            <div class="meta-col">
-              <div class="item-code">${code}</div>
-              <div class="serial-no">${sn}</div>
-              <div class="unit-info">${stageName}</div>
-              <div class="unit-info">${dateStr}</div>
-              <div class="qa-badge">QA PASSED</div>
-            </div>
+            <div class="barcode-row">${barSvg}</div>
           </div>
         </body>
         </html>
@@ -4837,15 +5400,506 @@ const StagePage = {
   quickPrintLastProduct: function() {
     if (this.finishedProducts && this.finishedProducts.length > 0) {
       const last = this.finishedProducts[0];
+      const labelVal = (last.is_traceable !== false && (last.uid || last.serial_number)) || last.product_code;
       const printCode = document.getElementById('widget-print-preview-code');
       const printSn = document.getElementById('widget-print-preview-sn');
       if (printCode) printCode.textContent = last.product_code;
-      if (printSn) printSn.textContent = last.serial_number;
-      this.renderLiveQrSvg(last.serial_number);
+      if (printSn) printSn.textContent = labelVal;
+      this.renderLiveQrSvg(labelVal);
       this.printTagSticker();
     } else {
       showToast('No finished products recorded yet. Printing active sticker tag.', 'info');
       this.printTagSticker();
+    }
+  },
+
+  // =========================================================================
+  // START WORK (BLANK WIP) -> RECORD DATA -> ADD SUB-COMPONENTS -> COMPLETE
+  // =========================================================================
+  activeSubcompWipId: null,
+
+  startWorkOnStageOutput: async function(explicitCode = '') {
+    if (!this.canWorkInCurrentStage()) {
+      showToast('Read-only access: you are not assigned to work in this unit.', 'error');
+      return;
+    }
+    const outputs = this._getStageDefinedOutputs();
+    if (outputs.length === 0) {
+      showToast('No output component is defined on this Work Center.', 'error');
+      return;
+    }
+    if (!explicitCode && outputs.length > 1) {
+      const listEl = document.getElementById('pick-start-output-list');
+      if (listEl) {
+        listEl.innerHTML = outputs.map(o => `
+          <button type="button" onclick="StagePage.startWorkOnStageOutput('${this._escapeHtml(o.item_code)}')"
+                  class="w-full text-left px-3.5 py-2.5 rounded-xl border border-gray-200 hover:border-indigo-400 hover:bg-indigo-50/60 transition-colors flex items-center justify-between gap-2">
+            <div>
+              <div class="font-bold text-gray-900">${this._escapeHtml(o.name)}</div>
+              <div class="font-mono text-[10px] text-indigo-700">${this._escapeHtml(o.item_code)}</div>
+            </div>
+            <span class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold">▶ Start</span>
+          </button>
+        `).join('');
+      }
+      document.getElementById('modal-pick-start-output')?.classList.remove('hidden');
+      return;
+    }
+
+    const chosenCode = explicitCode || outputs[0].item_code;
+    try {
+      await AuthAPI.startStageWipOutput(this.currentPU.id, this.currentStageKey, {
+        product_code: chosenCode
+      });
+      this.closeModals();
+      this.activeStageTab = 'processing';
+      this._stageTabUserSelected = true;
+      await this.refreshStageWorkspace();
+      this._syncStageWorkspaceTabs(true);
+      showToast('Work started! Add sub-components and record data before marking completed.', 'success');
+    } catch (err) {
+      showToast(err.message || 'Failed to start work.', 'error');
+    }
+  },
+
+  openRecordWipDataModal: function(wipId) {
+    if (!this.canWorkInCurrentStage()) {
+      showToast('Read-only access: you are not assigned to work in this unit.', 'error');
+      return;
+    }
+    const wip = (this.wipOutputs || []).find(w => w.id === wipId);
+    if (!wip) {
+      showToast('In-progress output entry not found.', 'error');
+      return;
+    }
+
+    const idEl = document.getElementById('record-wip-id');
+    const titleEl = document.getElementById('record-wip-modal-title');
+    const uidSec = document.getElementById('record-wip-uid-prefix-section');
+    const uidPrefInp = document.getElementById('record-wip-uid-prefix');
+    const qtySec = document.getElementById('record-wip-qty-section');
+    const qtyInp = document.getElementById('record-wip-output-qty');
+    const paramsContainer = document.getElementById('record-wip-params-container');
+    const paramsCountEl = document.getElementById('record-wip-params-count');
+
+    const isTr = wip.is_traceable !== false;
+    if (idEl) idEl.value = wip.id;
+    if (titleEl) titleEl.textContent = `Record Data — ${wip.product_name} (${wip.product_code})`;
+    if (uidSec) uidSec.classList.toggle('hidden', !isTr);
+    if (uidPrefInp && isTr) uidPrefInp.value = wip.uid_prefix || wip.product_code || '';
+    if (qtySec) qtySec.classList.toggle('hidden', isTr);
+    if (qtyInp && !isTr) qtyInp.value = wip.quantity || '1';
+
+    const assigned = Array.isArray(this.assignedParameters) ? this.assignedParameters : [];
+    const existingVals = wip.parameter_values || {};
+
+    if (paramsCountEl) paramsCountEl.textContent = `${assigned.length} parameter${assigned.length === 1 ? '' : 's'}`;
+    if (paramsContainer) {
+      if (assigned.length === 0) {
+        paramsContainer.innerHTML = `<div class="p-3 bg-slate-50 border border-slate-200 rounded-lg text-[11px] text-gray-500 italic">No stage parameters configured for this Work Center.</div>`;
+      } else {
+        paramsContainer.innerHTML = assigned.map(p => {
+          const pKey = p.param_key || p.property_key;
+          const pName = p.name || p.property_name || pKey;
+          const dtype = String(p.data_type || 'TEXT').toUpperCase();
+          const isReq = Boolean(p.is_required);
+          const reqMark = isReq ? '<span class="text-rose-500 ml-0.5">*</span>' : '';
+          const unitBadge = p.unit ? ` <span class="text-[10px] text-gray-400 font-normal">(${this._escapeHtml(p.unit)})</span>` : '';
+          const rawExisting = existingVals[pKey];
+          const initVal = (rawExisting && typeof rawExisting === 'object') ? (rawExisting.value ?? '') : (rawExisting ?? p.default_value ?? '');
+          const escKey = this._escapeHtml(pKey);
+
+          let fieldHtml = '';
+          if (dtype === 'SELECT') {
+            const opts = Array.isArray(p.options) ? p.options : [];
+            fieldHtml = `
+              <select data-rw-param="${escKey}" ${isReq ? 'required' : ''}
+                      class="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                <option value="">-- Select ${this._escapeHtml(pName)} --</option>
+                ${opts.map(o => `<option value="${this._escapeHtml(o)}" ${String(initVal) === String(o) ? 'selected' : ''}>${this._escapeHtml(o)}</option>`).join('')}
+              </select>`;
+          } else if (dtype === 'RADIO') {
+            const opts = Array.isArray(p.options) ? p.options : [];
+            fieldHtml = `
+              <div class="flex flex-wrap gap-2 pt-0.5" data-rw-radio-group="${escKey}" data-rw-required="${isReq ? '1' : '0'}">
+                ${opts.map(o => `
+                  <label class="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-indigo-50 cursor-pointer text-xs font-semibold text-gray-800">
+                    <input type="radio" name="rw_radio_${escKey}" value="${this._escapeHtml(o)}" ${String(initVal) === String(o) ? 'checked' : ''} class="text-indigo-600 focus:ring-indigo-500">
+                    <span>${this._escapeHtml(o)}</span>
+                  </label>
+                `).join('')}
+              </div>`;
+          } else if (dtype === 'BOOLEAN') {
+            fieldHtml = `
+              <select data-rw-param="${escKey}" ${isReq ? 'required' : ''}
+                      class="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                <option value="">-- Select --</option>
+                <option value="true" ${String(initVal).toLowerCase() === 'true' ? 'selected' : ''}>Yes / True</option>
+                <option value="false" ${String(initVal).toLowerCase() === 'false' ? 'selected' : ''}>No / False</option>
+              </select>`;
+          } else if (dtype === 'PDF') {
+            const hasPdf = String(initVal || '').startsWith('pdf:');
+            fieldHtml = `
+              <div class="space-y-1.5">
+                <input type="hidden" id="rw-pdf-val-${escKey}" data-rw-param="${escKey}" value="${this._escapeHtml(initVal)}">
+                <input type="file" accept=".pdf,application/pdf"
+                       onchange="StagePage.uploadRecordWipParamPdf('${escKey}', this)"
+                       class="block w-full text-xs text-gray-700 border border-gray-300 rounded-lg p-1.5 bg-white file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-[11px] file:font-bold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100">
+                <div id="rw-pdf-status-${escKey}" class="text-[11px]">
+                  ${hasPdf ? this._formatDisplayParamValue(initVal) : '<span class="text-gray-400 italic">No PDF uploaded yet</span>'}
+                </div>
+              </div>`;
+          } else if (dtype === 'NUMERIC') {
+            fieldHtml = `
+              <input type="number" step="any" data-rw-param="${escKey}" ${isReq ? 'required' : ''} value="${this._escapeHtml(initVal)}"
+                     placeholder="Enter numeric value..."
+                     class="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none">`;
+          } else {
+            fieldHtml = `
+              <input type="text" data-rw-param="${escKey}" ${isReq ? 'required' : ''} value="${this._escapeHtml(initVal)}"
+                     placeholder="Enter ${this._escapeHtml(pName)}..."
+                     class="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none">`;
+          }
+
+          return `
+            <div class="p-3 bg-slate-50/70 rounded-xl border border-slate-200/80">
+              <label class="block font-bold text-gray-800 text-xs mb-1">${this._escapeHtml(pName)}${reqMark}${unitBadge}</label>
+              ${fieldHtml}
+            </div>`;
+        }).join('');
+      }
+    }
+
+    document.getElementById('modal-record-wip-data')?.classList.remove('hidden');
+  },
+
+  uploadRecordWipParamPdf: async function(paramKey, fileInput) {
+    const file = fileInput && fileInput.files && fileInput.files[0];
+    if (!file) return;
+    const statusEl = document.getElementById(`rw-pdf-status-${paramKey}`);
+    const valEl = document.getElementById(`rw-pdf-val-${paramKey}`);
+    if (statusEl) statusEl.innerHTML = `<span class="text-indigo-600 font-semibold">Uploading ${this._escapeHtml(file.name)}...</span>`;
+    try {
+      const resp = await AuthAPI.uploadStageParameterPdf(this.currentPU.id, this.currentStageKey, paramKey, file);
+      const ref = (resp && resp.attachment && resp.attachment.ref) || (resp && resp.ref) || '';
+      if (!ref) throw new Error('Upload succeeded without attachment reference.');
+      if (valEl) valEl.value = ref;
+      if (statusEl) statusEl.innerHTML = this._formatDisplayParamValue(ref);
+      showToast(`Uploaded PDF: ${file.name}`, 'success');
+    } catch (err) {
+      if (statusEl) statusEl.innerHTML = `<span class="text-rose-600 font-semibold">Upload failed: ${this._escapeHtml(err.message)}</span>`;
+      showToast('Failed to upload PDF: ' + err.message, 'error');
+    }
+  },
+
+  submitRecordWipData: async function(event) {
+    event.preventDefault();
+    const wipId = (document.getElementById('record-wip-id')?.value || '').trim();
+    if (!wipId) return;
+
+    const uidPrefix = (document.getElementById('record-wip-uid-prefix')?.value || '').trim();
+    const outQty = (document.getElementById('record-wip-output-qty')?.value || '1').trim();
+
+    const paramValues = {};
+    document.querySelectorAll('#record-wip-params-container [data-rw-param]').forEach(el => {
+      const k = el.getAttribute('data-rw-param');
+      const v = String(el.value || '').trim();
+      if (k && v !== '') paramValues[k] = v;
+    });
+    let radioMissing = '';
+    document.querySelectorAll('#record-wip-params-container [data-rw-radio-group]').forEach(grp => {
+      const k = grp.getAttribute('data-rw-radio-group');
+      const isReq = grp.getAttribute('data-rw-required') === '1';
+      const checked = grp.querySelector('input[type="radio"]:checked');
+      if (checked && checked.value) {
+        paramValues[k] = checked.value;
+      } else if (isReq && !radioMissing) {
+        radioMissing = k;
+      }
+    });
+    if (radioMissing) {
+      showToast(`Please select an option for required parameter '${radioMissing}'.`, 'error');
+      return;
+    }
+    for (const p of (this.assignedParameters || [])) {
+      const pk = p.param_key || p.property_key;
+      if (String(p.data_type || '').toUpperCase() === 'PDF' && p.is_required && !paramValues[pk]) {
+        showToast(`Please upload required PDF for '${p.name || pk}'.`, 'error');
+        return;
+      }
+    }
+
+    const submitBtn = document.getElementById('btn-submit-record-wip');
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      await AuthAPI.updateStageWipOutput(this.currentPU.id, this.currentStageKey, wipId, {
+        parameter_values: paramValues,
+        uid_prefix: uidPrefix,
+        quantity: outQty
+      });
+      this.closeModals();
+      await this.refreshStageWorkspace();
+      showToast('Stage data recorded successfully.', 'success');
+    } catch (err) {
+      showToast(err.message || 'Failed to save recorded data.', 'error');
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  },
+
+  openWipSubcomponentsModal: async function(wipId) {
+    this.activeSubcompWipId = wipId;
+    await this._prefetchAvailableInputsForScanner();
+    this.renderWipSubcomponentsModal();
+    document.getElementById('modal-wip-add-subcomponents')?.classList.remove('hidden');
+  },
+
+  renderWipSubcomponentsModal: function() {
+    const wip = (this.wipOutputs || []).find(w => w.id === this.activeSubcompWipId);
+    const titleEl = document.getElementById('wip-subcomp-modal-title');
+    const subEl = document.getElementById('wip-subcomp-modal-subtitle');
+    const progBadge = document.getElementById('wip-subcomp-progress-badge');
+    const container = document.getElementById('wip-subcomp-checklist-container');
+    const finishBtn = document.getElementById('btn-wip-modal-finish');
+    const finishHint = document.getElementById('wip-subcomp-finish-hint');
+
+    if (!wip || !container) {
+      if (container) container.innerHTML = `<div class="p-6 text-center text-gray-400 italic">In-progress output not found.</div>`;
+      return;
+    }
+
+    const reqs = Array.isArray(wip.bom_requirements) ? wip.bom_requirements : [];
+    const canFinish = Boolean(wip.can_finish);
+
+    if (titleEl) {
+      titleEl.textContent = `${wip.product_name} (${wip.product_code})`;
+    }
+    if (subEl) {
+      subEl.textContent = reqs.length > 0
+        ? 'Add all required input BoM sub-components and quantities below. Mark Completed will verify quantities, assign UID, and move to Finished Components.'
+        : 'No input BoM sub-components required for this output.';
+    }
+    if (progBadge) {
+      progBadge.textContent = `${wip.completed_types || 0} / ${wip.total_required_types || 0} Sub-Components`;
+      progBadge.className = wip.bom_complete
+        ? 'px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-400/25 text-emerald-200 border border-emerald-300/50'
+        : 'px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-400/25 text-amber-200 border border-amber-300/50';
+    }
+    if (finishBtn) finishBtn.disabled = !canFinish;
+    if (finishHint) {
+      if (canFinish) {
+        finishHint.className = 'text-[11px] text-emerald-700 font-bold';
+        finishHint.textContent = '✅ All required sub-components & stage data are ready. Click "Mark Completed" to assign UID and finish.';
+      } else {
+        const parts = [];
+        if (!wip.bom_complete && wip.missing_components && wip.missing_components.length > 0) {
+          parts.push(`Sub-components: ${wip.missing_components.slice(0, 2).join(', ')}${wip.missing_components.length > 2 ? ` (+${wip.missing_components.length - 2})` : ''}`);
+        }
+        if (!wip.data_complete && wip.missing_required_params && wip.missing_required_params.length > 0) {
+          parts.push(`Record Data: ${wip.missing_required_params.join(', ')}`);
+        }
+        finishHint.className = 'text-[11px] text-amber-800 font-semibold';
+        finishHint.textContent = `⏳ Pending — ${parts.join(' · ')}`;
+      }
+    }
+
+    if (reqs.length === 0) {
+      container.innerHTML = `<div class="p-6 text-center bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 font-bold">No input BoM sub-components are required for this Work Center. Click "Finish Product" below to release it.</div>`;
+      return;
+    }
+
+    const availAll = (this.availableInputItems || []).filter(
+      it => it && it.source_type === 'PREVIOUS_STAGE' && (it.status === 'AVAILABLE' || it.reserved_by_me)
+    );
+
+    container.innerHTML = reqs.map((req, rIdx) => {
+      const codeUp = String(req.item_code || '').toUpperCase();
+      const matchingAvail = availAll.filter(it => {
+        const itCodeUp = String(it.item_code || '').toUpperCase();
+        if (itCodeUp !== codeUp) return false;
+        if (req.source_stage_key && it.stage_key !== req.source_stage_key) return false;
+        return true;
+      });
+      const addedItems = Array.isArray(req.added_items) ? req.added_items : [];
+      const done = Boolean(req.is_complete);
+      const cardBorder = done ? 'border-emerald-300 bg-emerald-50/20' : 'border-slate-200 bg-white';
+      const statusBadge = done
+        ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">✅ ${this._escapeHtml(req.added_qty)} / ${this._escapeHtml(req.required_qty)}</span>`
+        : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">⏳ ${this._escapeHtml(req.added_qty)} / ${this._escapeHtml(req.required_qty)} (Need ${this._escapeHtml(req.remaining_qty)})</span>`;
+
+      const addedHtml = addedItems.length > 0
+        ? `<div class="mt-2 pt-2 border-t border-slate-100 space-y-1">
+            <div class="text-[10px] font-bold uppercase text-slate-500">Added to Output:</div>
+            ${addedItems.map(ai => `
+              <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-emerald-50/70 border border-emerald-200 text-[11px]">
+                <div class="flex items-center space-x-2 min-w-0">
+                  ${ai.is_traceable && ai.uid
+                    ? `<span class="font-mono font-bold text-indigo-800">🆔 ${this._escapeHtml(ai.uid)}</span>`
+                    : `<span class="font-semibold text-emerald-900">📦 Qty Added: <strong>${this._escapeHtml(ai.quantity)}</strong>${ai.batch_lot ? ` (Batch: ${this._escapeHtml(ai.batch_lot)})` : ''}</span>`}
+                </div>
+                <div class="flex items-center space-x-1 shrink-0">
+                  ${ai.source_product_id ? `
+                    <button type="button" onclick="StagePage.openInputComponentInfoModal('${this._escapeHtml(ai.source_product_id)}')"
+                            class="px-2 py-0.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded text-[10px] font-bold">
+                      ℹ️ Info
+                    </button>
+                    <button type="button" onclick="StagePage.removeWipSubcomponent('${wip.id}', '${this._escapeHtml(ai.source_product_id)}')"
+                            class="px-2 py-0.5 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 rounded text-[10px] font-bold"
+                            title="Remove and return to available stock">
+                      ✕ Remove
+                    </button>
+                  ` : ''}
+                </div>
+              </div>
+            `).join('')}
+          </div>`
+        : '';
+
+      let pickerHtml = '';
+      if (!done) {
+        if (matchingAvail.length === 0) {
+          pickerHtml = `<div class="mt-2 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-800 font-semibold">⚠️ No conforming stock available from ${this._escapeHtml(req.source_stage_name)} for ${this._escapeHtml(req.item_code)}.</div>`;
+        } else if (req.is_traceable) {
+          pickerHtml = `
+            <div class="mt-2 pt-2 border-t border-slate-100 space-y-1.5">
+              <div class="text-[10px] font-bold uppercase text-indigo-700">Available Traceable Units from ${this._escapeHtml(req.source_stage_name)} (Select ${this._escapeHtml(req.remaining_qty)}):</div>
+              <div class="max-h-36 overflow-y-auto space-y-1">
+                ${matchingAvail.map(av => {
+                  const avUid = av.uid || av.serial_number || av.id;
+                  return `
+                    <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 hover:bg-indigo-50/50">
+                      <span class="font-mono font-bold text-indigo-900 text-[11px]">🆔 ${this._escapeHtml(avUid)}</span>
+                      <div class="flex items-center space-x-1 shrink-0">
+                        <button type="button" onclick="StagePage.openInputComponentInfoModal('${this._escapeHtml(av.id)}')"
+                                class="px-2 py-0.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded text-[10px] font-bold">
+                          ℹ️ Info
+                        </button>
+                        <button type="button" onclick="StagePage.addWipTraceableSubcomponent('${wip.id}', '${this._escapeHtml(av.id)}')"
+                                class="px-2.5 py-0.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-[10px] font-bold shadow-2xs">
+                          + Add
+                        </button>
+                      </div>
+                    </div>`;
+                }).join('')}
+              </div>
+            </div>`;
+        } else {
+          // Untraced batch lot picker with pre-filled required quantity
+          const firstLot = matchingAvail[0];
+          const firstAvailNum = parseFloat(firstLot.quantity) || 0;
+          const defQty = Math.min(req.remaining_qty_num || 1, firstAvailNum > 0 ? firstAvailNum : (req.remaining_qty_num || 1));
+          const defQtyStr = Number.isInteger(defQty) ? String(defQty) : defQty.toFixed(2);
+          pickerHtml = `
+            <div class="mt-2 pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2">
+              <select id="wip-lot-sel-${rIdx}" class="flex-1 min-w-[200px] px-2.5 py-1.5 border border-gray-300 rounded-lg bg-white text-[11px] font-medium focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                ${matchingAvail.map(av => {
+                  const batchTxt = (av.immutable_fields && av.immutable_fields.batch_lot) || (av.parameter_values && av.parameter_values.batch) || 'Lot';
+                  return `<option value="${this._escapeHtml(av.id)}">${this._escapeHtml(batchTxt)} — Available Qty: ${this._escapeHtml(av.quantity || '1')}</option>`;
+                }).join('')}
+              </select>
+              <label class="flex items-center space-x-1 text-[11px] font-bold text-gray-700">
+                <span>Qty:</span>
+                <input type="number" id="wip-lot-qty-${rIdx}" min="0.01" step="any" value="${this._escapeHtml(defQtyStr)}"
+                       class="w-20 px-2 py-1 border border-indigo-300 rounded-lg font-mono text-xs bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+              </label>
+              <button type="button" onclick="StagePage.addWipSubcomponentFromModal('${wip.id}', ${rIdx})"
+                      class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold shadow-xs">
+                + Add
+              </button>
+            </div>`;
+        }
+      }
+
+      return `
+        <div class="p-3.5 rounded-xl border ${cardBorder} shadow-2xs">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center space-x-2 min-w-0 flex-wrap">
+              <span class="font-bold text-gray-900 text-xs">${this._escapeHtml(req.name)}</span>
+              <span class="font-mono text-[10px] text-indigo-700 bg-indigo-50 px-1.5 py-0.2 rounded border border-indigo-100 font-bold">${this._escapeHtml(req.item_code)}</span>
+              <span class="px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-semibold">From: ${this._escapeHtml(req.source_stage_name)}</span>
+              <span class="px-1.5 py-0.2 rounded ${req.is_traceable ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200'} border text-[9px] font-bold">${req.is_traceable ? '🔒 Traced' : '📦 Batch'}</span>
+            </div>
+            <div class="shrink-0">${statusBadge}</div>
+          </div>
+          ${addedHtml}
+          ${pickerHtml}
+        </div>`;
+    }).join('');
+  },
+
+  addWipSubcomponentFromModal: async function(wipId, reqIdx) {
+    const sel = document.getElementById(`wip-lot-sel-${reqIdx}`);
+    const qtyEl = document.getElementById(`wip-lot-qty-${reqIdx}`);
+    const sourceProductId = sel ? sel.value : '';
+    const quantity = qtyEl ? qtyEl.value : '';
+    if (!sourceProductId) {
+      showToast('Please select an available component lot.', 'error');
+      return;
+    }
+    try {
+      await AuthAPI.addStageWipSubcomponent(this.currentPU.id, this.currentStageKey, wipId, {
+        source_product_id: sourceProductId,
+        quantity
+      });
+      await this._prefetchAvailableInputsForScanner();
+      this.renderWipSubcomponentsModal();
+      showToast('Sub-component added.', 'success');
+    } catch (err) {
+      showToast(err.message || 'Failed to add sub-component.', 'error');
+    }
+  },
+
+  addWipTraceableSubcomponent: async function(wipId, sourceProductId) {
+    try {
+      await AuthAPI.addStageWipSubcomponent(this.currentPU.id, this.currentStageKey, wipId, {
+        source_product_id: sourceProductId
+      });
+      await this._prefetchAvailableInputsForScanner();
+      this.renderWipSubcomponentsModal();
+      showToast('Traceable sub-component added.', 'success');
+    } catch (err) {
+      showToast(err.message || 'Failed to add traceable sub-component.', 'error');
+    }
+  },
+
+  removeWipSubcomponent: async function(wipId, sourceProductId) {
+    try {
+      await AuthAPI.removeStageWipSubcomponent(this.currentPU.id, this.currentStageKey, wipId, sourceProductId);
+      await this._prefetchAvailableInputsForScanner();
+      this.renderWipSubcomponentsModal();
+      showToast('Sub-component removed and returned to available stock.', 'info');
+    } catch (err) {
+      showToast(err.message || 'Failed to remove sub-component.', 'error');
+    }
+  },
+
+  finishCurrentModalWipOutput: async function() {
+    if (!this.activeSubcompWipId) return;
+    await this.finishWipOutput(this.activeSubcompWipId);
+  },
+
+  finishWipOutput: async function(wipId) {
+    try {
+      const resp = await AuthAPI.finishStageWipOutput(this.currentPU.id, this.currentStageKey, wipId, {});
+      showToast((resp && resp.message) || 'Product finished and released to Finished Components!', 'success');
+      this.closeModals();
+      await this.refreshStageWorkspace();
+      this.activeStageTab = 'finished';
+      this._stageTabUserSelected = true;
+      this._syncStageWorkspaceTabs(true);
+    } catch (err) {
+      showToast(err.message || 'Cannot finish output yet — check missing sub-components.', 'error');
+    }
+  },
+
+  cancelWipOutput: async function(wipId) {
+    if (!confirm('Cancel this in-progress output entry? Any added sub-components will be returned to available stock.')) return;
+    try {
+      await AuthAPI.cancelStageWipOutput(this.currentPU.id, this.currentStageKey, wipId);
+      showToast('In-progress output cancelled and sub-components returned to stock.', 'info');
+      await this.refreshStageWorkspace();
+    } catch (err) {
+      showToast(err.message || 'Failed to cancel in-progress output.', 'error');
     }
   },
 
