@@ -1,0 +1,899 @@
+/* Masar Industrial Execution Platform Theme */
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap');
+
+:root {
+  --primary-accent: #6366f1;
+  --primary-accent-hover: #4f46e5;
+  --primary-accent-light: rgba(99, 102, 241, 0.1);
+  --header-bg: #1f2937;
+  --sidebar-bg: #182230;
+  --sidebar-border: #2d3748;
+}
+
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  background-color: #f1f5f9;
+  color: #1e293b;
+  overflow-x: hidden;
+}
+
+.font-mono {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* Custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Card hover animation */
+.card-hover-effect {
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.card-hover-effect:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.03);
+}
+
+/* ==========================================================================
+   Global Preserved Site Header (Larger, Elevated, Consistent Across All Pages)
+   ========================================================================== */
+body > header {
+  background: linear-gradient(100deg, #0b132b 0%, #172554 46%, #0f3a4a 100%) !important;
+  border-top: 3px solid #14b8a6 !important;
+  border-bottom: 1px solid rgba(56, 189, 248, 0.28) !important;
+  box-shadow: 0 8px 24px -8px rgba(15, 23, 42, 0.5) !important;
+}
+
+body > header > div:first-child {
+  padding-top: 1.35rem !important;
+  padding-bottom: 1.35rem !important;
+  min-height: 96px;
+  border-bottom: none !important;
+}
+
+body > header .masar-header-logo-link {
+  width: 3.25rem !important;
+  height: 3.25rem !important;
+  border-radius: 0.85rem !important;
+  box-shadow: 0 0 0 2px rgba(45, 212, 191, 0.35), 0 6px 14px -4px rgba(6, 182, 212, 0.45) !important;
+}
+
+body > header .masar-header-logo-link img {
+  width: 3.25rem !important;
+  height: 3.25rem !important;
+}
+
+body > header .masar-header-brand-title {
+  font-size: 1.35rem !important;
+  line-height: 1.2 !important;
+  letter-spacing: 0.14em !important;
+  font-weight: 900 !important;
+  color: #ffffff !important;
+}
+
+body > header .masar-header-subtitle {
+  font-size: 0.8rem !important;
+  color: #cbd5e1 !important;
+}
+
+/* ==========================================================================
+   Page Header / Bar Cards (Attractive Sapphire-Teal Theme Across All Pages)
+   ========================================================================== */
+.masar-page-banner {
+  background: linear-gradient(112deg, #e0f2fe 0%, #e0e7ff 52%, #ccfbf1 100%) !important;
+  border: 1px solid #93c5fd !important;
+  border-left: 4px solid #0284c7 !important;
+  box-shadow: 0 6px 20px -10px rgba(14, 116, 144, 0.35) !important;
+}
+
+.masar-page-banner-dark {
+  background: linear-gradient(115deg, #1e3a8a 0%, #0e5a74 54%, #0f766e 100%) !important;
+  border: 1px solid rgba(56, 189, 248, 0.38) !important;
+  box-shadow: 0 10px 26px -10px rgba(15, 118, 110, 0.48) !important;
+}
+
+.masar-page-banner.masar-has-divider,
+.masar-page-banner-dark.masar-has-divider {
+  margin-bottom: 0 !important;
+}
+
+/* Horizontal divider line immediately after each page header card */
+.masar-header-divider {
+  display: block;
+  border: 0;
+  height: 2px;
+  width: 100%;
+  margin: 1.15rem 0 1.4rem 0 !important;
+  border-radius: 9999px;
+  background: linear-gradient(
+    90deg,
+    rgba(2, 132, 199, 0.14) 0%,
+    rgba(14, 165, 233, 0.62) 16%,
+    rgba(79, 70, 229, 0.58) 50%,
+    rgba(13, 148, 136, 0.62) 84%,
+    rgba(13, 148, 136, 0.14) 100%
+  );
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+/* Architectural separator lines between cards in grids & stacked card sections */
+.masar-separated-grid {
+  position: relative;
+  column-gap: 2.25rem !important;
+  row-gap: 2.25rem !important;
+}
+
+.masar-separated-grid.masar-kpi-strip {
+  column-gap: 1.5rem !important;
+  row-gap: 1.5rem !important;
+}
+
+.masar-grid-dividers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.masar-card-sep-v {
+  position: absolute;
+  width: 1.5px;
+  transform: translateX(-50%);
+  border-radius: 9999px;
+  background: linear-gradient(
+    180deg,
+    rgba(148, 163, 184, 0.08) 0%,
+    rgba(100, 116, 139, 0.44) 15%,
+    rgba(99, 102, 241, 0.38) 50%,
+    rgba(13, 148, 136, 0.44) 85%,
+    rgba(148, 163, 184, 0.08) 100%
+  );
+}
+
+.masar-card-sep-h {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 1.5px;
+  transform: translateY(-50%);
+  border-radius: 9999px;
+  background: linear-gradient(
+    90deg,
+    rgba(148, 163, 184, 0.1) 0%,
+    rgba(100, 116, 139, 0.44) 12%,
+    rgba(99, 102, 241, 0.38) 50%,
+    rgba(13, 148, 136, 0.44) 88%,
+    rgba(148, 163, 184, 0.1) 100%
+  );
+}
+
+.masar-section-divider {
+  display: block;
+  border: 0;
+  height: 1.5px;
+  width: 100%;
+  margin: 1.5rem 0 !important;
+  border-radius: 9999px;
+  background: linear-gradient(
+    90deg,
+    rgba(148, 163, 184, 0.08) 0%,
+    rgba(100, 116, 139, 0.38) 14%,
+    rgba(99, 102, 241, 0.32) 50%,
+    rgba(13, 148, 136, 0.38) 86%,
+    rgba(148, 163, 184, 0.08) 100%
+  );
+}
+
+/* ==========================================================================
+   Checkerboard Dual-Tone Card Coloring (c1 / c2 alternating across rows & cols)
+   c1  c2  c1  c2
+   c2  c1  c2  c1
+   ========================================================================== */
+.masar-card-c1 {
+  background: linear-gradient(160deg, #ffffff 0%, #eef2ff 100%) !important;
+  border-color: #c7d2fe !important;
+}
+.masar-card-c1:hover {
+  border-color: #6366f1 !important;
+}
+
+.masar-card-c2 {
+  background: linear-gradient(160deg, #f0fdfa 0%, #d8f8f0 100%) !important;
+  border-color: #99f6e4 !important;
+}
+.masar-card-c2:hover {
+  border-color: #0d9488 !important;
+}
+
+.masar-card-c1-dark {
+  background: linear-gradient(160deg, #1e293b 0%, #1e1b4b 100%) !important;
+  border-color: rgba(129, 140, 248, 0.35) !important;
+}
+.masar-card-c1-dark:hover {
+  border-color: rgba(129, 140, 248, 0.75) !important;
+}
+
+.masar-card-c2-dark {
+  background: linear-gradient(160deg, #134e4a 0%, #164e63 100%) !important;
+  border-color: rgba(45, 212, 191, 0.35) !important;
+}
+.masar-card-c2-dark:hover {
+  border-color: rgba(45, 212, 191, 0.75) !important;
+}
+
+/* Custom table styles */
+.table-compact th {
+  letter-spacing: 0.05em;
+}
+.table-compact tr:hover td {
+  background-color: #f8fafc;
+}
+
+/* Navigation tabs utility */
+.nav-tab-active {
+  border-bottom: 2px solid var(--primary-accent);
+  color: #ffffff;
+  background-color: rgba(31, 41, 55, 0.7);
+  font-weight: 700;
+}
+.nav-tab-inactive {
+  border-bottom: 2px solid transparent;
+  color: #9ca3af;
+}
+.nav-tab-inactive:hover {
+  color: #e5e7eb;
+  background-color: rgba(31, 41, 55, 0.3);
+}
+
+/* ==========================================================================
+   Inexto-Style Top Navigation Menu & User Menu Bar (No Left Sidebar)
+   ========================================================================== */
+body > header > div:first-child {
+  gap: 1rem;
+  flex-wrap: nowrap !important;
+}
+
+#masar-top-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin: 0 auto;
+}
+
+.masar-nav-dropdown {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.masar-topnav-trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.65rem 1rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  color: #e2e8f0;
+  background: transparent;
+  border: none;
+  border-radius: 0.5rem;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color 0.16s ease, background-color 0.16s ease;
+}
+
+.masar-topnav-trigger::after {
+  content: "";
+  position: absolute;
+  left: 0.75rem;
+  right: 0.75rem;
+  bottom: 0.15rem;
+  height: 2px;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, #38bdf8, #2dd4bf);
+  transform: scaleX(0);
+  transform-origin: center;
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.masar-topnav-trigger:hover,
+.masar-nav-dropdown.open > .masar-topnav-trigger,
+.masar-topnav-trigger.active {
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.masar-topnav-trigger:hover::after,
+.masar-nav-dropdown.open > .masar-topnav-trigger::after,
+.masar-topnav-trigger.active::after {
+  transform: scaleX(1);
+}
+
+.masar-nav-caret {
+  font-size: 0.65rem;
+  color: #7dd3fc;
+  transition: transform 0.2s ease;
+  display: inline-block;
+}
+
+.masar-nav-dropdown.open > .masar-topnav-trigger .masar-nav-caret,
+.masar-nav-dropdown:hover > .masar-topnav-trigger .masar-nav-caret {
+  transform: rotate(180deg);
+}
+
+/* Elevated Floating Dropdown Panels (Inexto-inspired clean white surface) */
+.masar-dropdown-panel {
+  position: absolute;
+  top: calc(100% + 0.6rem);
+  left: 0;
+  min-width: 245px;
+  background: #ffffff;
+  color: #1e293b;
+  border: 1px solid #cbd5e1;
+  border-top: 3px solid #0284c7;
+  border-radius: 0.75rem;
+  box-shadow: 0 22px 44px -12px rgba(15, 23, 42, 0.32), 0 6px 16px -6px rgba(15, 23, 42, 0.14);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(8px);
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.18s;
+  z-index: 80;
+}
+
+/* Invisible hover bridge so moving mouse from trigger to panel stays open */
+.masar-dropdown-panel::before {
+  content: "";
+  position: absolute;
+  top: -14px;
+  left: 0;
+  right: 0;
+  height: 14px;
+}
+
+.masar-dropdown-panel-right {
+  left: auto;
+  right: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .masar-nav-dropdown:hover > .masar-dropdown-panel {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0);
+    pointer-events: auto;
+  }
+}
+
+.masar-nav-dropdown.open > .masar-dropdown-panel {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.masar-dropdown-header {
+  padding: 0.6rem 0.9rem 0.45rem;
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #64748b;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.masar-dropdown-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem;
+  padding: 0.55rem 0.9rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #334155;
+  text-decoration: none;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, padding-left 0.14s ease;
+}
+
+.masar-dropdown-item:hover {
+  background-color: #f0f9ff;
+  color: #0369a1;
+  padding-left: 1.05rem;
+}
+
+.masar-dropdown-item.active {
+  background-color: #eef2ff;
+  color: #4338ca;
+  font-weight: 700;
+}
+
+.masar-dropdown-icon {
+  font-size: 0.9rem;
+  width: 1.2rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* Production Units Cascading Hover Submenu */
+.masar-pu-dropdown-panel {
+  min-width: 260px;
+  overflow: visible !important;
+}
+
+.masar-pu-menu-item {
+  position: relative;
+}
+
+.masar-pu-menu-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem;
+  width: 100%;
+  padding: 0.6rem 0.9rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #1e293b;
+  background: transparent;
+  border: none;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.masar-pu-menu-item:hover > .masar-pu-menu-trigger,
+.masar-pu-menu-item.sub-open > .masar-pu-menu-trigger,
+.masar-pu-menu-trigger.active {
+  background-color: #f0f9ff;
+  color: #0369a1;
+}
+
+.masar-pu-chevron {
+  font-size: 0.68rem;
+  color: #94a3b8;
+  transition: transform 0.16s ease, color 0.16s ease;
+  flex-shrink: 0;
+}
+
+.masar-pu-menu-item:hover > .masar-pu-menu-trigger .masar-pu-chevron,
+.masar-pu-menu-item.sub-open > .masar-pu-menu-trigger .masar-pu-chevron {
+  color: #0284c7;
+  transform: translateX(2px);
+}
+
+.masar-submenu-panel {
+  position: absolute;
+  top: -0.35rem;
+  left: calc(100% + 0.45rem);
+  min-width: 250px;
+  background: #ffffff;
+  color: #1e293b;
+  border: 1px solid #cbd5e1;
+  border-left: 3px solid #0d9488;
+  border-radius: 0.75rem;
+  box-shadow: 0 22px 44px -12px rgba(15, 23, 42, 0.32), 0 6px 16px -6px rgba(15, 23, 42, 0.14);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(6px);
+  pointer-events: none;
+  transition: opacity 0.16s ease, transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.16s;
+  z-index: 90;
+}
+
+/* Hover bridge between PU row and its right-side 4-option flyout */
+.masar-submenu-panel::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -14px;
+  width: 14px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .masar-pu-menu-item:hover > .masar-submenu-panel {
+    opacity: 1;
+    visibility: visible;
+    transform: translateX(0);
+    pointer-events: auto;
+  }
+}
+
+.masar-pu-menu-item.sub-open > .masar-submenu-panel {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+/* User Menu Option with Side Logout Button */
+.masar-user-menu-group {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 0.75rem;
+  padding: 0.15rem;
+  box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.35);
+}
+
+.masar-user-trigger {
+  padding: 0.35rem 0.65rem !important;
+  border-radius: 0.55rem !important;
+}
+
+.masar-user-trigger::after {
+  display: none !important;
+}
+
+.masar-user-avatar {
+  width: 1.7rem;
+  height: 1.7rem;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #2dd4bf 0%, #6366f1 100%);
+  color: #0f172a;
+  font-weight: 900;
+  font-size: 0.72rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.masar-user-sep {
+  width: 1px;
+  height: 1.35rem;
+  background: rgba(255, 255, 255, 0.2);
+  margin: 0 0.2rem;
+  flex-shrink: 0;
+}
+
+.masar-logout-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.4rem 0.7rem;
+  border-radius: 0.55rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #fda4af;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.masar-logout-btn:hover {
+  background-color: rgba(244, 63, 94, 0.22);
+  color: #ffffff;
+}
+
+/* Mobile Responsive Navigation */
+.masar-mobile-nav-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0.45rem 0.65rem;
+  border-radius: 0.5rem;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #e2e8f0;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+#masar-mobile-nav-drawer {
+  display: none;
+  background: #0f172a;
+  border-top: 1px solid rgba(56, 189, 248, 0.2);
+  padding: 0.75rem 1.25rem 1rem;
+}
+
+#masar-mobile-nav-drawer.open {
+  display: block;
+}
+
+@media (max-width: 1024px) {
+  #masar-top-nav {
+    display: none;
+  }
+  .masar-mobile-nav-btn {
+    display: inline-flex;
+  }
+}
+
+@media (max-width: 640px) {
+  .masar-header-subtitle,
+  .masar-header-arabic-pill {
+    display: none !important;
+  }
+}
+
+/* Masar Vertical Tabs (Strictly Vertical Navigation Layout) */
+.masar-vertical-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.masar-tab-btn-v {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0.75rem 1rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #64748b;
+  background-color: transparent;
+  border-left: 3px solid transparent;
+  border-radius: 0.5rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  text-align: left;
+}
+
+.masar-tab-btn-v:hover {
+  color: #1e293b;
+  background-color: #f1f5f9;
+}
+
+.masar-tab-btn-v.active {
+  color: var(--primary-accent);
+  background-color: var(--primary-accent-light);
+  border-left-color: var(--primary-accent);
+  font-weight: 700;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+/* Masar Tabs styling */
+.masar-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.masar-tab-btn {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 0.75rem 1rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #64748b;
+  border-left: 3px solid transparent;
+  border-radius: 0.5rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  text-align: left;
+}
+
+.masar-tab-btn:hover {
+  color: #1e293b;
+  background-color: #f1f5f9;
+}
+
+.masar-tab-btn.active {
+  color: var(--primary-accent);
+  background-color: var(--primary-accent-light);
+  border-left-color: var(--primary-accent);
+  font-weight: 700;
+}
+
+/* ==========================================================================
+   Guest Landing Page: Animated Traceability Background + About / Trace Cards
+   ========================================================================== */
+#landing-bg-stage {
+  display: none;
+}
+
+html.auth-guest,
+html.auth-guest body {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+html.auth-guest body {
+  background: #0b1838 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: center !important;
+  align-items: center !important;
+  min-height: 100vh !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+}
+
+html.auth-guest #landing-bg-stage {
+  display: block !important;
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background-color: #0b1838;
+}
+
+#landing-bg-stage .masar-backdrop-art {
+  position: absolute;
+  inset: -28px;
+  background-image: url('../assets/landing-backdrop.jpg?v=20261210ah');
+  background-size: cover;
+  background-position: center bottom;
+  background-repeat: no-repeat;
+  filter: blur(4.5px) saturate(1.04) brightness(0.95);
+  transform-origin: center center;
+  animation: masarBackdropBreathe 28s ease-in-out infinite alternate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #landing-bg-stage .masar-backdrop-art {
+    animation: none;
+  }
+}
+
+@keyframes masarBackdropBreathe {
+  0% {
+    transform: scale(1.0) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.035) translate3d(-0.6%, -0.4%, 0);
+  }
+}
+
+html.auth-guest #landing-bg-stage canvas {
+  position: relative;
+  z-index: 2;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+html.auth-guest header,
+html.auth-guest footer,
+html.auth-guest aside,
+html.auth-guest #masar-mobile-nav-drawer,
+html.auth-guest #section-admin-portal,
+html.auth-guest #section-pu-selection,
+html.auth-guest #section-operator-workspace {
+  display: none !important;
+}
+
+html:not(.auth-guest) #landing-bg-stage,
+html:not(.auth-guest) #section-landing-gateway {
+  display: none !important;
+}
+
+html.auth-guest main {
+  position: relative;
+  z-index: 10;
+  max-width: 100% !important;
+  padding: 1.5rem !important;
+  margin: 0 !important;
+  width: 100% !important;
+  display: flex !important;
+  justify-content: center !important;
+  align-items: center !important;
+  min-height: 100vh !important;
+  box-sizing: border-box !important;
+  background: transparent !important;
+}
+
+html.auth-guest #section-landing-gateway:not(.hidden) {
+  animation: loginCardFadeIn 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+html.auth-guest #section-login:not(.hidden) {
+  width: 100% !important;
+  max-width: 28rem !important;
+  margin: auto !important;
+  animation: loginCardFadeIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+#section-login > div {
+  background-color: #ffffff;
+  box-shadow: 0 28px 64px -14px rgba(4, 10, 28, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.9);
+}
+
+.masar-landing-card {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(165deg, rgba(255, 255, 255, 0.96) 0%, rgba(248, 251, 255, 0.92) 100%);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 2px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 24px 56px -14px rgba(11, 19, 43, 0.30),
+              0 0 0 1px rgba(2, 132, 199, 0.22),
+              0 0 36px -8px rgba(2, 132, 199, 0.38);
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+              border-color 0.28s ease,
+              box-shadow 0.28s ease,
+              background-color 0.28s ease;
+}
+
+.masar-landing-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 5px;
+  opacity: 1;
+}
+
+.masar-landing-card-about {
+  border-color: rgba(20, 184, 166, 0.55);
+  box-shadow: 0 24px 56px -14px rgba(11, 19, 43, 0.28),
+              0 0 0 2px rgba(255, 255, 255, 0.85),
+              0 0 38px -6px rgba(13, 148, 136, 0.36);
+}
+
+.masar-landing-card-about::before {
+  background: linear-gradient(90deg, #0d9488 0%, #14b8a6 50%, #0284c7 100%);
+}
+
+.masar-landing-card-trace {
+  border-color: rgba(79, 70, 229, 0.55);
+  box-shadow: 0 24px 56px -14px rgba(11, 19, 43, 0.30),
+              0 0 0 2px rgba(255, 255, 255, 0.85),
+              0 0 38px -6px rgba(79, 70, 229, 0.38);
+}
+
+.masar-landing-card-trace::before {
+  background: linear-gradient(90deg, #0284c7 0%, #4f46e5 55%, #1d4ed8 100%);
+}
+
+.masar-landing-card:hover {
+  transform: translateY(-7px) scale(1.015);
+  background: #ffffff;
+}
+
+.masar-landing-card-about:hover {
+  border-color: #0d9488;
+  box-shadow: 0 30px 66px -14px rgba(13, 148, 136, 0.38),
+              0 0 0 2px rgba(255, 255, 255, 0.95),
+              0 0 46px -4px rgba(20, 184, 166, 0.48);
+}
+
+.masar-landing-card-trace:hover {
+  border-color: #4f46e5;
+  box-shadow: 0 30px 66px -14px rgba(79, 70, 229, 0.40),
+              0 0 0 2px rgba(255, 255, 255, 0.95),
+              0 0 46px -4px rgba(2, 132, 199, 0.48);
+}
+
+@keyframes loginCardFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
