@@ -1,0 +1,88 @@
+"""Masar Core Domain Package — 1:1 OOP mirror of web/js/domain/."""
+from backend.masar_core.domain.component import BomComponent, Component, TrackedComponent
+from backend.masar_core.domain.enums import (
+    AuditAction,
+    ComponentStatus,
+    InspectionStatus,
+    ParameterDataType,
+    PurchaseOrderStatus,
+    StageRole,
+    WorkUnitCategory,
+)
+from backend.masar_core.domain.parameter import (
+    BooleanParameterType,
+    NumericParameterType,
+    Parameter,
+    ParameterType,
+    ParameterTypeRegistry,
+    PdfParameterType,
+    RadioParameterType,
+    SelectParameterType,
+    TextParameterType,
+)
+from backend.masar_core.domain.production_unit import ProductionUnitDomain
+from backend.masar_core.domain.status import ProcurementStatus, ProductionStatus, StockStatus
+from backend.masar_core.domain.widgets import (
+    AutoTagGeneratorWidget,
+    InstructionsPdfWidget,
+    TagPrinterWidget,
+    TagScannerWidget,
+    Widget,
+    WidgetRegistry,
+)
+from backend.masar_core.domain.work_centers import (
+    BuildWorkCenter,
+    GeneralWorkCenter,
+    IncomingInspectionWorkCenter,
+    IntakeWorkCenter,
+    PackageWorkCenter,
+    ReleaseWorkCenter,
+    StoreWorkCenter,
+    TestWorkCenter,
+    WorkCenterFactory,
+)
+from backend.masar_core.domain.work_unit import Division, WorkCenter, WorkUnit
+
+__all__ = [
+    'WorkUnitCategory',
+    'StageRole',
+    'ComponentStatus',
+    'InspectionStatus',
+    'PurchaseOrderStatus',
+    'ParameterDataType',
+    'AuditAction',
+    'ProductionUnitDomain',
+    'WorkUnit',
+    'Division',
+    'WorkCenter',
+    'GeneralWorkCenter',
+    'IntakeWorkCenter',
+    'IncomingInspectionWorkCenter',
+    'StoreWorkCenter',
+    'BuildWorkCenter',
+    'TestWorkCenter',
+    'PackageWorkCenter',
+    'ReleaseWorkCenter',
+    'WorkCenterFactory',
+    'Component',
+    'BomComponent',
+    'TrackedComponent',
+    'Parameter',
+    'ParameterType',
+    'NumericParameterType',
+    'TextParameterType',
+    'BooleanParameterType',
+    'SelectParameterType',
+    'RadioParameterType',
+    'PdfParameterType',
+    'ParameterTypeRegistry',
+    'Widget',
+    'AutoTagGeneratorWidget',
+    'TagScannerWidget',
+    'TagPrinterWidget',
+    'InstructionsPdfWidget',
+    'WidgetRegistry',
+    'StockStatus',
+    'ProcurementStatus',
+    'ProductionStatus',
+]
