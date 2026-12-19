@@ -1,0 +1,40 @@
+# Python virtual environments & packages
+.venv/
+venv/
+env/
+ENV/
+.env
+.env.local
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# Test & coverage artifacts
+*.coverprofile
+profile.out
+.coverage
+htmlcov/
+.pytest_cache/
+
+# IDE and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~
+
+# Legacy databases & runtime logs
+data/admins.db
+data/users.db
+data/manufacturing.db
+data/logs/
+*.db-wal
+*.db-shm
+
+# Auto-generated PDF instruction PNG slide caches
+data/stage_instructions/*/*_slides/
+
+
