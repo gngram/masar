@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Masar - Production Traceability Platform</title>
+  <link rel="icon" type="image/svg+xml" href="assets/masar-logo.svg">
+  <script>
+    (function() {
+      try {
+        var token = localStorage.getItem('masar_token');
+        if (!token) {
+          document.documentElement.classList.add('auth-guest');
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="css/style.css?v=20261210ai">
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col font-sans">
+
+  <!-- Animated Editorial Hardware Backdrop + Flying Dots (Active on Guest Landing & Login) -->
+  <div id="landing-bg-stage" aria-hidden="true">
+    <div class="masar-backdrop-art"></div>
+    <canvas id="masar-traceability-canvas"></canvas>
+  </div>
+
+  <!-- Global Header -->
+  <header class="bg-[#1f2937] text-white border-b border-gray-800 shadow-sm sticky top-0 z-40">
+    <div class="max-w-7xl mx-auto px-6 py-2.5 flex flex-wrap items-center justify-between border-b border-gray-700/60 text-xs">
+      <div class="flex items-center space-x-3">
+        <a href="index.html" class="w-8 h-8 flex items-center justify-center shadow-md rounded-lg overflow-hidden hover:opacity-90 transition-opacity">
+          <img src="assets/masar-logo.svg" alt="Masar Logo" class="w-8 h-8">
+        </a>
+        <div>
+          <div class="flex items-center space-x-2">
+            <a href="index.html" class="font-extrabold tracking-wide text-sm hover:text-indigo-300 transition-colors">MASAR</a>
+          </div>
+          <span class="text-gray-400 text-[11px]">Production Traceability Platform</span>
+        </div>
+      </div>
+
+      <div id="header-user-controls" class="flex items-center space-x-3"></div>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="max-w-7xl mx-auto p-6 w-full flex-1">
+
+    <!-- ============================================================= -->
+    <!-- 0. LANDING GATEWAY (Displayed over light animated background) -->
+    <!-- ============================================================= -->
+    <section id="section-landing-gateway" class="hidden w-full max-w-4xl mx-auto my-auto py-8 px-2">
+      <!-- Brand Identity Lockup -->
+      <div class="text-center mb-10">
+        <div class="inline-flex items-center justify-center w-20 h-20 mb-4 rounded-2xl overflow-hidden shadow-2xl ring-2 ring-blue-300/60 bg-white/10 backdrop-blur-md">
+          <img src="assets/masar-logo.svg" alt="Masar Logo" class="w-20 h-20">
+        </div>
+        <div class="flex items-center justify-center gap-3 mb-2.5">
+          <h1 class="text-4xl sm:text-5xl font-black tracking-[0.22em] text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.45)]">MASAR</h1>
+          <span class="px-3 py-1 rounded-lg text-sm font-bold bg-white/15 text-teal-200 border border-teal-300/40 backdrop-blur-sm shadow-md">مسار</span>
+        </div>
+        <p class="inline-block px-4 py-1.5 rounded-full text-xs sm:text-sm text-blue-100 font-semibold bg-white/10 backdrop-blur-md border border-white/20 shadow-sm">
+          Precision End-to-End Hardware &amp; Production Traceability Platform
+        </p>
+      </div>
+
+      <!-- Foreground Two Highlighted Card-Type Buttons: About & Trace -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-3xl mx-auto">
+        <!-- Card Button 1: About -->
+        <a href="about.html"
+           id="landing-btn-about"
+           class="masar-landing-card masar-landing-card-about group text-left rounded-2xl p-8 flex flex-col justify-between min-h-[268px] no-underline">
+          <div>
+            <div class="flex items-center justify-between mb-6">
+              <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-teal-500 to-sky-600 flex items-center justify-center text-white shadow-lg shadow-teal-500/30 group-hover:scale-105 transition-transform">
+                <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 21a9 9 0 100-18 9 9 0 000 18z" />
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M3.6 9h16.8M3.6 15h16.8M12 3a14.5 14.5 0 010 18M12 3a14.5 14.5 0 000 18" />
+                </svg>
+              </div>
+              <span class="px-3 py-1 rounded-full text-[10px] font-mono font-extrabold uppercase tracking-widest bg-teal-50 text-teal-800 border border-teal-300">
+                Platform
+              </span>
+            </div>
+            <h2 class="text-2xl font-black text-slate-900 tracking-tight mb-2.5 group-hover:text-teal-700 transition-colors">
+              About
+            </h2>
+            <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              Discover what Masar offers, explore full production-unit customizability, and reach out for product information.
+            </p>
+          </div>
+          <div class="mt-7 pt-4 border-t border-slate-100">
+            <span class="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-teal-600 to-sky-600 group-hover:from-teal-700 group-hover:to-sky-700 text-white text-xs font-bold shadow-md flex items-center justify-between transition-all">
+              <span>Explore Product &amp; Contact</span>
+              <span class="text-base transform group-hover:translate-x-1 transition-transform">→</span>
+            </span>
+          </div>
+        </a>
+
+        <!-- Card Button 2: Trace -->
+        <button type="button"
+                id="landing-btn-trace"
+                class="masar-landing-card masar-landing-card-trace group text-left rounded-2xl p-8 flex flex-col justify-between min-h-[268px] cursor-pointer">
+          <div>
+            <div class="flex items-center justify-between mb-6">
+              <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-sky-600 to-indigo-600 flex items-center justify-center text-white shadow-lg shadow-indigo-500/30 group-hover:scale-105 transition-transform">
+                <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z" />
+                </svg>
+              </div>
+              <span class="px-3 py-1 rounded-full text-[10px] font-mono font-extrabold uppercase tracking-widest bg-indigo-50 text-indigo-800 border border-indigo-300">
+                Portal
+              </span>
+            </div>
+            <h2 class="text-2xl font-black text-slate-900 tracking-tight mb-2.5 group-hover:text-indigo-700 transition-colors">
+              Trace
+            </h2>
+            <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              Sign in to access production units, monitor live operational status, and operate authorized workstations.
+            </p>
+          </div>
+          <div class="mt-7 pt-4 border-t border-slate-100">
+            <span class="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-sky-600 to-indigo-600 group-hover:from-sky-700 group-hover:to-indigo-700 text-white text-xs font-bold shadow-md flex items-center justify-between transition-all">
+              <span>Sign In to Workspace</span>
+              <span class="text-base transform group-hover:translate-x-1 transition-transform">→</span>
+            </span>
+          </div>
+        </button>
+      </div>
+    </section>
+
+    <!-- ============================================================= -->
+    <!-- 1. LOGIN GATE VIEW (Opened from Trace over live animation)    -->
+    <!-- ============================================================= -->
+    <section id="section-login" class="hidden max-w-md mx-auto my-12">
+      <div class="bg-white border border-slate-200 rounded-2xl p-8 shadow-2xl relative overflow-hidden">
+        <div class="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-indigo-500 via-sky-500 to-teal-500"></div>
+
+        <button type="button"
+                id="btn-login-back"
+                class="mb-3 inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-500 hover:text-indigo-700 transition-colors">
+          <span>←</span><span>Back</span>
+        </button>
+
+        <div class="text-center mb-6">
+          <div class="w-16 h-16 mx-auto mb-3 shadow-lg rounded-2xl overflow-hidden shadow-indigo-200">
+            <img src="assets/masar-logo.svg" alt="Masar" class="w-16 h-16">
+          </div>
+          <div class="flex items-center justify-center space-x-2">
+            <h2 class="text-xl font-extrabold text-gray-900 tracking-tight">MASAR</h2>
+            <span class="text-xs px-2 py-0.5 rounded font-bold bg-teal-50 text-teal-700 border border-teal-200">مسار</span>
+          </div>
+          <p class="text-xs text-gray-500 mt-1">Industrial Execution & Multi-Facility Traceability Engine</p>
+        </div>
+
+        <!-- Horizontal Tab Switcher: Sign In vs Accept Invitation -->
+        <div class="grid grid-cols-2 gap-1.5 mb-5 text-xs font-bold bg-slate-100 p-1.5 rounded-xl border border-gray-200">
+          <button type="button" id="tab-login-signin"
+                  class="active py-2.5 px-3 rounded-lg text-center flex items-center justify-center space-x-1.5 transition-all bg-white text-indigo-700 shadow-sm border border-indigo-200">
+            <span>🔑</span><span>Sign In</span>
+          </button>
+          <button type="button" id="tab-login-register"
+                  class="py-2.5 px-3 rounded-lg text-center flex items-center justify-center space-x-1.5 transition-all text-gray-500 hover:text-gray-800 border border-transparent">
+            <span>✉️</span><span>Accept Invitation</span>
+          </button>
+        </div>
+
+        <!-- Feedback Alerts -->
+        <div id="login-error-msg" class="hidden mb-4 p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-700 text-xs font-semibold"></div>
+        <div id="login-success-msg" class="hidden mb-4 p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-700 text-xs font-semibold"></div>
+
+        <!-- 1. Sign In Form -->
+        <form id="form-login-signin" class="space-y-4">
+          <div>
+            <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1" for="login-email">
+              Email Address
+            </label>
+            <input type="email" id="login-email" required
+                   placeholder="operator@masar.internal or admin@masar.internal"
+                   class="w-full px-3.5 py-2.5 text-xs bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all text-gray-800">
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1" for="login-password">
+              Password
+            </label>
+            <input type="password" id="login-password" required
+                   placeholder="••••••••••••"
+                   class="w-full px-3.5 py-2.5 text-xs bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all text-gray-800">
+          </div>
+
+          <button type="submit" id="login-submit-btn"
+                  class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-md hover:shadow transition-all flex items-center justify-center space-x-2">
+            <span>Sign In</span>
+            <span class="text-xs">→</span>
+          </button>
+        </form>
+
+        <!-- 2. Accept Invitation & Register Form -->
+        <form id="form-login-register" class="hidden space-y-3">
+          <div class="p-2.5 bg-indigo-50 border border-indigo-200 rounded-lg text-[11px] text-indigo-900 leading-relaxed">
+            <strong>Invitation Registration:</strong> Enter the email address and one-time password (OTP) provided by your administrator. You must provide your Full Name and create a new password to activate your account.
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1" for="invite-reg-email">
+              Invited Email Address
+            </label>
+            <input type="email" id="invite-reg-email" required
+                   placeholder="invited.user@tii.ae"
+                   class="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1" for="invite-reg-otp">
+              One-Time Password (OTP)
+            </label>
+            <input type="password" id="invite-reg-otp" required
+                   placeholder="Enter temporary OTP password"
+                   class="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1" for="invite-reg-name">
+              Your Full Name
+            </label>
+            <input type="text" id="invite-reg-name" required
+                   placeholder="e.g. Jane Doe"
+                   class="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider" for="invite-reg-newpass">
+                New Password
+              </label>
+              <span class="text-[10px] text-gray-400">Min 8 chars, letters & digits</span>
+            </div>
+            <input type="password" id="invite-reg-newpass" required
+                   placeholder="Enter new permanent password"
+                   class="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1" for="invite-reg-confirmpass">
+              Confirm New Password
+            </label>
+            <input type="password" id="invite-reg-confirmpass" required
+                   placeholder="Confirm new permanent password"
+                   class="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
+          </div>
+
+          <button type="submit" id="invite-reg-submit-btn"
+                  class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-md hover:shadow transition-all flex items-center justify-center space-x-2">
+            <span>Activate Account & Sign In</span>
+            <span class="text-xs">→</span>
+          </button>
+        </form>
+      </div>
+    </section>
+
+
+    <!-- ============================================================= -->
+    <!-- 2. SERVER ADMIN GOVERNANCE CONSOLE (Orgs -> PUs -> PU Users)  -->
+    <!-- ============================================================= -->
+    <section id="section-admin-portal" class="hidden space-y-6">
+      <!-- Breadcrumb Trail -->
+      <div class="text-xs text-gray-500 mb-2 flex items-center space-x-2" id="admin-breadcrumbs">
+        <!-- Rendered by IndexPage -->
+      </div>
+
+      <!-- Dynamic Content Area (Production Units Grid -> PU Users List) -->
+      <div id="admin-content-area">
+        <!-- Injected dynamically by IndexPage -->
+      </div>
+    </section>
+
+    <!-- ============================================================= -->
+    <!-- 2.5 MULTI-PRODUCTION UNIT SELECTION                           -->
+    <!-- For PU Admins & Members who belong to multiple Production Units -->
+    <!-- ============================================================= -->
+    <section id="section-pu-selection" class="hidden space-y-6">
+      <div class="masar-page-banner bg-white border border-gray-200 rounded-xl p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div class="flex items-center space-x-2 mb-1">
+            <span class="px-2.5 py-0.5 bg-amber-50 text-amber-800 border border-amber-200 rounded text-xs font-bold font-mono">
+              Facility Selection
+            </span>
+            <span class="text-xs text-gray-400">·</span>
+            <span id="pu-selection-count-badge" class="text-xs text-gray-500 font-medium">Multiple Lines Assigned</span>
+          </div>
+          <h1 class="text-xl font-bold text-gray-900">
+            My Production Units
+          </h1>
+          <p class="text-xs text-gray-500 mt-1">
+            You hold administration or operational responsibilities across multiple production lines. Select a facility card below to enter its workspace.
+          </p>
+        </div>
+      </div>
+
+      <div id="pu-selection-cards-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+        <!-- Rendered dynamically by IndexPage.loadTenantUnits() -->
+      </div>
+    </section>
+
+    <!-- ============================================================= -->
+    <!-- 3. OPERATOR WORKSPACE (Assigned Leaf Workstations Grid)       -->
+    <!-- ============================================================= -->
+    <section id="section-operator-workspace" class="hidden space-y-6">
+      <div class="text-xs text-gray-500 flex items-center space-x-2" id="tenant-breadcrumbs">
+        <button type="button" id="tenant-breadcrumb-pu-link" class="hover:text-indigo-700 font-semibold">My Production Units</button>
+        <span>/</span>
+        <span id="tenant-breadcrumb-active-pu" class="font-bold text-gray-800">Workspace</span>
+      </div>
+      <div id="section-my-assigned-workstations" class="space-y-6"></div>
+    </section>
+
+  </main>
+
+  <!-- Footer -->
+  <footer class="mt-auto border-t border-gray-200 bg-white py-4 text-center text-xs text-gray-500">
+    <div class="max-w-7xl mx-auto px-6 flex justify-between items-center">
+      <span>Masar • © Technology Innovation Institute 2026. All Rights Reserved.</span>
+      <span class="font-mono text-[11px] text-gray-400">Masar Industrial Architecture</span>
+    </div>
+  </footer>
+  <script type="module" src="js/pages/IndexPage.js"></script>
+</body>
+</html>

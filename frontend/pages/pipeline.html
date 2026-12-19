@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Traceability Chain - Masar Manufacturing</title>
+  <link rel="icon" type="image/svg+xml" href="assets/masar-logo.svg">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="css/style.css?v=20261210s">
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col">
+  <header class="bg-[#1f2937] text-white border-b border-gray-800 shadow-sm sticky top-0 z-40">
+    <div class="max-w-7xl mx-auto px-6 py-2.5 flex flex-wrap items-center justify-between border-b border-gray-700/60 text-xs">
+      <div class="flex items-center space-x-3">
+        <a href="index.html" class="w-8 h-8 flex items-center justify-center shadow-md rounded-lg overflow-hidden hover:opacity-90 transition-opacity">
+          <img src="assets/masar-logo.svg" alt="Masar Logo" class="w-8 h-8">
+        </a>
+        <div>
+          <div class="flex items-center space-x-2">
+            <a href="index.html" class="font-extrabold tracking-wide text-sm hover:text-indigo-300 transition-colors">MASAR</a>
+            <span class="px-2 py-0.2 rounded text-[10px] font-mono bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">Industrial Hardware Flow</span>
+          </div>
+          <span class="text-gray-400 text-[11px]">Production Traceability Platform</span>
+        </div>
+      </div>
+      <div id="header-user-controls" class="flex items-center"></div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto p-6 w-full flex-1 space-y-6">
+    <div id="pipeline-hero-card" class="masar-page-banner-dark bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-2xl p-5 shadow-md border border-gray-800">
+      <div class="flex items-center space-x-3.5">
+        <div class="w-12 h-12 rounded-xl bg-teal-400/20 border border-teal-300/35 text-teal-200 flex items-center justify-center text-2xl shadow-sm shrink-0">🏭</div>
+        <div>
+          <h1 id="pipeline-pu-name" class="text-lg font-extrabold tracking-tight text-white">Traceability Chain</h1>
+          <div class="text-xs text-sky-100/80 font-medium mt-0.5">Divisions &amp; Operational Work Centers</div>
+        </div>
+      </div>
+    </div>
+    <div id="pipeline-stages-container"></div>
+  </main>
+
+  <footer class="mt-auto border-t border-gray-200 bg-white py-4 text-center text-xs text-gray-500">
+    <div class="max-w-7xl mx-auto px-6 flex justify-between items-center">
+      <span>Masar • © Technology Innovation Institute 2026. All Rights Reserved.</span>
+      <span class="font-mono text-[11px] text-gray-400">Masar Industrial Architecture</span>
+    </div>
+  </footer>
+  <script type="module" src="js/pages/PipelinePage.js"></script>
+</body>
+</html>
