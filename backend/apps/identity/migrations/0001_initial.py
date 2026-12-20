@@ -189,7 +189,7 @@ class Migration(migrations.Migration):
                 ('description', models.TextField(blank=True, default='')),
                 ('unit_category', models.CharField(choices=[('DIVISION', 'Division'), ('WORK_CENTER', 'Work Center')], default='WORK_CENTER', max_length=32)),
                 ('parent_stage_key', models.CharField(blank=True, default='', max_length=64)),
-                ('stage_role', models.CharField(choices=[('GENERAL', 'General / Standard Work Center'), ('INTAKE', 'Incoming Intake / Receive'), ('INCOMING_INSPECTION', 'Incoming Inspection / QA Gate'), ('STORE', 'Cleanroom Store / Inventory'), ('BUILD', 'Build / Assembly'), ('TEST', 'QA Testing / Characterization'), ('PACKAGE', 'Packaging'), ('RELEASE', 'Final Release / Acceptance')], default='GENERAL', max_length=32)),
+                ('stage_role', models.CharField(choices=[('GENERAL', 'General / Standard Work Center'), ('INTAKE', 'Incoming Intake / Receive'), ('INCOMING_INSPECTION', 'Incoming Inspection / QA Gate'), ('STORE', 'Store / Inventory'), ('BUILD', 'Build / Assembly'), ('TEST', 'QA Testing / Characterization'), ('PACKAGE', 'Packaging'), ('RELEASE', 'Final Release / Acceptance')], default='GENERAL', max_length=32)),
                 ('allow_drop_faulty', models.BooleanField(blank=True, default=None, null=True)),
                 ('output_product_name', models.CharField(blank=True, default='', max_length=255)),
                 ('output_product_code', models.CharField(blank=True, default='', max_length=64)),

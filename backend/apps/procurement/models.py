@@ -30,7 +30,7 @@ class PurchaseOrderStatus:
     CLOSED = 'Closed'
 
 class PurchaseOrder(models.Model):
-    """Vendor procurement orders for cleanroom components and raw hardware."""
+    """Vendor procurement orders for components and raw hardware."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     production_unit = models.ForeignKey(
         'identity.ProductionUnit',

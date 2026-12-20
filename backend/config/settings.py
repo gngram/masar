@@ -23,7 +23,7 @@ def _load_dotenv(env_path: Path) -> None:
 
 _load_dotenv(BASE_DIR / '.env')
 
-SECRET_KEY = os.environ.get('SECRET_KEY', 'masar-in-prod-traceability-secret-key-2026-tii-dev-only')
+SECRET_KEY = os.environ.get('SECRET_KEY', 'masar-in-prod-traceability-secret-key-2026-dev-only')
 
 DEBUG = os.environ.get('DEBUG', 'True').lower() in ('true', '1', 'yes')
 IS_TESTING = 'test' in sys.argv

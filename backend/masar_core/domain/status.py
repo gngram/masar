@@ -13,7 +13,7 @@ from backend.masar_core.domain.enums import (
 
 
 class StockStatus:
-    """Aggregates cleanroom stock status categorized into Procured, Good, and Faulty."""
+    """Aggregates inventory stock status categorized into Procured, Good, and Faulty."""
 
     def __init__(self, production_unit_id: str | None = None):
         self.production_unit_id = str(production_unit_id) if production_unit_id else None

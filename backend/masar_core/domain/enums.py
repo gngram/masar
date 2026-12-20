@@ -31,7 +31,7 @@ class StageRole:
         (GENERAL, 'General / Standard Work Center'),
         (INTAKE, 'Incoming Intake / Receive'),
         (INCOMING_INSPECTION, 'Incoming Inspection / QA Gate'),
-        (STORE, 'Cleanroom Store / Inventory'),
+        (STORE, 'Store / Inventory'),
         (BUILD, 'Build / Assembly'),
         (TEST, 'QA Testing / Characterization'),
         (PACKAGE, 'Packaging'),

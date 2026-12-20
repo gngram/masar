@@ -27,7 +27,7 @@ export class StageRole {
     { value: StageRole.GENERAL, label: 'General / Standard Work Center' },
     { value: StageRole.INTAKE, label: 'Incoming Intake / Receive' },
     { value: StageRole.INCOMING_INSPECTION, label: 'Incoming Inspection / QA Gate' },
-    { value: StageRole.STORE, label: 'Cleanroom Store / Inventory' },
+    { value: StageRole.STORE, label: 'Store / Inventory' },
     { value: StageRole.BUILD, label: 'Build / Assembly' },
     { value: StageRole.TEST, label: 'QA Testing / Characterization' },
     { value: StageRole.PACKAGE, label: 'Packaging' },

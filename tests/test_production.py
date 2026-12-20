@@ -4,67 +4,75 @@ from backend.apps.production.models import ProductionUnit
 class ProductionTests(TestCase):
     def setUp(self):
         self.client = Client()
-        self.alice = ProductionUnit.objects.create(
-            serial_number="TX-ALICE-01",
-            unit_type="SENDER_ALICE",
+        self.unit_a = ProductionUnit.objects.create(
+            serial_number="UNIT-A-01",
+            unit_type="MODULE_A",
             hw_revision="REV-3.2-A",
             mechanical_revision="MECH-IP67",
             sw_version="v2.4.1",
             fw_version="v4.1.0",
-            fw_checksum_sha256="hash-alice"
+            fw_checksum_sha256="hash-unit-a"
         )
-        self.bob = ProductionUnit.objects.create(
-            serial_number="RX-BOB-01",
-            unit_type="RECEIVER_BOB",
+        self.unit_b = ProductionUnit.objects.create(
+            serial_number="UNIT-B-01",
+            unit_type="MODULE_B",
             hw_revision="REV-3.2-A",
             mechanical_revision="MECH-IP67",
             sw_version="v2.4.1",
             fw_version="v4.1.0",
-            fw_checksum_sha256="hash-bob"
+            fw_checksum_sha256="hash-unit-b"
         )
 
     def test_pair_and_unpair_units(self):
+        # Reject self-pairing
+        res_self = self.client.post('/api/v1/production/pair', {
+            'primary_unit_id': str(self.unit_a.id),
+            'peer_unit_id': str(self.unit_a.id),
+            'system_set_id': 'SET-SELF-01'
+        }, content_type='application/json')
+        self.assertEqual(res_self.status_code, 400)
+
         # Pair
         res = self.client.post('/api/v1/production/pair', {
-            'sender_id': str(self.alice.id),
-            'receiver_id': str(self.bob.id),
+            'primary_unit_id': str(self.unit_a.id),
+            'peer_unit_id': str(self.unit_b.id),
             'system_set_id': 'SET-ALPHA-01'
         }, content_type='application/json')
         self.assertEqual(res.status_code, 200)
 
-        self.alice.refresh_from_db()
-        self.bob.refresh_from_db()
-        self.assertEqual(self.alice.system_set_id, 'SET-ALPHA-01')
-        self.assertEqual(self.alice.paired_peer_serial, self.bob.serial_number)
-        self.assertEqual(self.bob.paired_peer_serial, self.alice.serial_number)
+        self.unit_a.refresh_from_db()
+        self.unit_b.refresh_from_db()
+        self.assertEqual(self.unit_a.system_set_id, 'SET-ALPHA-01')
+        self.assertEqual(self.unit_a.paired_peer_serial, self.unit_b.serial_number)
+        self.assertEqual(self.unit_b.paired_peer_serial, self.unit_a.serial_number)
 
         # Unpair
-        res_unpair = self.client.post(f'/api/v1/production/units/{self.alice.id}/unpair')
+        res_unpair = self.client.post(f'/api/v1/production/units/{self.unit_a.id}/unpair')
         self.assertEqual(res_unpair.status_code, 200)
-        self.alice.refresh_from_db()
-        self.bob.refresh_from_db()
-        self.assertIsNone(self.alice.system_set_id)
-        self.assertIsNone(self.bob.system_set_id)
+        self.unit_a.refresh_from_db()
+        self.unit_b.refresh_from_db()
+        self.assertIsNone(self.unit_a.system_set_id)
+        self.assertIsNone(self.unit_b.system_set_id)
 
     def test_add_rework_and_test(self):
         # Add rework
-        res_rwk = self.client.post(f'/api/v1/production/units/{self.alice.id}/rework', {
+        res_rwk = self.client.post(f'/api/v1/production/units/{self.unit_a.id}/rework', {
             'rework_ticket': 'RWK-001',
             'description': 'Thermal alignment',
             'action_taken': 'Adjusted heatsink'
         }, content_type='application/json')
         self.assertEqual(res_rwk.status_code, 200)
-        self.alice.refresh_from_db()
-        self.assertEqual(len(self.alice.rework_history), 1)
+        self.unit_a.refresh_from_db()
+        self.assertEqual(len(self.unit_a.rework_history), 1)
 
         # Add test
-        res_test = self.client.post(f'/api/v1/production/units/{self.alice.id}/tests', {
+        res_test = self.client.post(f'/api/v1/production/units/{self.unit_a.id}/tests', {
             'passed': True,
-            'optical_metrics': {'visibility': 99.2}
+            'metrics': {'pass_rate': 99.2}
         }, content_type='application/json')
         self.assertEqual(res_test.status_code, 200)
-        self.alice.refresh_from_db()
-        self.assertEqual(self.alice.release_status, 'TEST_PASSED')
+        self.unit_a.refresh_from_db()
+        self.assertEqual(self.unit_a.release_status, 'TEST_PASSED')
 
     def test_settings_and_healthz(self):
         self.assertEqual(self.client.get('/api/v1/cards/settings').status_code, 404)
@@ -103,16 +111,16 @@ class ProductionTests(TestCase):
         )
 
         HardwareUnit.objects.create(
-            production_unit=pu_a, serial_number='SN-ALPHA-1', unit_type='SENDER_ALICE',
+            production_unit=pu_a, serial_number='SN-ALPHA-1', unit_type='MODULE_A',
             hw_revision='R1', mechanical_revision='M1', sw_version='1.0', fw_version='1.0', fw_checksum_sha256='abc'
         )
         HardwareUnit.objects.create(
-            production_unit=pu_b, serial_number='SN-BETA-1', unit_type='RECEIVER_BOB',
+            production_unit=pu_b, serial_number='SN-BETA-1', unit_type='MODULE_B',
             hw_revision='R1', mechanical_revision='M1', sw_version='1.0', fw_version='1.0', fw_checksum_sha256='def'
         )
 
-        StockItem.objects.create(production_unit=pu_a, item_code='STK-A1', name='Laser A', category='GOOD', quantity_on_hand=5)
-        StockItem.objects.create(production_unit=pu_b, item_code='STK-B1', name='Detector B', category='FAULTY', quantity_on_hand=3)
+        StockItem.objects.create(production_unit=pu_a, item_code='STK-A1', name='Component A', category='GOOD', quantity_on_hand=5)
+        StockItem.objects.create(production_unit=pu_b, item_code='STK-B1', name='Component B', category='FAULTY', quantity_on_hand=3)
 
         # Procurement scoped to PU-A
         proc_res = self.client.get(f'/api/v1/cards/procurement?pu_id={pu_a.id}')
@@ -125,8 +133,8 @@ class ProductionTests(TestCase):
         prod_res = self.client.get(f'/api/v1/cards/production-status?pu_id={pu_a.id}')
         self.assertEqual(prod_res.status_code, 200)
         prod_data = prod_res.json()['data']
-        self.assertEqual(prod_data['total_senders'], 1)
-        self.assertEqual(prod_data['total_receivers'], 0)
+        self.assertEqual(prod_data['total_units'], 1)
+        self.assertEqual(prod_data['unit_type_counts'], {'MODULE_A': 1})
         self.assertEqual([u['serial_number'] for u in prod_data['units']], ['SN-ALPHA-1'])
 
         # Stock scoped to PU-B

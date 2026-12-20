@@ -311,7 +311,7 @@ class CustomRolesView(APIView):
             {'role_key': 'PU_ADMIN', 'name': 'Production Unit Admin', 'description': 'Full administrative control over production line.'},
             {'role_key': 'LINE_ENGINEER', 'name': 'Line Engineer', 'description': 'Assembly execution and rework authorization.'},
             {'role_key': 'QA_INSPECTOR', 'name': 'QA Inspector', 'description': 'Quality gate approval and test reporting.'},
-            {'role_key': 'CLEANROOM_OPERATOR', 'name': 'Cleanroom Operator', 'description': 'Stock movements and workstation processing.'},
+            {'role_key': 'WORKSTATION_OPERATOR', 'name': 'Workstation Operator', 'description': 'Stock movements and workstation processing.'},
         ]
         pu = ProductionUnit.objects.filter(id=pu_id).first()
         custom = list(pu.custom_roles) if (pu and pu.custom_roles) else []

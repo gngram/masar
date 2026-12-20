@@ -64,7 +64,7 @@ class PurchaseOrderListView(APIView):
 
         supp_name = d.get('supplier_name', '').strip()
         if not supp_name:
-            supp_name = "External Cleanroom Supplier"
+            supp_name = "External Supplier"
 
         supp, _ = Company.objects.get_or_create(name=supp_name, defaults={'is_supplier': True})
         
@@ -161,7 +161,7 @@ class PurchaseOrderReceiveView(APIView):
 
         data = request.data
         received_items = data.get('received_items', [])
-        operator = data.get('operator') or 'Cleanroom Receiving Operator'
+        operator = data.get('operator') or 'Receiving Operator'
         pu_id = data.get('pu_id', '')
 
         # 2. Resolve Production Unit
@@ -196,7 +196,7 @@ class PurchaseOrderReceiveView(APIView):
                 received_qty = float(rec.get('received_qty', 0) or 0)
                 faulty_qty = float(rec.get('faulty_qty', 0) or 0)
                 defect_reason = rec.get('defect_reason', '').strip()
-                storage_location = rec.get('storage_location', '').strip() or 'Cleanroom Inbound Receiving'
+                storage_location = rec.get('storage_location', '').strip() or 'Inbound Receiving'
 
                 if received_qty <= 0:
                     continue

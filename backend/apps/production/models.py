@@ -29,7 +29,7 @@ class BuildOrder(models.Model):
         return f"{self.reference} ({self.title}) - {self.status}"
 
 class ProductionUnit(models.Model):
-    """Core hardware traceability register for Alice (Sender) and Bob (Receiver) units."""
+    """Core hardware traceability register for serialized production units."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     production_unit = models.ForeignKey(
         'identity.ProductionUnit',
@@ -39,7 +39,7 @@ class ProductionUnit(models.Model):
         related_name='hardware_units',
     )
     serial_number = models.CharField(max_length=128, unique=True)
-    unit_type = models.CharField(max_length=64)  # SENDER_ALICE, RECEIVER_BOB
+    unit_type = models.CharField(max_length=64)  # e.g. MODULE_A, MODULE_B, FINAL_ASSEMBLY
     system_set_id = models.CharField(max_length=128, null=True, blank=True)
     paired_peer_serial = models.CharField(max_length=128, null=True, blank=True)
     product_baseline = models.JSONField(default=dict, blank=True)

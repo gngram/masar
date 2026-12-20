@@ -1,4 +1,4 @@
-"""Cleanroom Store / Inventory Work Center."""
+"""Store / Inventory Work Center."""
 from backend.masar_core.domain.enums import StageRole
 from backend.masar_core.domain.work_unit import WorkCenter
 

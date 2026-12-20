@@ -18,7 +18,7 @@ class StockLocation(models.Model):
         return self.path or self.name
 
 class StockItem(models.Model):
-    """Cleanroom inventory and Masar Stock Item with serial tracking."""
+    """Inventory and Masar Stock Item with serial tracking."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     production_unit = models.ForeignKey(
         'identity.ProductionUnit',

@@ -92,23 +92,27 @@ class ProductionUnitDetailView(APIView):
 
 class PairUnitsView(APIView):
     def post(self, request):
-        sender_id = request.data.get('sender_id')
-        receiver_id = request.data.get('receiver_id')
+        primary_unit_id = request.data.get('primary_unit_id')
+        peer_unit_id = request.data.get('peer_unit_id')
         system_set_id = request.data.get('system_set_id', '').strip()
 
-        if not sender_id or not receiver_id or not system_set_id:
-            return api_response(success=False, error="sender_id, receiver_id, and system_set_id are required", status_code=status.HTTP_400_BAD_REQUEST)
+        if not primary_unit_id or not peer_unit_id or not system_set_id:
+            return api_response(
+                success=False,
+                error="primary_unit_id, peer_unit_id, and system_set_id are required",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
 
-        sender = ProductionUnit.objects.filter(id=sender_id).first()
-        receiver = ProductionUnit.objects.filter(id=receiver_id).first()
+        primary = ProductionUnit.objects.filter(id=primary_unit_id).first()
+        peer = ProductionUnit.objects.filter(id=peer_unit_id).first()
 
-        if not sender or not receiver:
+        if not primary or not peer:
             return api_response(success=False, error="One or both units not found", status_code=status.HTTP_404_NOT_FOUND)
 
-        if sender.unit_type == receiver.unit_type:
-            return api_response(success=False, error="Can only pair one SENDER with one RECEIVER", status_code=status.HTTP_400_BAD_REQUEST)
+        if primary.id == peer.id:
+            return api_response(success=False, error="Cannot pair a unit with itself", status_code=status.HTTP_400_BAD_REQUEST)
 
-        sender.pair_with(receiver, system_set_id)
+        primary.pair_with(peer, system_set_id)
         return api_response(data={"message": "Units paired successfully", "system_set_id": system_set_id})
 
 class UnpairUnitView(APIView):
@@ -174,7 +178,7 @@ class AddTestExecutionView(APIView):
             "test_procedure_rev": request.data.get('test_procedure_rev', 'PROC-FAT-REV-3'),
             "test_date": timezone.now().isoformat(),
             "passed": passed,
-            "optical_metrics": request.data.get('optical_metrics', {}),
+            "metrics": request.data.get('metrics', {}),
             "test_report_id": request.data.get('test_report_id', f"TR-{uuid.uuid4().hex[:6].upper()}"),
             "test_report_revision": request.data.get('test_report_revision', 'Rev 1.0'),
             "report_url": request.data.get('report_url', ''),
@@ -225,8 +229,10 @@ class ProductionStatusCardView(APIView):
         pu_uuid, has_filter = _parse_pu_uuid(request.query_params.get('pu_id') or request.query_params.get('pu'))
         if has_filter:
             units = units.filter(production_unit_id=pu_uuid) if pu_uuid else units.none()
-        senders = sum(1 for u in units if 'SENDER' in u.unit_type.upper())
-        receivers = sum(1 for u in units if 'RECEIVER' in u.unit_type.upper())
+        unit_type_counts = {}
+        for u in units:
+            utype = (u.unit_type or 'UNSPECIFIED').strip()
+            unit_type_counts[utype] = unit_type_counts.get(utype, 0) + 1
         paired = len(set(u.system_set_id for u in units if u.system_set_id))
         reworks = sum(1 for u in units if len(u.rework_history) > 0)
         deviations = sum(len(u.deviations) for u in units)
@@ -361,8 +367,8 @@ class ProductionStatusCardView(APIView):
             "unit_availability": unit_availability,
             "final_stage_outputs": final_stage_outputs,
             "units": [serialize_unit(u) for u in units],
-            "total_senders": senders,
-            "total_receivers": receivers,
+            "total_units": len(units),
+            "unit_type_counts": unit_type_counts,
             "total_paired_sets": paired,
             "units_under_rework": reworks,
             "active_deviations": deviations,

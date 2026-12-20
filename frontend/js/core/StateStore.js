@@ -93,7 +93,7 @@ export class StateStore {
     return `${(n / (1024 * 1024)).toFixed(2)} MB`;
   }
 
-  static getStageIcon(stageKey, stageRole = '') {
+  static getStageIcon(_stageKey, stageRole = '') {
     const role = String(stageRole || '').toUpperCase();
     if (role === 'INTAKE') return '📥';
     if (role === 'INCOMING_INSPECTION') return '🔍';
@@ -102,16 +102,6 @@ export class StateStore {
     if (role === 'TEST') return '🔬';
     if (role === 'PACKAGE') return '🎁';
     if (role === 'RELEASE') return '🛡️';
-    const k = String(stageKey || '').toUpperCase();
-    if (k.includes('RECEIVE') || k.includes('INTAKE')) return '📥';
-    if (k.includes('VERIFY') || k.includes('INSPECT')) return '🔍';
-    if (k.includes('STORE') || k.includes('STOCK')) return '📦';
-    if (k.includes('KIT')) return '📋';
-    if (k.includes('BUILD') || k.includes('ASSEM') || k.includes('SUB')) return '⚙️';
-    if (k.includes('CALIBRAT') || k.includes('ALIGN')) return '📐';
-    if (k.includes('TEST') || k.includes('QA')) return '🔬';
-    if (k.includes('PACK')) return '🎁';
-    if (k.includes('RELEASE') || k.includes('SHIP')) return '🛡️';
     return '⚡';
   }
 
