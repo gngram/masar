@@ -55,6 +55,11 @@ export class SettingsPage {
     const root = document.getElementById('settings-app-root');
     if (!root) return;
 
+    if (!this.userManager.isServerAdmin() && !this.userManager.isPUAdmin()) {
+      root.innerHTML = this._renderAccessDenied('Administrator privileges are required to access Production Unit customization.');
+      return;
+    }
+
     this._renderShell(root);
     await this.nav.resolvePuContext({
       headerSwitcherId: 'pu-switcher-select',
@@ -64,6 +69,13 @@ export class SettingsPage {
         this.creatingUnit = false;
         this.returnParentDivision = null;
         this._updateBanner();
+        if (!this.userManager.isServerAdmin() && !this.userManager.isPUAdmin(pu.id)) {
+          const host = document.getElementById('settings-pane-host');
+          if (host) {
+            host.innerHTML = this._renderAccessDenied(`You do not have administrator privileges for ${pu.name || pu.code}.`);
+          }
+          return;
+        }
         await this.reloadAll();
         if (this._pendingEditKey) {
           const target = this.stages.find(
@@ -79,6 +91,20 @@ export class SettingsPage {
         }
       },
     });
+  }
+
+  _renderAccessDenied(message) {
+    return `
+      <div class="bg-white border border-rose-200 rounded-2xl p-8 shadow-sm text-center max-w-xl mx-auto mt-6 space-y-4">
+        <div class="text-4xl">🔒</div>
+        <h1 class="text-lg font-extrabold text-gray-900">Administrator Access Required</h1>
+        <p class="text-xs text-gray-600">${esc(message)}</p>
+        <div>
+          <a href="index.html" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm">
+            ← Return to Main Page
+          </a>
+        </div>
+      </div>`;
   }
 
   _renderShell(root) {

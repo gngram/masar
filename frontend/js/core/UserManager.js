@@ -45,12 +45,21 @@ export class UserManager {
     });
   }
 
+  _clearPuSession() {
+    [
+      'masar_selected_pu',
+      'masar_selected_bu',
+      'masar_active_tenant_pu_id',
+      'masar_active_pu_name',
+    ].forEach((k) => sessionStorage.removeItem(k));
+  }
+
   setSession(token, user, isServerAdmin = false) {
     localStorage.setItem('masar_token', token);
     localStorage.setItem('masar_user', JSON.stringify(user || null));
     localStorage.setItem('masar_is_server_admin', isServerAdmin ? 'true' : 'false');
+    localStorage.setItem('masar_user_roles', JSON.stringify((user && user.roles) || []));
     if (user) {
-      if (user.roles) localStorage.setItem('masar_user_roles', JSON.stringify(user.roles));
       if (user.full_name) localStorage.setItem('masar_user_full_name', user.full_name);
       if (user.email) localStorage.setItem('masar_user_email', user.email);
       localStorage.setItem('masar_user_is_server_admin', isServerAdmin ? 'true' : 'false');
@@ -67,17 +76,13 @@ export class UserManager {
       'masar_user_email',
       'masar_user_is_server_admin',
     ].forEach((k) => localStorage.removeItem(k));
-    [
-      'masar_selected_pu',
-      'masar_selected_bu',
-      'masar_active_tenant_pu_id',
-      'masar_active_pu_name',
-    ].forEach((k) => sessionStorage.removeItem(k));
+    this._clearPuSession();
   }
 
   async login(email, password) {
     const resp = await this.client.post('/identity/login', { email, password });
     const userObj = resp.admin || resp.user;
+    this._clearPuSession();
     this.setSession(resp.token, userObj, resp.is_server_admin === true);
     return resp;
   }
@@ -89,6 +94,7 @@ export class UserManager {
       full_name: fullName,
       new_password: newPassword,
     });
+    this._clearPuSession();
     this.setSession(resp.token, resp.user, false);
     return resp;
   }

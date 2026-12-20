@@ -158,10 +158,95 @@ def _test_boot_settings_flow_view(request):
     return HttpResponse(html)
 
 
+def _test_boot_operator_rbac_view(request):
+    tok = request.GET.get('token', '')
+    pu_id = request.GET.get('pu', '')
+    user_json = json.dumps({
+        'email': 'chrome.operator@masar.test',
+        'full_name': 'Chrome Operator',
+        'role': 'OPERATOR',
+        'is_server_admin': False,
+        'roles': [{'role': 'Operator:WC_OP', 'production_unit_id': pu_id}],
+    })
+    settings_url = f'/settings?pu={pu_id}'
+    html = (
+        '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>'
+        '<pre id="__rbac_result">PENDING</pre>'
+        '<script>'
+        f'localStorage.setItem("masar_token", {json.dumps(tok)});'
+        f'localStorage.setItem("masar_user", {json.dumps(user_json)});'
+        'localStorage.setItem("masar_is_server_admin", "false");'
+        'localStorage.setItem("masar_user_is_server_admin", "false");'
+        'localStorage.setItem("masar_user_email", "chrome.operator@masar.test");'
+        'localStorage.setItem("masar_user_full_name", "Chrome Operator");'
+        f'localStorage.setItem("masar_user_roles", {json.dumps(json.dumps([{"role": "Operator:WC_OP", "production_unit_id": pu_id}]))});'
+        'const iframe = document.createElement("iframe");'
+        'iframe.style.width = "1280px"; iframe.style.height = "900px";'
+        'const resultEl = document.getElementById("__rbac_result");'
+        'const errors = [];'
+        'const report = {};'
+        'let step = 0;'
+        'const waitFor = (fn, timeoutMs = 5000) => new Promise((resolve, reject) => {'
+        '  const start = Date.now();'
+        '  const tick = () => {'
+        '    try { const v = fn(); if (v) return resolve(v); } catch (e) {}'
+        '    if (Date.now() - start > timeoutMs) return reject(new Error("Timed out at step " + step));'
+        '    setTimeout(tick, 30);'
+        '  };'
+        '  tick();'
+        '});'
+        'iframe.addEventListener("load", async () => {'
+        '  const win = iframe.contentWindow;'
+        '  const doc = iframe.contentDocument;'
+        '  win.addEventListener("error", (e) => errors.push("ERR: " + (e.message || e.error)));'
+        '  win.addEventListener("unhandledrejection", (e) => errors.push("REJ: " + (e.reason && e.reason.message || e.reason)));'
+        '  try {'
+        '    if (step === 0) {'
+        '      step = 1;'
+        '      await waitFor(() => {'
+        '        const op = doc.getElementById("section-operator-workspace");'
+        '        return op && !op.classList.contains("hidden") && doc.querySelector("[data-nav-home]");'
+        '      });'
+        '      report.operatorVisibleInitially = !doc.getElementById("section-operator-workspace").classList.contains("hidden");'
+        '      report.adminHiddenInitially = doc.getElementById("section-admin-portal").classList.contains("hidden");'
+        '      doc.querySelector("[data-nav-home]").click();'
+        '      await new Promise((r) => setTimeout(r, 350));'
+        '      report.adminHiddenAfterGoHome = doc.getElementById("section-admin-portal").classList.contains("hidden");'
+        '      report.operatorVisibleAfterGoHome = !doc.getElementById("section-operator-workspace").classList.contains("hidden");'
+        '      report.hasPuAdminTextAfterGoHome = doc.body.textContent.includes("PU Admin Portal");'
+        '      step = 2;'
+        f'      iframe.src = {json.dumps(settings_url)};'
+        '      return;'
+        '    }'
+        '    if (step === 2) {'
+        '      await waitFor(() => doc.body && doc.body.textContent.includes("Administrator Access Required"));'
+        '      report.settingsDeniedShown = doc.body.textContent.includes("Administrator Access Required");'
+        '      report.settingsTabCount = doc.querySelectorAll("[data-settings-tab]").length;'
+        '      report.errors = errors;'
+        '      report.ok = true;'
+        '      resultEl.textContent = JSON.stringify(report);'
+        '    }'
+        '  } catch (err) {'
+        '    report.ok = false;'
+        '    report.error = String(err && err.message || err);'
+        '    report.errors = errors;'
+        '    resultEl.textContent = JSON.stringify(report);'
+        '  }'
+        '});'
+        'iframe.src = "/";'
+        'document.body.appendChild(iframe);'
+        '</script></body></html>'
+    )
+    return HttpResponse(html)
+
+
 class _TestUrlConf:
     urlpatterns = [
         path('__test_boot_settings__', _test_boot_settings_view),
         path('__test_boot_settings_flow__', _test_boot_settings_flow_view),
+        path('__test_boot_operator_rbac__', _test_boot_operator_rbac_view),
+        path('', xframe_options_sameorigin(masar_urls.serve_page('index.html')), name='root'),
+        path('index.html', xframe_options_sameorigin(masar_urls.serve_page('index.html')), name='index'),
         path('settings', xframe_options_sameorigin(masar_urls.serve_page('settings.html')), name='settings_alias'),
         *masar_urls.urlpatterns,
     ]
@@ -381,3 +466,54 @@ class FrontendRuntimeSmokeTests(LiveServerTestCase):
         standalone.refresh_from_db()
         self.assertEqual(child.name, 'Updated Child WC')
         self.assertEqual(standalone.name, 'Updated Standalone WC')
+
+    @override_settings(STATIC_URL='/static/', ROOT_URLCONF=_TestUrlConf)
+    def test_operator_cannot_access_admin_portal_or_settings_in_chrome(self):
+        from backend.apps.identity.models import PipelineStage, ProductionUnit, TenantUser, UserRole
+        from backend.masar_core.domain.enums import StageRole, WorkUnitCategory
+        from backend.masar_core.managers.user_manager import UserManager
+
+        pu = ProductionUnit.objects.create(code='PU_RBAC', name='RBAC Test Line')
+        PipelineStage.objects.create(
+            production_unit=pu,
+            stage_key='WC_OP',
+            name='Operator Work Center',
+            unit_category=WorkUnitCategory.WORK_CENTER,
+            stage_role=StageRole.BUILD,
+            sequence_num=1,
+        )
+        operator = TenantUser.objects.create(
+            email='chrome.operator@masar.test',
+            full_name='Chrome Operator',
+            role='OPERATOR',
+            is_server_admin=False,
+            is_active=True,
+        )
+        operator.set_password('StrongPass1!')
+        operator.save()
+        UserRole.objects.create(user=operator, production_unit=pu, role='Operator:WC_OP')
+        token = UserManager.create_token(operator, is_server_admin=False).token
+
+        route = f'/__test_boot_operator_rbac__?token={token}&pu={pu.id}'
+        rc, dom, stderr = self._render_route(route, virtual_time_budget_ms=12000)
+        self.assertEqual(rc, 0, f'Chrome exited {rc}\n{stderr[:400]}')
+
+        match = re.search(r'<pre id="__rbac_result">([\s\S]*?)</pre>', dom)
+        self.assertIsNotNone(match, f'Missing __rbac_result in DOM:\n{dom[:500]}')
+        raw = (
+            match.group(1)
+            .replace('&quot;', '"')
+            .replace('&amp;', '&')
+            .replace('&lt;', '<')
+            .replace('&gt;', '>')
+        )
+        report = json.loads(raw)
+        self.assertTrue(report.get('ok'), f'Chrome RBAC test failed: {report}')
+        self.assertEqual(report.get('errors'), [], f'Unexpected JS errors: {report.get("errors")}')
+        self.assertTrue(report.get('operatorVisibleInitially'))
+        self.assertTrue(report.get('adminHiddenInitially'))
+        self.assertTrue(report.get('adminHiddenAfterGoHome'))
+        self.assertTrue(report.get('operatorVisibleAfterGoHome'))
+        self.assertFalse(report.get('hasPuAdminTextAfterGoHome'))
+        self.assertTrue(report.get('settingsDeniedShown'))
+        self.assertEqual(report.get('settingsTabCount'), 0)

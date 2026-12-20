@@ -58,7 +58,13 @@ export class IndexPage {
   }
 
   async init() {
-    this.nav.onGoHome = () => this.adminView.loadProductionUnits();
+    this.nav.onGoHome = () => {
+      if (this.userManager.isServerAdmin() || this.userManager.isPUAdmin()) {
+        this.adminView.loadProductionUnits();
+      } else {
+        this.operatorView.loadTenantUnits();
+      }
+    };
     this._bindLoginControls();
     document.getElementById('tenant-breadcrumb-pu-link')?.addEventListener('click', () => {
       this.operatorView.loadTenantUnits({ forceSelect: true });

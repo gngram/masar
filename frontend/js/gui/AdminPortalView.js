@@ -27,9 +27,11 @@ export class AdminPortalView extends GuiComponent {
   }
 
   async loadProductionUnits() {
+    const isServerAdmin = this.userManager.isServerAdmin();
+    const isPUAdmin = this.userManager.isPUAdmin();
+    if (!isServerAdmin && !isPUAdmin) return;
     this.onShowSection?.('admin');
     sessionStorage.removeItem('masar_selected_pu');
-    const isServerAdmin = this.userManager.isServerAdmin();
     this.onSetBreadcrumbs?.([
       { label: isServerAdmin ? 'Server Admin Governance' : 'PU Admin Portal' },
     ]);
@@ -43,7 +45,8 @@ export class AdminPortalView extends GuiComponent {
       </div>`;
 
     try {
-      const pus = isServerAdmin ? await ProductionUnit.listAll() : await ProductionUnit.listMine();
+      const rawPus = isServerAdmin ? await ProductionUnit.listAll() : await ProductionUnit.listMine();
+      const pus = isServerAdmin ? rawPus : rawPus.filter((pu) => this.userManager.isPUAdmin(pu.id));
       this.productionUnits = pus;
       if (this.nav) {
         this.nav.productionUnits = pus;

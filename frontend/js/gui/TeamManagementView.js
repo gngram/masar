@@ -50,6 +50,7 @@ export class TeamManagementView extends GuiComponent {
   }
 
   async selectPU(pu) {
+    if (!this.userManager.isServerAdmin() && !this.userManager.isPUAdmin(pu?.id)) return;
     this.onShowSection?.('admin');
     this.selectedPu = pu;
     this.stateStore.setActivePuId(pu.id);
