@@ -20,6 +20,7 @@ fi
 # shellcheck disable=SC1091
 source "$MASAR_ROOT/.venv/bin/activate"
 export PYTHONPATH="$MASAR_ROOT${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONDONTWRITEBYTECODE=1
 
 # Load optional .env file if present
 if [[ -f "$MASAR_ROOT/.env" ]]; then
