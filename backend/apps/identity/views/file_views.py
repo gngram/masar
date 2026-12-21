@@ -1,7 +1,6 @@
 """Thin DRF file, PDF slide, parameter PDF, CSV lot import, and contact inquiry views."""
 import uuid
 
-from django.db import transaction
 from django.http import FileResponse, JsonResponse
 from rest_framework import status
 from rest_framework.permissions import AllowAny
@@ -18,6 +17,7 @@ from backend.masar_core.domain.component import format_qty
 from backend.masar_core.domain.enums import AuditAction, ComponentStatus
 from backend.masar_core.domain.production_unit import ProductionUnitDomain
 from backend.masar_core.domain.work_centers import WorkCenterFactory
+from backend.masar_core.managers.database_manager import DatabaseManager
 from backend.masar_core.managers.file_manager import FileManager
 from backend.masar_core.managers.user_manager import UserManager
 
@@ -185,16 +185,18 @@ class StageBomLotCsvImportView(APIView):
 
         wc = WorkCenterFactory.from_model(stage, is_first_work_center=True)
         actor_id, actor_name = UserManager.get_actor(request)
+        from django.utils import timezone as dj_tz
+        now_ts = dj_tz.now()
         created_count = 0
         updated_count = 0
         imported_products = []
 
-        with transaction.atomic():
+        with DatabaseManager.atomic():
             for item in validated:
                 bom_comp = item['bom_component']
                 qty_str = format_qty(item['quantity'])
-                is_faulty_row = item['inspection_status'] == 'FAULTY'
-                row_status = ComponentStatus.REJECTED if is_faulty_row else ComponentStatus.AVAILABLE
+                row_status = ComponentStatus.WIP
+                row_insp = item['inspection_status'] if item['inspection_status'] == 'FAULTY' else 'PENDING'
                 if bom_comp.is_traceable:
                     count = int(item['quantity'])
                     serials = item['serials']
@@ -202,6 +204,7 @@ class StageBomLotCsvImportView(APIView):
                         sn = serials[idx] if idx < len(serials) else f"{wc.get_autotag_prefix()}{uuid.uuid4().hex[:8].upper()}"
                         imm = {
                             'is_traceable': True,
+                            'intake_wip': True,
                             'Quantity': '1',
                             'quantity': '1',
                             'po_number': item['po_number'],
@@ -215,15 +218,22 @@ class StageBomLotCsvImportView(APIView):
                             imm['coc_received'] = item['coc_received']
                         if item['internal_component_id']:
                             imm['internal_component_id'] = item['internal_component_id']
+                        pvals_tr = {'po_number': item['po_number'], 'batch_lot': item['batch_lot'], **item['extra_params']}
+                        if item['manufacturer']:
+                            pvals_tr.setdefault('supplier', item['manufacturer'])
                         existing = StageFinishedProduct.objects.filter(
                             production_unit=pu, stage_key=stage_key, serial_number=sn
                         ).first()
                         if existing:
                             existing.immutable_fields = {**(existing.immutable_fields or {}), **imm}
-                            existing.parameter_values = {**(existing.parameter_values or {}), **item['extra_params']}
-                            existing.inspection_status = item['inspection_status']
+                            existing.parameter_values = {**(existing.parameter_values or {}), **pvals_tr}
+                            existing.inspection_status = row_insp
                             existing.status = row_status
                             existing.defect_reason = item['defect_reason']
+                            existing.reserved_by = actor_id
+                            existing.reserved_by_name = actor_name
+                            existing.reserved_for_stage = stage_key
+                            existing.reserved_at = now_ts
                             existing.save()
                             updated_count += 1
                             imported_products.append({'id': str(existing.id), 'serial_number': existing.serial_number, 'product_code': existing.product_code})
@@ -235,11 +245,15 @@ class StageBomLotCsvImportView(APIView):
                                 product_code=bom_comp.component_id,
                                 product_name=bom_comp.component_name,
                                 status=row_status,
-                                inspection_status=item['inspection_status'],
+                                inspection_status=row_insp,
                                 defect_reason=item['defect_reason'],
                                 component_origin='PROCURED',
                                 immutable_fields=imm,
-                                parameter_values=dict(item['extra_params']),
+                                parameter_values=pvals_tr,
+                                reserved_by=actor_id,
+                                reserved_by_name=actor_name,
+                                reserved_for_stage=stage_key,
+                                reserved_at=now_ts,
                                 created_by=actor_name,
                             )
                             created_count += 1
@@ -255,8 +269,10 @@ class StageBomLotCsvImportView(APIView):
                     ).first()
                     imm = {
                         'is_traceable': False,
+                        'intake_wip': True,
                         'Quantity': qty_str,
                         'quantity': qty_str,
+                        'initial_quantity': qty_str,
                         'po_number': item['po_number'],
                         'batch_lot': item['batch_lot'],
                         'physical_condition': item['physical_condition'],
@@ -265,12 +281,18 @@ class StageBomLotCsvImportView(APIView):
                         **item['extra_params'],
                     }
                     pvals_lot = {'batch_lot': item['batch_lot'], 'po_number': item['po_number'], 'quantity': qty_str, **item['extra_params']}
+                    if item['manufacturer']:
+                        pvals_lot.setdefault('supplier', item['manufacturer'])
                     if existing_lot:
                         existing_lot.immutable_fields = {**(existing_lot.immutable_fields or {}), **imm}
                         existing_lot.parameter_values = {**(existing_lot.parameter_values or {}), **pvals_lot}
-                        existing_lot.inspection_status = item['inspection_status']
+                        existing_lot.inspection_status = row_insp
                         existing_lot.status = row_status
                         existing_lot.defect_reason = item['defect_reason']
+                        existing_lot.reserved_by = actor_id
+                        existing_lot.reserved_by_name = actor_name
+                        existing_lot.reserved_for_stage = stage_key
+                        existing_lot.reserved_at = now_ts
                         existing_lot.save()
                         updated_count += 1
                         imported_products.append({'id': str(existing_lot.id), 'serial_number': existing_lot.serial_number, 'product_code': existing_lot.product_code})
@@ -283,11 +305,15 @@ class StageBomLotCsvImportView(APIView):
                             product_code=bom_comp.component_id,
                             product_name=bom_comp.component_name,
                             status=row_status,
-                            inspection_status=item['inspection_status'],
+                            inspection_status=row_insp,
                             defect_reason=item['defect_reason'],
                             component_origin='PROCURED',
                             immutable_fields=imm,
                             parameter_values=pvals_lot,
+                            reserved_by=actor_id,
+                            reserved_by_name=actor_name,
+                            reserved_for_stage=stage_key,
+                            reserved_at=now_ts,
                             created_by=actor_name,
                         )
                         created_count += 1

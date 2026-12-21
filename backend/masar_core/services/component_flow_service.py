@@ -6,7 +6,7 @@ All methods return `(payload_dict, http_status_int)` so DRF views remain thin.
 import uuid
 from datetime import datetime, timezone as dt_timezone
 
-from django.db import models, transaction
+from django.db import models
 
 from backend.apps.identity.models import (
     ComponentPdfAttachment,
@@ -30,6 +30,7 @@ from backend.masar_core.domain.enums import (
 from backend.masar_core.domain.parameter import Parameter
 from backend.masar_core.domain.production_unit import ProductionUnitDomain
 from backend.masar_core.domain.work_centers import WorkCenterFactory
+from backend.masar_core.managers.database_manager import DatabaseManager
 from backend.masar_core.managers.file_manager import FileManager
 from backend.masar_core.managers.user_manager import UserManager
 
@@ -182,14 +183,19 @@ class ComponentFlowService:
         return True
 
     @staticmethod
-    def validate_stage_params(pu, stage, raw_params: dict) -> tuple[dict, str | None]:
+    def validate_stage_params(
+        pu,
+        stage,
+        raw_params: dict,
+        enforce_required: bool = False,
+    ) -> tuple[dict, str | None]:
         if not isinstance(raw_params, dict):
-            return {}, None
+            raw_params = {}
         keys = stage.assigned_parameters or []
         param_models = list(TrackingParameter.objects.filter(production_unit=pu, param_key__in=keys))
         params = [Parameter.from_model(p) for p in param_models]
         wc = WorkCenterFactory.from_model(stage)
-        return wc.validate_parameter_values(params, raw_params)
+        return wc.validate_parameter_values(params, raw_params, enforce_required=enforce_required)
 
     @staticmethod
     def _find_product(pu_id, product_id):
@@ -274,36 +280,51 @@ class ComponentFlowService:
         is_first = (not stage.is_division and stage.stage_key == first_key)
 
         if is_first:
+            configured_bom_map: dict[str, dict] = {}
+            for bi in (stage.bom_inputs or []):
+                if isinstance(bi, dict):
+                    bc = str(bi.get('item_code') or bi.get('component_id') or '').strip().upper()
+                    if bc:
+                        configured_bom_map[bc] = bi
+
             output_codes: set[str] = set()
-            for st in PipelineStage.objects.filter(production_unit=pu):
-                if st.output_product_code:
-                    output_codes.add(str(st.output_product_code).strip().upper())
-                for oi in (st.output_items or []):
-                    if isinstance(oi, dict):
-                        oc = str(oi.get('item_code') or oi.get('component_id') or '').strip().upper()
-                        if oc:
-                            output_codes.add(oc)
+            if not configured_bom_map:
+                for st in PipelineStage.objects.filter(production_unit=pu):
+                    if st.output_product_code:
+                        output_codes.add(str(st.output_product_code).strip().upper())
+                    for oi in (st.output_items or []):
+                        if isinstance(oi, dict):
+                            oc = str(oi.get('item_code') or oi.get('component_id') or '').strip().upper()
+                            if oc:
+                                output_codes.add(oc)
             items = []
             qs = MasterBomComponent.objects.filter(
                 models.Q(production_unit=pu) | models.Q(production_unit__isnull=True),
                 is_active=True,
             ).order_by('component_name', 'component_id')
             for mc in qs:
-                if mc.component_id.strip().upper() in output_codes:
+                cid_u = mc.component_id.strip().upper()
+                if configured_bom_map:
+                    if cid_u not in configured_bom_map:
+                        continue
+                elif cid_u in output_codes:
                     continue
                 if q and q not in mc.component_name.lower() and q not in mc.component_id.lower() and q not in (mc.category or '').lower():
                     continue
                 d = BomComponent.from_model(mc).to_dict()
+                cfg_entry = configured_bom_map.get(cid_u) or {}
                 d.update({
                     'item_code': mc.component_id,
                     'name': mc.component_name,
                     'manufacturer': mc.supplier or '',
+                    'default_quantity': format_qty(parse_qty(cfg_entry.get('quantity'), 1.0)) if cfg_entry else '1',
                     'source_type': 'BOM',
                 })
                 items.append(d)
             return {
                 'input_source': 'BOM',
                 'is_first_work_center': True,
+                'has_configured_inputs': bool(configured_bom_map),
                 'can_work': can_work,
                 'source_stages': [],
                 'items': items,
@@ -400,7 +421,7 @@ class ComponentFlowService:
             return {'error': 'Production unit or Work Center not found'}, 404
         source_keys = {s.stage_key for s in cls.get_source_stages(pu, stage)}
 
-        with transaction.atomic():
+        with DatabaseManager.atomic():
             comp = StageFinishedProduct.objects.select_for_update().filter(production_unit=pu, id=product_id).first()
             if not comp:
                 return {'error': 'Component not found'}, 404
@@ -431,7 +452,7 @@ class ComponentFlowService:
 
     @staticmethod
     def release_component(pu_id, stage_key: str, product_id, actor_id: str, is_admin: bool = False) -> tuple[dict, int]:
-        with transaction.atomic():
+        with DatabaseManager.atomic():
             comp = StageFinishedProduct.objects.select_for_update().filter(production_unit_id=pu_id, id=product_id).first()
             if not comp:
                 return {'error': 'Component not found'}, 404
@@ -508,7 +529,7 @@ class ComponentFlowService:
         if isinstance(raw_items, list) and raw_items:
             created_list = []
             used_sns = set()
-            with transaction.atomic():
+            with DatabaseManager.atomic():
                 for item in raw_items:
                     p_code = str(item.get('product_code') or '').strip()
                     p_name = str(item.get('product_name') or p_code).strip()
@@ -564,7 +585,7 @@ class ComponentFlowService:
         p_name = str(payload.get('product_name') or p_code).strip()
         imm_fields = dict(payload.get('immutable_fields') or {})
         raw_params = dict(payload.get('parameter_values') or {})
-        pvals, param_err = cls.validate_stage_params(pu, stage, raw_params)
+        pvals, param_err = cls.validate_stage_params(pu, stage, raw_params, enforce_required=True)
         if param_err:
             return {'error': param_err}, 400
 
@@ -593,7 +614,7 @@ class ComponentFlowService:
             if s_rid and s_rid not in consume_ids:
                 consume_ids.append(s_rid)
 
-        with transaction.atomic():
+        with DatabaseManager.atomic():
             upstream_objs = []
             for cid in consume_ids:
                 try:
@@ -750,7 +771,7 @@ class ComponentFlowService:
                         req_qty = parse_qty(payload.get('quantity', imm_fields.get('quantity', up_tc.quantity)), up_tc.quantity)
                     avail_qty = up_tc.quantity
                     if req_qty > avail_qty + 1e-9:
-                        transaction.set_rollback(True)
+                        DatabaseManager.set_rollback(True)
                         return {'error': f"Requested quantity ({format_qty(req_qty)}) exceeds available quantity ({format_qty(avail_qty)}) for '{up.product_name}'."}, 400
                     u_imm = dict(up.immutable_fields or {})
                     if 'initial_quantity' not in u_imm:
@@ -998,15 +1019,12 @@ class ComponentFlowService:
         pu_id = p.production_unit_id
         if p.status == ComponentStatus.DROPPED:
             return {'error': 'Dropped faulty components cannot be modified.'}, 409
-        stage = PipelineStage.objects.filter(production_unit_id=pu_id, stage_key=target_stage_key).first()
-        if stage and not WorkCenterFactory.from_model(stage).allows_drop_faulty():
-            return {'error': f"Work Center '{target_stage_key}' is not configured to drop faulty components."}, 400
         if p.status == ComponentStatus.CONSUMED:
             return {'error': 'Consumed components cannot be dropped.'}, 409
         if p.inspection_status != InspectionStatus.FAULTY and p.status != ComponentStatus.REJECTED:
             return {'error': 'Only faulty/rejected components can be dropped.'}, 400
         reason = str(payload.get('drop_reason') or payload.get('reason') or p.defect_reason or 'Dropped as faulty').strip()
-        with transaction.atomic():
+        with DatabaseManager.atomic():
             locked = StageFinishedProduct.objects.select_for_update().get(id=p.id)
             TrackedComponent.from_model(locked).drop_faulty(reason, actor_name, target_stage_key)
         UserManager.log_audit(actor_id, 'PRODUCT_DROPPED', 'StageFinishedProduct', str(p.id), pu_id, {'reason': reason, 'stage_key': target_stage_key})
@@ -1029,7 +1047,7 @@ class ComponentFlowService:
         if action not in ('FIX', 'KEEP_FAULTY'):
             return {'error': "action must be 'FIX' or 'KEEP_FAULTY'."}, 400
         notes = str(payload.get('notes') or '').strip()
-        with transaction.atomic():
+        with DatabaseManager.atomic():
             locked = StageFinishedProduct.objects.select_for_update().get(id=p.id)
             TrackedComponent.from_model(locked).resolve_faulty(action, notes, actor_name)
         audit_act = 'FAULTY_COMPONENT_FIXED' if action == 'FIX' else 'FAULTY_COMPONENT_KEPT_FAULTY'
@@ -1047,7 +1065,7 @@ class ComponentFlowService:
         stage_names = {s.stage_key: s.name for s in PipelineStage.objects.filter(production_unit=pu)}
         replacement_id = str(payload.get('replacement_product_id') or '').strip()
         reason = str(payload.get('defect_reason') or payload.get('reason') or 'Faulty input replaced').strip()
-        with transaction.atomic():
+        with DatabaseManager.atomic():
             old_p = StageFinishedProduct.objects.select_for_update().filter(production_unit_id=pu_id, id=product_id).first()
             if not old_p:
                 return {'error': 'Original component not found.'}, 404
@@ -1139,7 +1157,7 @@ class ComponentFlowService:
         source_keys = {s.stage_key for s in cls.get_source_stages(pu, stage)} if pu and stage else set()
         stage_names = {s.stage_key: s.name for s in PipelineStage.objects.filter(production_unit_id=pu_id)}
         reason = str(payload.get('defect_reason') or payload.get('reason') or 'Discarded as faulty').strip()
-        with transaction.atomic():
+        with DatabaseManager.atomic():
             comp = StageFinishedProduct.objects.select_for_update().filter(production_unit_id=pu_id, id=product_id).first()
             if not comp:
                 return {'error': 'Component not found.'}, 404

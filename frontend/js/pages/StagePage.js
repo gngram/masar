@@ -7,7 +7,7 @@
  */
 import { defaultServerClient } from '../core/ServerClient.js';
 import { defaultUserManager } from '../core/UserManager.js';
-import { defaultStateStore, StateStore } from '../core/StateStore.js';
+import { defaultStateStore } from '../core/StateStore.js';
 import { WorkCenterFactory } from '../domain/WorkCenters.js';
 import { AppHeaderNav } from '../gui/AppHeaderNav.js';
 import { CameraScannerModal } from '../gui/CameraScannerModal.js';
@@ -17,11 +17,14 @@ import { ProcessingQueuePanel } from '../gui/ProcessingQueuePanel.js';
 import { FinishedRegistryPanel } from '../gui/FinishedRegistryPanel.js';
 import { WipAssemblyModal } from '../gui/WipAssemblyModal.js';
 import { RecordOutputModal } from '../gui/RecordOutputModal.js';
+import { ReserveComponentsModal } from '../gui/ReserveComponentsModal.js';
+import { CompleteProcessingModal } from '../gui/CompleteProcessingModal.js';
 import { ComponentInspectorModal } from '../gui/ComponentInspectorModal.js';
 import { FaultyDispositionModals } from '../gui/FaultyDispositionModals.js';
 import { BomTreeView } from '../gui/BomTreeView.js';
 import { CsvImportModal } from '../gui/CsvImportModal.js';
 import { ComponentFlowService } from '../services/ComponentFlowService.js';
+import { ReservationService } from '../services/ReservationService.js';
 import { WipService } from '../services/WipService.js';
 import { StageConfigService } from '../services/StageConfigService.js';
 import { toast } from '../gui/ToastNotifier.js';
@@ -68,6 +71,11 @@ export class StagePage {
         }),
     });
 
+    this.reserveModal = new ReserveComponentsModal();
+    this.completeModal = new CompleteProcessingModal({
+      onOpenInfo: (id) => this.inspector.openComponentInfo(this.puId, id),
+    });
+
     this.puId = '';
     this.pu = null;
     this.stageKey = '';
@@ -77,6 +85,7 @@ export class StagePage {
     this.parameters = [];
     this.finishedProducts = [];
     this.availableInputs = [];
+    this.processingItems = [];
     this.inputSource = 'BOM';
     this.isFirstWorkCenter = false;
     this.wipOutputs = [];
@@ -129,11 +138,11 @@ export class StagePage {
         return;
       }
 
-      const [pRes, prodRes, availRes, wipRes] = await Promise.all([
+      const [pRes, prodRes, availRes, procRes] = await Promise.all([
         this.client.get(`/auth/production-units/${this.puId}/stages/${encodeURIComponent(this.stageKey)}/parameters`).catch(() => ({ parameters: [] })),
         ComponentFlowService.listStageProducts(this.puId, this.stageKey),
         ComponentFlowService.listAvailableInputs(this.puId, this.stageKey).catch(() => ({ items: [] })),
-        WipService.listWips(this.puId, this.stageKey).catch(() => ({ wip_outputs: [] })),
+        ReservationService.listProcessingItems(this.puId, this.stageKey).catch(() => ({ wip_outputs: [], processing_items: [] })),
       ]);
 
       this.parameters = pRes.parameters || [];
@@ -143,10 +152,11 @@ export class StagePage {
       this.availableInputs = availRes.items || [];
       this.inputSource = availRes.input_source || 'BOM';
       this.isFirstWorkCenter = Boolean(availRes.is_first_work_center || this.rawStage.is_first_work_center);
-      this.wipOutputs = wipRes.wip_outputs || wipRes.data || [];
+      this.wipOutputs = procRes.wip_outputs || [];
+      this.processingItems = procRes.processing_items || [];
 
-      const myReserved = this.availableInputs.filter((i) => i.reserved_by_me);
-      const showProcessingTab = this.canWork && !this.isFirstWorkCenter && (this.inputSource === 'PREVIOUS_STAGE' || (this.rawStage.output_items || []).length > 0);
+      const myReserved = this.processingItems;
+      const showProcessingTab = this.canWork;
       if (pickInitialTab) {
         this.activeTab = showProcessingTab && (this.wipOutputs.length > 0 || myReserved.length > 0) ? 'processing' : 'finished';
       } else if (!showProcessingTab) {
@@ -217,7 +227,8 @@ export class StagePage {
   }
 
   _renderWorkCenterPage(root, showProcessingTab, myReserved) {
-    const procCount = this.wipOutputs.length + myReserved.length;
+    const procQty = myReserved.reduce((s, r) => s + (Number(r.quantity_num ?? r.quantity) || 0), 0);
+    const procBadge = this.wipOutputs.length + (Math.abs(procQty - Math.round(procQty)) < 1e-9 ? Math.round(procQty) : Number(procQty.toFixed(2)));
     const isIntakeCapable = this.isFirstWorkCenter || String(this.rawStage.stage_role || '').toUpperCase() === 'INTAKE';
     const hasOutputs = (this.rawStage.output_items || []).length > 0;
 
@@ -232,7 +243,7 @@ export class StagePage {
             <div class="flex items-center gap-2">
               ${showProcessingTab ? `
                 <button type="button" data-stage-tab="processing" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors ${this.activeTab === 'processing' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-50'}">
-                  ⚙️ Processing <span class="ml-1 px-1.5 py-0.2 rounded-full font-mono text-[10px] ${this.activeTab === 'processing' ? 'bg-white/20 text-white' : 'bg-indigo-50 text-indigo-700'}">${procCount}</span>
+                  ⚙️ Processing <span class="ml-1 px-1.5 py-0.2 rounded-full font-mono text-[10px] ${this.activeTab === 'processing' ? 'bg-white/20 text-white' : 'bg-indigo-50 text-indigo-700'}">${procBadge}</span>
                 </button>` : ''}
               <button type="button" data-stage-tab="finished" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors ${this.activeTab === 'finished' ? 'bg-emerald-600 text-white shadow-sm' : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-50'}">
                 ✅ Finished Components <span class="ml-1 px-1.5 py-0.2 rounded-full font-mono text-[10px] ${this.activeTab === 'finished' ? 'bg-white/20 text-white' : 'bg-emerald-50 text-emerald-700'}">${this.finishedProducts.length}</span>
@@ -240,9 +251,7 @@ export class StagePage {
             </div>
             <div class="flex flex-wrap items-center gap-2">
               ${this.canWork && isIntakeCapable ? `<button type="button" id="btn-stage-csv-lot" class="px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold">📤 Upload BoM Lot CSV</button>` : ''}
-              ${this.canWork ? (this.isFirstWorkCenter
-                ? `<button type="button" id="btn-stage-add" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm">+ Add Product</button>`
-                : `<button type="button" id="btn-stage-start" class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm">▶ Start Work</button>`) : ''}
+              ${this.canWork ? `<button type="button" id="btn-stage-start" class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm">▶ Start Work</button>` : ''}
               <button type="button" id="btn-stage-refresh" class="px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 text-xs font-bold">↻ Refresh</button>
             </div>
           </div>
@@ -289,10 +298,9 @@ export class StagePage {
 
     // Header Actions
     document.getElementById('btn-stage-refresh')?.addEventListener('click', () => this.loadAll());
-    document.getElementById('btn-stage-add')?.addEventListener('click', () => this._openAddOrStartModal({}));
     document.getElementById('btn-stage-start')?.addEventListener('click', () => {
       if (hasOutputs) this._startWipOutput();
-      else this._openAddOrStartModal({});
+      else this._openReserveByQuantityModal();
     });
     document.getElementById('btn-stage-csv-lot')?.addEventListener('click', async () => {
       let sampleRows = null;
@@ -302,9 +310,9 @@ export class StagePage {
         const tr = comps.find((c) => c.is_traceable !== false);
         const nt = comps.find((c) => c.is_traceable === false);
         if (tr || nt) {
-          sampleRows = [['component_id', 'quantity', 'po_number', 'batch_lot', 'serial_numbers', 'physical_condition', 'manufacturer', 'coc_received', 'inspection_status', 'defect_reason']];
-          if (tr) sampleRows.push([tr.component_id, '2', 'PO-2026-001', 'LOT-001', `${tr.component_id}-001;${tr.component_id}-002`, 'OK', tr.supplier || 'Vendor', 'true', 'OK', '']);
-          if (nt) sampleRows.push([nt.component_id, '50', 'PO-2026-001', 'LOT-002', '', 'OK', nt.supplier || 'Vendor', 'true', 'OK', '']);
+          sampleRows = [['component_id', 'component_name', 'is_traceable', 'po_number', 'batch_lot', 'quantity', 'serial_numbers', 'physical_condition', 'manufacturer', 'coc_received', 'inspection_status', 'defect_reason']];
+          if (tr) sampleRows.push([tr.component_id, tr.component_name || tr.component_id, 'true', 'PO-2026-001', 'LOT-001', '2', `${tr.component_id}-001;${tr.component_id}-002`, 'OK', tr.supplier || 'Vendor', 'true', 'OK', '']);
+          if (nt) sampleRows.push([nt.component_id, nt.component_name || nt.component_id, 'false', 'PO-2026-001', 'LOT-002', '50', '', 'OK', nt.supplier || 'Vendor', 'true', 'OK', '']);
         }
       } catch { /* fallback default */ }
       this.csvModal.open({
@@ -312,7 +320,10 @@ export class StagePage {
         puId: this.puId,
         stageKey: this.stageKey,
         sampleRows,
-        onSuccess: () => this.loadAll(),
+        onSuccess: async () => {
+          this.activeTab = 'processing';
+          await this.loadAll();
+        },
       });
     });
 
@@ -348,8 +359,8 @@ export class StagePage {
             await this.loadAll();
           } catch (err) { toast.show(err.message, 'error'); }
         },
-        onWorkOnSelected: (chosen) => this._openAddOrStartModal({ preselectedItems: chosen }),
-        onWorkOnOne: (item) => this._openAddOrStartModal({ preselectedItems: [item] }),
+        onWorkOnSelected: (chosen) => this._openCompleteProcessingModal(chosen),
+        onWorkOnOne: (item) => this._openCompleteProcessingModal([item]),
         onOpenInfo: (id) => this.inspector.openComponentInfo(this.puId, id),
         onDiscardFaulty: (item) => this.faultyModals.openDiscardInput({
           puId: this.puId,
@@ -359,7 +370,7 @@ export class StagePage {
         }),
         onRelease: async (item) => {
           try {
-            await ComponentFlowService.releaseComponent(this.puId, this.stageKey, item.id);
+            await ReservationService.releaseReservation(this.puId, this.stageKey, item.id);
             toast.show('Reservation released.', 'info');
             await this.loadAll();
           } catch (err) { toast.show(err.message, 'error'); }
@@ -380,6 +391,16 @@ export class StagePage {
           mutableKeys: this.rawStage.mutable_parameters || [],
           onSaved: () => this.loadAll(),
         }),
+        onInfo: (p) => this.inspector.openComponentInfo(this.puId, p.id),
+        onRework: (p) => this.faultyModals.openReworkFaulty({
+          puId: this.puId,
+          stageKey: this.stageKey,
+          product: p,
+          onReworked: async () => {
+            this.activeTab = 'processing';
+            await this.loadAll();
+          },
+        }),
         onFix: (p) => this.faultyModals.openResolveFaulty({
           puId: this.puId,
           stageKey: this.stageKey,
@@ -397,6 +418,39 @@ export class StagePage {
         onOpenTraceability: (p) => this.inspector.openTraceabilityLifecycle(this.puId, p.id),
       }).render();
     }
+  }
+
+  _openReserveByQuantityModal() {
+    this.reserveModal.open({
+      puId: this.puId,
+      stage: this.rawStage,
+      isFirstWorkCenter: this.isFirstWorkCenter,
+      availableInputs: this.availableInputs,
+      onReserved: async () => {
+        this.activeTab = 'processing';
+        await this.loadAll();
+      },
+    });
+  }
+
+  _openCompleteProcessingModal(items) {
+    this.completeModal.open({
+      puId: this.puId,
+      stage: this.rawStage,
+      selectedItems: items,
+      parameters: this.parameters,
+      onSaved: async () => {
+        this.activeTab = 'processing';
+        await this.loadAll();
+      },
+      onCompleted: async () => {
+        await this.loadAll();
+        if (this.processingItems.length === 0 && this.wipOutputs.length === 0) {
+          this.activeTab = 'finished';
+          this._renderWorkCenterPage(document.getElementById('stage-app-root'), this.canWork, this.processingItems);
+        }
+      },
+    });
   }
 
   _openAddOrStartModal({ preselectedItems = null, prefillTag = '' }) {

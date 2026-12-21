@@ -125,7 +125,7 @@ class IdentityTests(TestCase):
         self.assertTrue(any(p['param_key'] == 'optical_power' for p in params))
 
         # 3. Assign to a stage
-        stage = PipelineStage.objects.create(
+        PipelineStage.objects.create(
             production_unit=self.pu,
             stage_key='INSPECT',
             name='Inspect'
@@ -192,7 +192,7 @@ class IdentityTests(TestCase):
 
     def test_inspect_defect_filtering_and_action(self):
         # Create stage and products
-        stage = PipelineStage.objects.create(
+        PipelineStage.objects.create(
             production_unit=self.pu,
             stage_key='INSPECT',
             name='Inspect'
@@ -205,7 +205,7 @@ class IdentityTests(TestCase):
             status='AVAILABLE',
             inspection_status='PENDING'
         )
-        p2 = StageFinishedProduct.objects.create(
+        StageFinishedProduct.objects.create(
             production_unit=self.pu,
             stage_key='INSPECT',
             product_name='1550nm DFB Laser',
@@ -1369,11 +1369,12 @@ class IdentityTests(TestCase):
         )
         drop_non_inc = self.client.post(
             f'/api/v1/auth/production-units/{self.pu.id}/stages/ITP-02/products/{non_inc_faulty.id}/drop',
-            {'drop_reason': 'Not incoming'},
+            {'drop_reason': 'Dropped at kitting stage'},
             content_type='application/json',
             HTTP_AUTHORIZATION=f'Bearer {kit_tok}',
         )
-        self.assertEqual(drop_non_inc.status_code, 400)
+        self.assertEqual(drop_non_inc.status_code, 200)
+        self.assertEqual(drop_non_inc.json()['status'], 'DROPPED')
 
         # 5. Incoming inspection operator drops the faulty component -> 200 OK
         drop_res = self.client.post(
@@ -1412,14 +1413,14 @@ class IdentityTests(TestCase):
         ).json()['items']
         self.assertEqual([it['serial_number'] for it in avail_02], ['SN-OK-100'])
 
-        # Production Status active faulty counts exclude the dropped ITP-01.01 component while retaining ITP-02's active defect
+        # Production Status active faulty counts exclude both dropped components
         ps_data = self.client.get(
             f'/api/v1/cards/production-status?pu_id={self.pu.id}',
             HTTP_AUTHORIZATION=f'Bearer {admin_tok}',
         ).json()['data']
         ps_by_stage = {row['stage_key']: row for row in ps_data['unit_availability']}
         self.assertEqual(ps_by_stage['ITP-01.01']['faulty_count'], 0)
-        self.assertEqual(ps_by_stage['ITP-02']['faulty_count'], 1)
+        self.assertEqual(ps_by_stage['ITP-02']['faulty_count'], 0)
 
         # 7. Dropping again, editing, inspecting, or reserving a dropped component returns 409 Conflict
         self.assertEqual(
@@ -1451,9 +1452,6 @@ class IdentityTests(TestCase):
         """Tasks 1-3: No hardcoded admin credentials in code or default DB;
         use existing DB admin when present, otherwise prompt on terminal to create one.
         """
-        import os
-        import sqlite3
-        from django.conf import settings
         from django.core.management import call_command
         from backend.masar_core.managers.user_manager import UserManager
 

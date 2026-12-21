@@ -37,6 +37,11 @@ urlpatterns = [
     # Stage finished products & BOM
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/next-id', views.StageNextComponentIdView.as_view(), name='stage_next_component_id'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/available-inputs', views.StageAvailableInputsView.as_view(), name='stage_available_inputs'),
+    path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/reserve-quantity', views.StageReserveQuantityView.as_view(), name='stage_reserve_quantity'),
+    path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/processing-items', views.StageProcessingItemsView.as_view(), name='stage_processing_items'),
+    path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/save-processing', views.StageSaveProcessingView.as_view(), name='stage_save_processing'),
+    path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/finish-processing', views.StageFinishProcessingView.as_view(), name='stage_finish_processing'),
+    path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/rework-faulty/<uuid:product_id>', views.StageReworkFaultyView.as_view(), name='stage_rework_faulty'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/reserve/<uuid:product_id>', views.StageReserveComponentView.as_view(), name='stage_reserve_component'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/release/<uuid:product_id>', views.StageReleaseComponentView.as_view(), name='stage_release_component'),
     path('auth/production-units/<uuid:pu_id>/stages/<str:stage_key>/replace-input/<uuid:product_id>', views.StageReplaceInputComponentView.as_view(), name='stage_replace_input_component'),

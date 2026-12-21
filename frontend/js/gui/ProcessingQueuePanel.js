@@ -111,41 +111,73 @@ export class ProcessingQueuePanel extends GuiComponent {
       })
       .join('');
 
-    // Group reserved items
-    const nonTraced = this.myReserved.filter((r) => r.is_traceable === false);
+    // Group reserved / intake items:
+    // - Non-traceable grouped by (item_code, stage_key) so operator sees exact total reserved qty and chooses qty on Work
+    // - Traceable grouped by (item_code, stage_key) in an expandable tree so operator chooses specific UIDs
+    const nonTracedGroups = new Map();
     const tracedGroups = new Map();
-    this.myReserved
-      .filter((r) => r.is_traceable !== false)
-      .forEach((r) => {
-        const gKey = `${r.item_code || r.product_code}::${r.stage_key}`;
-        if (!tracedGroups.has(gKey)) tracedGroups.set(gKey, { key: gKey, name: r.name || r.product_name, code: r.item_code || r.product_code, stageName: r.stage_name || r.stage_key, items: [] });
+    this.myReserved.forEach((r) => {
+      const code = r.item_code || r.product_code || '';
+      const srcKey = r.intake_wip ? 'MASTER_BOM' : (r.stage_key || '');
+      const gKey = `${code}::${srcKey}`;
+      const stageName = r.intake_wip ? 'Master BoM' : (r.stage_name || r.stage_key);
+      if (r.is_traceable === false) {
+        if (!nonTracedGroups.has(gKey)) {
+          nonTracedGroups.set(gKey, {
+            key: gKey,
+            name: r.name || r.product_name,
+            code,
+            stageName,
+            unit: r.unit || 'PCS',
+            isIntake: Boolean(r.intake_wip || r.source_type === 'BOM_INTAKE'),
+            totalQty: 0,
+            items: [],
+          });
+        }
+        const g = nonTracedGroups.get(gKey);
+        g.totalQty += Number(r.quantity_num ?? r.quantity) || 0;
+        g.items.push(r);
+      } else {
+        if (!tracedGroups.has(gKey)) {
+          tracedGroups.set(gKey, {
+            key: gKey,
+            name: r.name || r.product_name,
+            code,
+            stageName,
+            isIntake: Boolean(r.intake_wip || r.source_type === 'BOM_INTAKE'),
+            items: [],
+          });
+        }
         tracedGroups.get(gKey).items.push(r);
-      });
+      }
+    });
+
+    const fmtQty = (n) => {
+      const num = Number(n);
+      if (!Number.isFinite(num)) return '0';
+      return Math.abs(num - Math.round(num)) < 1e-9 ? String(Math.round(num)) : Number(num.toFixed(4)).toString();
+    };
 
     const reservedRows = [];
-    nonTraced.forEach((r) => {
-      const checked = this.selectedIds.has(String(r.id));
+    nonTracedGroups.forEach((grp) => {
+      const firstItem = grp.items[0];
+      const isRework = grp.items.some((i) => Boolean(i.immutable_fields?.rework_wip));
       reservedRows.push(`
         <tr class="hover:bg-amber-50/40 border-b border-gray-100 text-xs">
           <td class="px-4 py-2.5">
-            <label class="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" data-res-check="${this.escapeHtml(r.id)}" ${checked ? 'checked' : ''} class="rounded text-indigo-600">
-              <div>
-                <div class="font-bold text-gray-900">${this.escapeHtml(r.name || r.product_name)}</div>
-                <div class="flex items-center gap-1.5 mt-0.5">
-                  <span class="font-mono text-[10px] text-amber-800 bg-amber-50 border border-amber-200 px-1.5 rounded font-bold">${this.escapeHtml(r.item_code || r.product_code)}</span>
-                  <span class="text-[10px] text-gray-500">From ${this.escapeHtml(r.stage_name || r.stage_key)}</span>
-                </div>
+            <div>
+              <div class="font-bold text-gray-900">${this.escapeHtml(grp.name)}</div>
+              <div class="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                <span class="font-mono text-[10px] text-amber-800 bg-amber-50 border border-amber-200 px-1.5 rounded font-bold">${this.escapeHtml(grp.code)}</span>
+                <span class="text-[10px] text-gray-500">From ${this.escapeHtml(grp.stageName)}</span>
               </div>
-            </label>
+            </div>
           </td>
-          <td class="px-4 py-2.5"><span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">📦 Batch Reserved</span></td>
-          <td class="px-4 py-2.5 font-mono font-bold text-gray-700">${this.escapeHtml(r.quantity || '1')}</td>
+          <td class="px-4 py-2.5"><span class="px-2 py-0.5 rounded-full ${isRework ? 'bg-purple-50 text-purple-800 border-purple-200' : 'bg-amber-50 text-amber-800 border-amber-200'} border text-[10px] font-bold">${isRework ? '🔄 Rework' : (grp.isIntake ? '📦 Intake' : '📦 Reserved')}</span></td>
+          <td class="px-4 py-2.5 font-mono font-bold text-gray-700">${this.escapeHtml(fmtQty(grp.totalQty))} <span class="text-[10px] font-normal text-gray-400">${this.escapeHtml(grp.unit)}</span></td>
           <td class="px-4 py-2.5 text-right whitespace-nowrap space-x-1">
-            <button type="button" data-res-work="${this.escapeHtml(r.id)}" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold">▶ Work</button>
-            <button type="button" data-res-info="${this.escapeHtml(r.id)}" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold">ℹ️ Info</button>
-            <button type="button" data-res-faulty="${this.escapeHtml(r.id)}" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold">❌ Mark Faulty</button>
-            <button type="button" data-res-release="${this.escapeHtml(r.id)}" class="px-2 py-1 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100 text-[11px] font-bold">↩ Release</button>
+            <button type="button" data-res-work-group="${this.escapeHtml(grp.key)}" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold">▶ Work</button>
+            <button type="button" data-res-info="${this.escapeHtml(firstItem.id)}" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold">ℹ️ Info</button>
           </td>
         </tr>`);
     });
@@ -166,45 +198,49 @@ export class ProcessingQueuePanel extends GuiComponent {
               </div>
             </div>
           </td>
-          <td class="px-4 py-2.5"><span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold">🔒 ${grp.items.length} Reserved</span></td>
+          <td class="px-4 py-2.5"><span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold">🔒 ${grp.items.length} ${grp.isIntake ? 'In Processing' : 'Reserved'}</span></td>
           <td class="px-4 py-2.5 font-mono font-bold text-gray-700">${grp.items.length}</td>
           <td class="px-4 py-2.5 text-right text-[11px] text-indigo-700 font-bold">
-            <button type="button" data-res-toggle="${this.escapeHtml(grp.key)}" class="hover:underline">${exp ? 'Hide Units' : 'Show Units'}</button>
+            <button type="button" data-res-toggle="${this.escapeHtml(grp.key)}" class="hover:underline">${exp ? 'Hide Units' : 'Choose from Tree'}</button>
           </td>
         </tr>`);
       if (exp) {
-        grp.items.forEach((r) => {
+        grp.items.forEach((r, idx) => {
           const checked = this.selectedIds.has(String(r.id));
+          const isRework = Boolean(r.immutable_fields?.rework_wip);
           reservedRows.push(`
             <tr class="hover:bg-indigo-50/40 border-b border-gray-100 text-xs bg-white">
               <td class="px-4 py-2 pl-12">
                 <label class="flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" data-res-check="${this.escapeHtml(r.id)}" ${checked ? 'checked' : ''} class="rounded text-indigo-600">
+                  <span class="text-[10px] text-gray-400 font-mono">#${idx + 1}</span>
                   <span class="font-mono text-[11px] font-bold text-indigo-900">🆔 ${this.escapeHtml(r.uid || r.serial_number)}</span>
                 </label>
               </td>
-              <td class="px-4 py-2"><span class="text-[10px] text-emerald-700 font-bold">Reserved by you</span></td>
+              <td class="px-4 py-2"><span class="text-[10px] ${isRework ? 'text-purple-700' : 'text-emerald-700'} font-bold">${isRework ? '🔄 Rework' : (grp.isIntake ? 'In Processing' : 'Reserved by you')}</span></td>
               <td class="px-4 py-2 font-mono text-gray-600">1</td>
               <td class="px-4 py-2 text-right whitespace-nowrap space-x-1">
-                <button type="button" data-res-work="${this.escapeHtml(r.id)}" class="px-2 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold">▶ Work</button>
-                <button type="button" data-res-info="${this.escapeHtml(r.id)}" class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold">ℹ️ Info</button>
-                <button type="button" data-res-faulty="${this.escapeHtml(r.id)}" class="px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">❌ Mark Faulty</button>
-                <button type="button" data-res-release="${this.escapeHtml(r.id)}" class="px-2 py-0.5 rounded border border-gray-300 text-gray-600 text-[10px] font-bold">↩ Release</button>
+                <button type="button" data-res-work="${this.escapeHtml(r.id)}" class="px-2.5 py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold">▶ Work</button>
+                <button type="button" data-res-info="${this.escapeHtml(r.id)}" class="px-2.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold">ℹ️ Info</button>
               </td>
             </tr>`);
         });
       }
     });
 
+    const totalTracedCount = Array.from(tracedGroups.values()).reduce((s, g) => s + g.items.length, 0);
+    const totalProcQty = this.myReserved.reduce((s, r) => s + (Number(r.quantity_num ?? r.quantity) || 0), 0);
+
     this.root.innerHTML = `
       <div class="space-y-4">
         ${this.myReserved.length > 0 ? `
           <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-indigo-50/70 border border-indigo-200 rounded-xl text-xs">
-            <span class="font-bold text-indigo-900">Reserved Upstream Inputs: ${this.myReserved.length}</span>
-            <button type="button" data-work-selected ${this.selectedIds.size === 0 ? 'disabled' : ''}
-                    class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold disabled:opacity-40">
-              ▶ Work on Selected (${this.selectedIds.size})
-            </button>
+            <span class="font-bold text-indigo-900">In Processing: ${fmtQty(totalProcQty)} unit(s) across ${nonTracedGroups.size + tracedGroups.size} component group(s)</span>
+            ${totalTracedCount > 0 ? `
+              <button type="button" data-work-selected ${this.selectedIds.size === 0 ? 'disabled' : ''}
+                      class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold disabled:opacity-40">
+                ▶ Work on Selected (${this.selectedIds.size})
+              </button>` : ''}
           </div>` : ''}
         <div class="overflow-x-auto">
           <table class="w-full text-left border-collapse">
@@ -239,7 +275,7 @@ export class ProcessingQueuePanel extends GuiComponent {
       if (w) this.onCancelWip?.(w);
     }));
 
-    // Reserved actions
+    // Reserved / Intake actions
     this.root.querySelectorAll('[data-res-toggle]').forEach((b) => this.on(b, 'click', () => {
       const k = b.dataset.resToggle;
       if (this.expandedGroups.has(k)) this.expandedGroups.delete(k);
@@ -263,6 +299,10 @@ export class ProcessingQueuePanel extends GuiComponent {
       const chosen = this.myReserved.filter((r) => this.selectedIds.has(String(r.id)));
       if (chosen.length > 0) this.onWorkOnSelected?.(chosen);
     });
+    this.root.querySelectorAll('[data-res-work-group]').forEach((b) => this.on(b, 'click', () => {
+      const grp = nonTracedGroups.get(b.dataset.resWorkGroup);
+      if (grp && grp.items.length > 0) this.onWorkOnSelected?.(grp.items);
+    }));
     this.root.querySelectorAll('[data-res-work]').forEach((b) => this.on(b, 'click', () => {
       const r = this.myReserved.find((x) => String(x.id) === b.dataset.resWork);
       if (r) this.onWorkOnOne?.(r);

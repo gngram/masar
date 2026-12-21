@@ -6,7 +6,6 @@ All methods return `(payload_dict, http_status_int)` so DRF views remain thin.
 import re
 import uuid
 
-from django.db import transaction
 from django.utils import timezone
 
 from backend.apps.identity.models import (
@@ -23,6 +22,7 @@ from backend.masar_core.domain.enums import (
     InspectionStatus,
 )
 from backend.masar_core.domain.work_centers import WorkCenterFactory
+from backend.masar_core.managers.database_manager import DatabaseManager
 from backend.masar_core.managers.file_manager import FileManager
 from backend.masar_core.managers.user_manager import UserManager
 from backend.masar_core.services.component_flow_service import ComponentFlowService
@@ -228,9 +228,12 @@ class WipService:
         wc = WorkCenterFactory.from_model(stage)
         defined_outputs = wc.get_defined_outputs()
 
-        qs = StageFinishedProduct.objects.filter(
-            production_unit=pu, stage_key=stage_key, status=ComponentStatus.WIP
-        ).order_by('-created_at')
+        qs = [
+            w for w in StageFinishedProduct.objects.filter(
+                production_unit=pu, stage_key=stage_key, status=ComponentStatus.WIP
+            ).order_by('-created_at')
+            if not (isinstance(w.immutable_fields, dict) and w.immutable_fields.get('intake_wip'))
+        ]
         if not is_admin and actor_id:
             qs = [w for w in qs if cls.owner_matches(w, actor_id)]
         items = [cls.serialize_wip(pu, stage, w) for w in qs]
@@ -272,7 +275,7 @@ class WipService:
         uid_prefix = cls.sanitize_uid_prefix(payload.get('uid_prefix') or '')
         placeholder_sn = f'{_WIP_SERIAL_PREFIX}{uuid.uuid4().hex[:12].upper()}'
 
-        with transaction.atomic():
+        with DatabaseManager.atomic():
             wip = StageFinishedProduct.objects.create(
                 production_unit=pu,
                 stage_key=stage_key,
@@ -354,7 +357,7 @@ class WipService:
     @classmethod
     def cancel_wip(cls, pu_id, stage_key: str, wip_id, actor_id: str) -> tuple[dict, int]:
         pu = ProductionUnit.objects.filter(id=pu_id).first()
-        with transaction.atomic():
+        with DatabaseManager.atomic():
             wip = StageFinishedProduct.objects.select_for_update().filter(
                 production_unit=pu, stage_key=stage_key, id=wip_id, status=ComponentStatus.WIP
             ).first()
@@ -385,7 +388,7 @@ class WipService:
             return {'error': 'Invalid source_product_id UUID.'}, 400
         bind_qty = parse_qty(payload.get('quantity'), 1.0)
 
-        with transaction.atomic():
+        with DatabaseManager.atomic():
             wip = StageFinishedProduct.objects.select_for_update().filter(
                 production_unit=pu, stage_key=stage_key, id=wip_id, status=ComponentStatus.WIP
             ).first()
@@ -494,7 +497,7 @@ class WipService:
         src_id = str(src_id or '').strip()
         if not pu or not stage or not src_id:
             return {'error': 'source_product_id is required.'}, 400
-        with transaction.atomic():
+        with DatabaseManager.atomic():
             wip = StageFinishedProduct.objects.select_for_update().filter(
                 production_unit=pu, stage_key=stage_key, id=wip_id, status=ComponentStatus.WIP
             ).first()
@@ -523,7 +526,7 @@ class WipService:
         stage = PipelineStage.objects.filter(production_unit=pu, stage_key=stage_key).first() if pu else None
         if not pu or not stage:
             return {'error': 'Work Center not found.'}, 404
-        with transaction.atomic():
+        with DatabaseManager.atomic():
             wip = StageFinishedProduct.objects.select_for_update().filter(
                 production_unit=pu, stage_key=stage_key, id=wip_id, status=ComponentStatus.WIP
             ).first()

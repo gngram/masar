@@ -161,14 +161,76 @@ export class WorkUnitEditorView extends GuiComponent {
 
   _renderSourceInputsSection() {
     if (this.unit?.is_first_work_center) {
+      const sKey = 'MASTER_BOM';
+      const filterVal = (this.bomInputFilters.get(sKey) || '').toLowerCase();
+      const allBom = this.bomComponents || [];
+      const visibleBom = filterVal
+        ? allBom.filter((b) => `${b.component_id} ${b.component_name} ${b.category || ''}`.toLowerCase().includes(filterVal))
+        : allBom;
+      const chosenCount = allBom.filter((b) =>
+        this.draft.bom_inputs.some(
+          (bi) => String(bi.item_code || bi.component_id || '').toUpperCase() === String(b.component_id).toUpperCase()
+        )
+      ).length;
+
+      const rowsHtml = visibleBom.length === 0
+        ? `<div class="p-3 text-[11px] text-gray-400 italic">No matching Master BoM components.</div>`
+        : visibleBom
+            .map((b) => {
+              const codeU = String(b.component_id).toUpperCase();
+              const existing = this.draft.bom_inputs.find(
+                (bi) => String(bi.item_code || bi.component_id || '').toUpperCase() === codeU
+              );
+              const checked = Boolean(existing);
+              const qtyVal = existing?.quantity ?? 1;
+              return `
+                <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg hover:bg-slate-50 text-xs">
+                  <label class="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                    <input type="checkbox" data-bom-in-src="${sKey}" data-bom-in-code="${this.escapeHtml(b.component_id)}"
+                           data-bom-in-name="${this.escapeHtml(b.component_name)}" data-bom-in-unit="${this.escapeHtml(b.unit || 'PCS')}"
+                           ${checked ? 'checked' : ''} class="rounded text-emerald-600">
+                    <span class="font-mono text-[10px] font-bold text-slate-600 shrink-0">${this.escapeHtml(b.component_id)}</span>
+                    <span class="font-semibold text-gray-900 truncate">${this.escapeHtml(b.component_name)}</span>
+                    <span class="text-[9px] px-1.5 py-0.2 rounded-full border shrink-0 ${b.is_traceable !== false ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200'}">
+                      ${b.is_traceable !== false ? '🔒 Traceable' : '📦 Batch'}
+                    </span>
+                  </label>
+                  ${checked ? `
+                    <div class="flex items-center gap-1 shrink-0">
+                      <span class="text-[10px] text-gray-400 font-bold">Qty</span>
+                      <input type="number" min="0.01" step="any" value="${qtyVal}"
+                             data-bom-qty-src="${sKey}" data-bom-qty-code="${this.escapeHtml(b.component_id)}"
+                             class="w-16 px-2 py-0.5 text-xs font-mono border border-gray-300 rounded text-right">
+                      <span class="text-[10px] text-gray-400">${this.escapeHtml(b.unit || 'pcs')}</span>
+                    </div>` : ''}
+                </div>`;
+            })
+            .join('');
+
       return `
-        <div class="bg-white border border-gray-200 rounded-xl p-5 shadow-sm">
-          <div class="flex items-center justify-between mb-2">
-            <h3 class="text-sm font-extrabold text-gray-900">🔗 Input Source Work Centers</h3>
-            <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">Master BoM (Auto)</span>
+        <div class="bg-white border border-gray-200 rounded-xl p-5 shadow-sm space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-extrabold text-gray-900">🔗 Master BoM Input Components (First Work Center)</h3>
+              <p class="text-[11px] text-gray-500 mt-0.5">Select which Master BoM components are accepted at this first Work Center (leave empty to allow all procured Master BoM components).</p>
+            </div>
+            <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold font-mono">${chosenCount}/${allBom.length} Selected</span>
           </div>
-          <div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
-            <strong>First Work Center in Production Unit:</strong> Automatically receives procured components from the <strong>Master Bill of Materials</strong>.
+
+          <div class="border border-emerald-200 rounded-xl overflow-hidden bg-white">
+            <div class="px-3.5 py-2 bg-emerald-50/70 border-b border-emerald-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div class="font-bold text-emerald-950">Source: <span class="font-mono">MASTER_BOM</span> Master Bill of Materials</div>
+              <div class="flex items-center gap-2 text-[10px]">
+                <button type="button" data-src-select-all="${sKey}" class="font-bold text-emerald-700 hover:underline">Select All</button>
+                <button type="button" data-src-clear="${sKey}" class="font-bold text-gray-500 hover:underline">Clear</button>
+              </div>
+            </div>
+            <div class="p-2 border-b border-gray-100">
+              <input type="text" data-bom-in-filter="${sKey}" value="${this.escapeHtml(this.bomInputFilters.get(sKey) || '')}"
+                     placeholder="Filter Master BoM components by name, code, or category..."
+                     class="w-full px-2.5 py-1 text-xs border border-gray-200 rounded-lg">
+            </div>
+            <div class="max-h-60 overflow-y-auto p-1.5 space-y-0.5">${rowsHtml}</div>
           </div>
         </div>`;
     }
@@ -695,6 +757,24 @@ export class WorkUnitEditorView extends GuiComponent {
       this.on(btn, 'click', () => {
         this._syncFormInputsToDraft();
         const k = btn.dataset.srcSelectAll;
+        if (k === 'MASTER_BOM') {
+          (this.bomComponents || []).forEach((b) => {
+            const exists = this.draft.bom_inputs.some(
+              (bi) => String(bi.item_code || bi.component_id || '').toUpperCase() === String(b.component_id).toUpperCase()
+            );
+            if (!exists) {
+              this.draft.bom_inputs.push({
+                source_stage_key: 'MASTER_BOM',
+                item_code: b.component_id,
+                name: b.component_name,
+                quantity: 1,
+                unit: b.unit || 'PCS',
+              });
+            }
+          });
+          this.render();
+          return;
+        }
         const src = this.allUnits.find((u) => u.stage_key.toUpperCase() === k);
         if (!src) return;
         this._producibleFor(src).forEach((p) => {
@@ -720,9 +800,13 @@ export class WorkUnitEditorView extends GuiComponent {
       this.on(btn, 'click', () => {
         this._syncFormInputsToDraft();
         const k = btn.dataset.srcClear;
-        this.draft.bom_inputs = this.draft.bom_inputs.filter(
-          (b) => String(b.source_stage_key || '').toUpperCase() !== k
-        );
+        if (k === 'MASTER_BOM') {
+          this.draft.bom_inputs = [];
+        } else {
+          this.draft.bom_inputs = this.draft.bom_inputs.filter(
+            (b) => String(b.source_stage_key || '').toUpperCase() !== k
+          );
+        }
         this.render();
       });
     });
@@ -741,10 +825,11 @@ export class WorkUnitEditorView extends GuiComponent {
             unit: cb.dataset.bomInUnit || 'PCS',
           });
         } else {
-          this.draft.bom_inputs = this.draft.bom_inputs.filter(
-            (b) => !(String(b.source_stage_key || '').toUpperCase() === sKey &&
-              String(b.item_code || b.component_id || '').toUpperCase() === code.toUpperCase())
-          );
+          this.draft.bom_inputs = this.draft.bom_inputs.filter((b) => {
+            const codeMatch = String(b.item_code || b.component_id || '').toUpperCase() === code.toUpperCase();
+            if (sKey === 'MASTER_BOM') return !codeMatch;
+            return !(String(b.source_stage_key || '').toUpperCase() === sKey && codeMatch);
+          });
         }
         this.render();
       });
@@ -754,10 +839,11 @@ export class WorkUnitEditorView extends GuiComponent {
       this.on(inp, 'change', () => {
         const sKey = inp.dataset.bomQtySrc;
         const codeU = inp.dataset.bomQtyCode.toUpperCase();
-        const target = this.draft.bom_inputs.find(
-          (b) => String(b.source_stage_key || '').toUpperCase() === sKey &&
-            String(b.item_code || b.component_id || '').toUpperCase() === codeU
-        );
+        const target = this.draft.bom_inputs.find((b) => {
+          const codeMatch = String(b.item_code || b.component_id || '').toUpperCase() === codeU;
+          if (sKey === 'MASTER_BOM') return codeMatch;
+          return String(b.source_stage_key || '').toUpperCase() === sKey && codeMatch;
+        });
         if (target) target.quantity = Math.max(0.01, Number(inp.value) || 1);
       });
     });

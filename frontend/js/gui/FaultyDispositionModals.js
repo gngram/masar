@@ -11,6 +11,7 @@ import { GuiComponent } from './GuiComponent.js';
 import { ModalDialog } from './ModalDialog.js';
 import { ParameterFormView } from './ParameterFormView.js';
 import { defaultServerClient } from '../core/ServerClient.js';
+import { ReservationService } from '../services/ReservationService.js';
 import { toast } from './ToastNotifier.js';
 
 function esc(val) {
@@ -170,6 +171,60 @@ export class FaultyDispositionModals extends GuiComponent {
         await onResolved?.();
       } catch (err) {
         toast.show(err.message, 'error');
+      }
+    });
+  }
+
+  openReworkFaulty({ puId, stageKey, product, onReworked }) {
+    const imm = product.immutable_fields || {};
+    const isNonTraced = product.is_traceable === false;
+    const faultyQty = Number(imm.quantity ?? imm.Quantity ?? 1) || 1;
+    const unit = imm.unit || imm.Unit || 'PCS';
+    this.modal.open(
+      '🔄 Move Faulty Component to Rework (Processing)',
+      `
+        <form id="fd-rework-form" class="space-y-3.5 text-xs">
+          <div class="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-950 space-y-1">
+            <div class="font-extrabold">${esc(product.product_name)} <span class="font-mono text-[11px]">(${esc(isNonTraced ? product.product_code : (product.uid || product.serial_number))})</span></div>
+            ${product.defect_reason ? `<div class="text-rose-700 font-semibold">Fault: ${esc(product.defect_reason)}</div>` : ''}
+            <div class="text-[11px] text-indigo-800">Moving this item to <strong>Processing</strong> lets you update parameters and re-evaluate as PASS or Faulty.</div>
+          </div>
+          ${isNonTraced ? `
+            <div>
+              <label for="fd-rework-qty" class="block font-bold text-gray-700 mb-1">Quantity to Rework * <span class="text-gray-400 font-normal">(Faulty: ${esc(faultyQty)} ${esc(unit)})</span></label>
+              <input type="number" id="fd-rework-qty" step="1" min="1" inputmode="numeric" max="${esc(faultyQty)}" value="${esc(faultyQty)}" required
+                     class="w-44 px-3.5 py-2 border border-gray-300 rounded-lg font-mono text-sm font-bold text-right">
+            </div>` : ''}
+          <div>
+            <label for="fd-rework-notes" class="block font-bold text-gray-700 mb-1">Rework Notes (Optional)</label>
+            <textarea id="fd-rework-notes" rows="2" placeholder="Describe planned rework action..." class="w-full px-3 py-2 border border-gray-300 rounded-lg"></textarea>
+          </div>
+          <div class="flex justify-end gap-2 pt-3 border-t border-gray-100">
+            <button type="button" data-cancel class="px-4 py-2 border border-gray-300 rounded-lg font-semibold text-gray-600">Cancel</button>
+            <button type="submit" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold">🔄 Move to Processing</button>
+          </div>
+        </form>`,
+      { maxWidth: 'max-w-md' }
+    );
+    this.modal.body.querySelector('[data-cancel]')?.addEventListener('click', () => this.modal.close());
+    this.modal.body.querySelector('#fd-rework-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const payload = { notes: (document.getElementById('fd-rework-notes')?.value || '').trim() };
+      if (isNonTraced) {
+        const q = Number(document.getElementById('fd-rework-qty')?.value);
+        if (!Number.isInteger(q) || q < 1 || q > faultyQty + 1e-9) {
+          toast.show(`Rework quantity must be a positive whole number between 1 and ${faultyQty}.`, 'warning');
+          return;
+        }
+        payload.quantity = q;
+      }
+      try {
+        const res = await ReservationService.reworkFaultyItem(puId, stageKey, product.id, payload);
+        toast.show(res.message || 'Moved to Processing for rework.', 'success');
+        this.modal.close();
+        await onReworked?.(res);
+      } catch (err) {
+        toast.show(err.message || 'Failed to move to rework.', 'error');
       }
     });
   }

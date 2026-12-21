@@ -12,12 +12,10 @@ Verifies:
 """
 import ast
 import glob
-import io
 import re
 from pathlib import Path
 
 from django.conf import settings
-from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 
 from backend.apps.identity.models import (
@@ -90,6 +88,7 @@ class OopArchitectureParityTests(TestCase):
         infra_map = {
             'ProductionUnitDomain': 'ProductionUnit',
             'DatabaseManager': 'StateStore',
+            'PuDbContext': 'StateStore',
             'BaseServer': 'ServerClient',
             'HttpServer': 'ServerClient',
             'HttpsServer': 'ServerClient',
@@ -297,7 +296,6 @@ class OopDomainClassesTests(TestCase):
             self.assertIsNone(err)
             self.assertTrue(payload['is_server_admin'])
 
-        csv_bytes = b'component_id,component_name,is_traceable,category\nC-1,Comp One,true,Optics\n'
         validated, errors = FileManager.validate_bom_components_csv(
             ['component_id', 'component_name', 'is_traceable', 'category'],
             [(2, {'component_id': 'C-1', 'component_name': 'Comp One', 'is_traceable': 'true', 'category': 'Optics'})],
@@ -451,6 +449,8 @@ class OopDomainClassesTests(TestCase):
             'CsvImportModal',
             'FaultyDispositionModals',
             'RecordOutputModal',
+            'ReserveComponentsModal',
+            'CompleteProcessingModal',
             'WipAssemblyModal',
         ]
         for cls_name in expected_gui_subclasses:
@@ -462,3 +462,6 @@ class OopDomainClassesTests(TestCase):
                 rf'export\s+class\s+{cls_name}\s+extends\s+GuiComponent\b',
                 f'{cls_name} must extend GuiComponent',
             )
+        res_svc_js = base / 'services' / 'ReservationService.js'
+        self.assertTrue(res_svc_js.is_file(), f'Missing {res_svc_js}')
+        self.assertIn('export class ReservationService', res_svc_js.read_text(encoding='utf-8'))

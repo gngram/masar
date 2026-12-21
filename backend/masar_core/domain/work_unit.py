@@ -269,7 +269,27 @@ class WorkCenter(WorkUnit):
         base = ''.join(ch for ch in self.stage_key if ch.isalnum())[:3] or 'UID'
         return f'{base}-'
 
-    def validate_parameter_values(self, parameters: list[Parameter], raw_values: dict) -> tuple[dict, str | None]:
+    @staticmethod
+    def find_missing_required_parameters(parameters: list[Parameter], raw_values: dict) -> list[Parameter]:
+        """Return all required Parameter definitions missing a non-empty value in `raw_values`."""
+        vals = raw_values if isinstance(raw_values, dict) else {}
+        missing: list[Parameter] = []
+        for param in parameters:
+            if not param.is_required:
+                continue
+            raw = vals.get(param.param_key)
+            if isinstance(raw, dict):
+                raw = raw.get('value')
+            if str(raw if raw is not None else '').strip() == '':
+                missing.append(param)
+        return missing
+
+    def validate_parameter_values(
+        self,
+        parameters: list[Parameter],
+        raw_values: dict,
+        enforce_required: bool = False,
+    ) -> tuple[dict, str | None]:
         """Validate parameter values using polymorphic ParameterType subclasses."""
         param_map = {p.param_key: p for p in parameters}
         cleaned = {}
@@ -282,6 +302,11 @@ class WorkCenter(WorkUnit):
             if not ok:
                 return {}, err
             cleaned[k] = param.normalize_value(v)
+        if enforce_required:
+            missing = self.find_missing_required_parameters(parameters, cleaned)
+            if missing:
+                names = ', '.join(p.name or p.param_key for p in missing)
+                return {}, f'Missing mandatory parameter(s): {names}'
         return cleaned, None
 
     def to_dict(self) -> dict:

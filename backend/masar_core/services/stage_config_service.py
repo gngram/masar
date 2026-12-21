@@ -5,7 +5,6 @@ All methods return `(payload_dict, http_status_int)` so DRF views remain thin.
 """
 import re
 
-from django.db import transaction
 
 from backend.apps.identity.models import (
     ComponentPdfAttachment,
@@ -25,6 +24,7 @@ from backend.masar_core.domain.parameter import Parameter, ParameterTypeRegistry
 from backend.masar_core.domain.production_unit import ProductionUnitDomain
 from backend.masar_core.domain.widgets import WidgetRegistry
 from backend.masar_core.domain.work_centers import WorkCenterFactory
+from backend.masar_core.managers.database_manager import DatabaseManager
 from backend.masar_core.managers.file_manager import FileManager
 from backend.masar_core.managers.user_manager import UserManager
 
@@ -54,7 +54,23 @@ class StageConfigService:
     @staticmethod
     def validate_bom_inputs_against_sources(pu, source_stages: list, bom_inputs: list) -> str | None:
         clean_sources = [str(k).strip().upper() for k in (source_stages or []) if str(k).strip()]
-        if not clean_sources or not bom_inputs:
+        if not bom_inputs:
+            return None
+        if not clean_sources:
+            # First Work Center / Master BoM direct input selection
+            valid_bom_codes = {
+                c.strip().upper()
+                for c in MasterBomComponent.objects.filter(production_unit=pu, is_active=True).values_list('component_id', flat=True)
+            }
+            for inp in bom_inputs:
+                if not isinstance(inp, dict):
+                    continue
+                inp_src = str(inp.get('source_stage_key') or '').strip().upper()
+                if inp_src and inp_src != 'MASTER_BOM':
+                    return f"Input source '{inp_src}' is not valid when no upstream source Work Centers are selected."
+                code = str(inp.get('item_code') or inp.get('component_id') or '').strip().upper()
+                if code and valid_bom_codes and code not in valid_bom_codes:
+                    return f"Input component '{code}' does not exist in this Production Unit's Master BoM."
             return None
         producible_map = ProductionUnitDomain.compute_producible_components(pu)
         allowed_by_source: dict[str, set[str]] = {
@@ -162,7 +178,7 @@ class StageConfigService:
 
     @staticmethod
     def delete_bom_component(pu, component_id: str) -> tuple[dict, int]:
-        with transaction.atomic():
+        with DatabaseManager.atomic():
             MasterBomComponent.objects.filter(production_unit=pu, component_id=component_id).delete()
             cid_upper = component_id.strip().upper()
             for st in PipelineStage.objects.filter(production_unit=pu):
@@ -202,7 +218,7 @@ class StageConfigService:
 
         created_count = 0
         updated_count = 0
-        with transaction.atomic():
+        with DatabaseManager.atomic():
             for item in validated:
                 _, created = MasterBomComponent.objects.update_or_create(
                     production_unit=pu,
@@ -310,7 +326,7 @@ class StageConfigService:
         if ParameterTypeRegistry.get(p.data_type).requires_options and not p.options:
             return {'success': False, 'data': None, 'error': f"Parameter type '{p.data_type}' requires at least one option."}, 400
 
-        with transaction.atomic():
+        with DatabaseManager.atomic():
             p.param_key = new_key
             p.save()
             if new_key != old_key:
@@ -359,7 +375,7 @@ class StageConfigService:
 
         created_count = 0
         updated_count = 0
-        with transaction.atomic():
+        with DatabaseManager.atomic():
             for item in validated:
                 _, created = TrackingParameter.objects.update_or_create(
                     production_unit=pu,
@@ -563,7 +579,7 @@ class StageConfigService:
     @staticmethod
     def delete_stage(stage) -> tuple[dict, int]:
         stage_id = stage.id
-        with transaction.atomic():
+        with DatabaseManager.atomic():
             for child in PipelineStage.objects.filter(production_unit=stage.production_unit, parent_stage_key=stage.stage_key):
                 FileManager.delete_stage_instructions_pdf(child, save_model=False)
                 child.delete()
@@ -576,7 +592,7 @@ class StageConfigService:
         ordered_ids = payload.get('ordered_ids')
         parent_key = str(payload.get('parent_stage_key') or '').strip().upper()
 
-        with transaction.atomic():
+        with DatabaseManager.atomic():
             if isinstance(ordered_ids, list) and ordered_ids:
                 peers = list(
                     PipelineStage.objects.filter(production_unit=pu, parent_stage_key=parent_key)

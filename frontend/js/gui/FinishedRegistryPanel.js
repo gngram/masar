@@ -15,6 +15,8 @@ export class FinishedRegistryPanel extends GuiComponent {
     allowsDropFaulty = false,
     onInspect = null,
     onEdit = null,
+    onInfo = null,
+    onRework = null,
     onFix = null,
     onDrop = null,
     onOpenBom = null,
@@ -30,6 +32,8 @@ export class FinishedRegistryPanel extends GuiComponent {
     this.expandedGroups = new Set();
     this.onInspect = onInspect;
     this.onEdit = onEdit;
+    this.onInfo = onInfo;
+    this.onRework = onRework;
     this.onFix = onFix;
     this.onDrop = onDrop;
     this.onOpenBom = onOpenBom;
@@ -55,6 +59,16 @@ export class FinishedRegistryPanel extends GuiComponent {
 
   _renderUnitActions(p) {
     const faulty = StateStore.isProductFaulty(p);
+    if (faulty) {
+      const fBtns = [
+        `<button type="button" data-fr-info="${this.escapeHtml(p.id)}" class="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 text-[10px] font-bold">ℹ️ Info</button>`,
+      ];
+      if (this.canWork) {
+        fBtns.push(`<button type="button" data-fr-rework="${this.escapeHtml(p.id)}" class="px-2 py-1 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-bold">🔄 Rework</button>`);
+        fBtns.push(`<button type="button" data-fr-drop="${this.escapeHtml(p.id)}" class="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold">🗑️ Drop</button>`);
+      }
+      return fBtns.join(' ');
+    }
     const bomCount = (p.bom_components || []).length || p.bom_count || 0;
     const btns = [];
     if (this.canWork && p.inspection_status === 'PENDING') {
@@ -62,12 +76,6 @@ export class FinishedRegistryPanel extends GuiComponent {
     }
     if (this.canWork) {
       btns.push(`<button type="button" data-fr-edit="${this.escapeHtml(p.id)}" class="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 text-[10px] font-bold" title="Edit Properties">✏️</button>`);
-    }
-    if (this.canWork && faulty) {
-      btns.push(`<button type="button" data-fr-fix="${this.escapeHtml(p.id)}" class="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold">🔧 Fix</button>`);
-      if (this.allowsDropFaulty) {
-        btns.push(`<button type="button" data-fr-drop="${this.escapeHtml(p.id)}" class="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold">🗑️ Drop</button>`);
-      }
     }
     btns.push(`<button type="button" data-fr-bom="${this.escapeHtml(p.id)}" class="px-2 py-1 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-bold">🧬 BoM (${bomCount})</button>`);
     return btns.join(' ');
@@ -230,6 +238,8 @@ export class FinishedRegistryPanel extends GuiComponent {
     };
     bindById('data-fr-inspect', this.onInspect);
     bindById('data-fr-edit', this.onEdit);
+    bindById('data-fr-info', this.onInfo);
+    bindById('data-fr-rework', this.onRework);
     bindById('data-fr-fix', this.onFix);
     bindById('data-fr-drop', this.onDrop);
     bindById('data-fr-bom', this.onOpenBom);

@@ -7,6 +7,7 @@ from backend.apps.identity.models import StageFinishedProduct
 from backend.masar_core.domain.enums import ComponentStatus
 from backend.masar_core.managers.user_manager import UserManager
 from backend.masar_core.services.component_flow_service import ComponentFlowService
+from backend.masar_core.services.reservation_service import ReservationService
 
 
 def _forbidden_response(request, pu_id, stage_key):
@@ -62,8 +63,67 @@ class StageReleaseComponentView(APIView):
             return _forbidden_response(request, pu_id, stage_key)
         actor_id, _ = UserManager.get_actor(request)
         is_admin = UserManager.is_admin(request, pu_id)
-        payload, code = ComponentFlowService.release_component(
-            pu_id, stage_key, product_id, actor_id, is_admin=is_admin
+        qty = request.data.get('quantity') if isinstance(request.data, dict) else None
+        payload, code = ReservationService.release_reservation(
+            pu_id, stage_key, product_id, actor_id, is_admin=is_admin, quantity=qty
+        )
+        return JsonResponse(payload, status=code)
+
+
+class StageReserveQuantityView(APIView):
+    def post(self, request, pu_id, stage_key):
+        if not UserManager.can_work_in_work_center(request, pu_id, stage_key):
+            return _forbidden_response(request, pu_id, stage_key)
+        actor_id, actor_name = UserManager.get_actor(request)
+        payload, code = ReservationService.reserve_by_quantity(
+            pu_id, stage_key, request.data if isinstance(request.data, dict) else {}, actor_id, actor_name
+        )
+        return JsonResponse(payload, status=code)
+
+
+class StageProcessingItemsView(APIView):
+    def get(self, request, pu_id, stage_key):
+        if not UserManager.can_view_pu(request, pu_id):
+            return JsonResponse({'error': 'Access denied.'}, status=status.HTTP_403_FORBIDDEN)
+        actor_id, _ = UserManager.get_actor(request)
+        is_admin = UserManager.is_admin(request, pu_id)
+        payload, code = ReservationService.list_processing_items(
+            pu_id, stage_key, actor_id, is_admin=is_admin
+        )
+        return JsonResponse(payload, status=code)
+
+
+class StageFinishProcessingView(APIView):
+    def post(self, request, pu_id, stage_key):
+        if not UserManager.can_work_in_work_center(request, pu_id, stage_key):
+            return _forbidden_response(request, pu_id, stage_key)
+        actor_id, actor_name = UserManager.get_actor(request)
+        is_admin = UserManager.is_admin(request, pu_id)
+        payload, code = ReservationService.finish_processing_items(
+            pu_id, stage_key, request.data if isinstance(request.data, dict) else {}, actor_id, actor_name, is_admin=is_admin
+        )
+        return JsonResponse(payload, status=code)
+
+
+class StageSaveProcessingView(APIView):
+    def post(self, request, pu_id, stage_key):
+        if not UserManager.can_work_in_work_center(request, pu_id, stage_key):
+            return _forbidden_response(request, pu_id, stage_key)
+        actor_id, _ = UserManager.get_actor(request)
+        is_admin = UserManager.is_admin(request, pu_id)
+        payload, code = ReservationService.save_processing_draft(
+            pu_id, stage_key, request.data if isinstance(request.data, dict) else {}, actor_id, is_admin=is_admin
+        )
+        return JsonResponse(payload, status=code)
+
+
+class StageReworkFaultyView(APIView):
+    def post(self, request, pu_id, stage_key, product_id):
+        if not UserManager.can_work_in_work_center(request, pu_id, stage_key):
+            return _forbidden_response(request, pu_id, stage_key)
+        actor_id, actor_name = UserManager.get_actor(request)
+        payload, code = ReservationService.rework_faulty_item(
+            pu_id, stage_key, product_id, request.data if isinstance(request.data, dict) else {}, actor_id, actor_name
         )
         return JsonResponse(payload, status=code)
 

@@ -73,12 +73,12 @@ export class CsvImportModal extends GuiComponent {
         title: '📤 Upload Received BoM Lot (CSV)',
         subtitle: `Bulk register received components into Work Center ${stageKey}.`,
         filename: `bom_lot_template_${stageKey || 'intake'}.csv`,
-        required: 'component_id, quantity, po_number, batch_lot',
+        required: 'component_id, component_name, is_traceable, po_number, batch_lot, quantity',
         optional: 'serial_numbers (semicolon/comma separated for traced), physical_condition, manufacturer, coc_received, inspection_status, defect_reason, internal_component_id',
         defaultSample: [
-          ['component_id', 'quantity', 'po_number', 'batch_lot', 'serial_numbers', 'physical_condition', 'manufacturer', 'coc_received', 'inspection_status', 'defect_reason'],
-          ['OPT-LENS-01', '2', 'PO-2026-001', 'LOT-A1', 'OPT-SN-001;OPT-SN-002', 'OK', 'VendorX', 'true', 'OK', ''],
-          ['SCR-M3-06', '100', 'PO-2026-001', 'LOT-B1', '', 'OK', 'FastenCo', 'true', 'OK', ''],
+          ['component_id', 'component_name', 'is_traceable', 'po_number', 'batch_lot', 'quantity', 'serial_numbers', 'physical_condition', 'manufacturer', 'coc_received', 'inspection_status', 'defect_reason'],
+          ['OPT-LENS-01', 'Precision Focusing Lens', 'true', 'PO-2026-001', 'LOT-A1', '2', 'OPT-SN-001;OPT-SN-002', 'OK', 'VendorX', 'true', 'OK', ''],
+          ['SCR-M3-06', 'M3 x 6mm Socket Screw', 'false', 'PO-2026-001', 'LOT-B1', '100', '', 'OK', 'FastenCo', 'true', 'OK', ''],
         ],
       },
     };

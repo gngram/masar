@@ -137,6 +137,24 @@ export class WorkCenter extends WorkUnit {
     return Boolean(this.constructor.isIntakeCapable);
   }
 
+  get hasDefinedOutputs() {
+    return (this.outputItems && this.outputItems.length > 0) || Boolean(this.outputProductCode);
+  }
+
+  static findMissingRequiredParameters(parameters = [], rawValues = {}) {
+    const vals = rawValues && typeof rawValues === 'object' ? rawValues : {};
+    const missing = [];
+    for (const p of parameters || []) {
+      const isReq = Boolean(p.isRequired ?? p.is_required);
+      if (!isReq) continue;
+      const key = p.paramKey || p.param_key;
+      let raw = vals[key];
+      if (raw && typeof raw === 'object' && 'value' in raw) raw = raw.value;
+      if (String(raw ?? '').trim() === '') missing.push(p);
+    }
+    return missing;
+  }
+
   toJSON() {
     return {
       id: this.id,

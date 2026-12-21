@@ -835,7 +835,7 @@ class CustomizationTests(TestCase):
         """Verify Kitting auto-generates unique widget-prefixed internal_component_id and enforces mutable_parameters."""
         from backend.apps.identity.models import PipelineStage
 
-        kit_stage = PipelineStage.objects.create(
+        PipelineStage.objects.create(
             production_unit=self.pu,
             stage_key='KIT_TEST',
             name='Kitting Verification Test',
@@ -1316,6 +1316,8 @@ class CustomizationTests(TestCase):
         self.assertTrue(StageFinishedProduct.objects.filter(production_unit=self.pu, serial_number='NIB-SN-02').exists())
         ink_lot = StageFinishedProduct.objects.get(production_unit=self.pu, product_code='LOT-INK-01')
         self.assertEqual(ink_lot.parameter_values.get('quantity'), '500')
+        self.assertEqual(ink_lot.status, 'WIP')
+        self.assertTrue(ink_lot.immutable_fields.get('intake_wip'))
 
         # 5. Re-uploading CSV updates existing untraced lot quantity and traced serial inspection status
         update_csv = (
