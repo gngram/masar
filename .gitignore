@@ -36,5 +36,9 @@ data/logs/
 
 # Auto-generated PDF instruction PNG slide caches
 data/stage_instructions/*/*_slides/
+data/pus/*/*_slides/
+data/pus/*/stage_instructions/*_slides/
+data/pus/*/*.db-wal
+data/pus/*/*.db-shm
 
 

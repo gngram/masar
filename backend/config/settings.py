@@ -62,6 +62,7 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'backend.config.middleware.PuDatabaseContextMiddleware',
     'backend.config.middleware.MasarAuthMiddleware',
 ]
 
@@ -78,6 +79,8 @@ DATABASES = {
         },
     }
 }
+
+DATABASE_ROUTERS = ['backend.config.db_router.PuDatabaseRouter']
 
 LANGUAGE_CODE = 'en-us'
 TIME_ZONE = 'UTC'

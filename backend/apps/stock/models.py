@@ -22,7 +22,8 @@ class StockItem(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     production_unit = models.ForeignKey(
         'identity.ProductionUnit',
-        on_delete=models.SET_NULL,
+        on_delete=models.DO_NOTHING,
+        db_constraint=False,
         null=True,
         blank=True,
         related_name='stock_items',

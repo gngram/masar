@@ -76,6 +76,17 @@ class FileManager:
     # Work Center instructions PDF & slide rendering
     # ------------------------------------------------------------------
     @classmethod
+    def _get_pu_subdir_for_id(cls, pu_id, subdir: str, legacy_root: Path) -> Path:
+        from backend.masar_core.managers.database_manager import DatabaseManager
+        pu_code = DatabaseManager.resolve_pu_code_by_id(pu_id)
+        if pu_code:
+            pu_dir = DatabaseManager.get_pu_dir(pu_code, create=True) / subdir
+            pu_dir.mkdir(parents=True, exist_ok=True)
+            return pu_dir
+        legacy_root.mkdir(parents=True, exist_ok=True)
+        return legacy_root
+
+    @classmethod
     def get_instructions_root(cls) -> Path:
         root = Path(settings.DATA_DIR) / 'stage_instructions'
         root.mkdir(parents=True, exist_ok=True)
@@ -83,13 +94,28 @@ class FileManager:
 
     @classmethod
     def resolve_stage_pdf_abspath(cls, stage) -> Path | None:
-        return cls._resolve_under_root(
-            cls.get_instructions_root(),
-            getattr(stage, 'instructions_pdf_path', ''),
-        )
+        rel = getattr(stage, 'instructions_pdf_path', '')
+        if not rel:
+            return None
+        from backend.masar_core.managers.database_manager import DatabaseManager
+        pu_code = DatabaseManager.resolve_pu_code_by_id(getattr(stage, 'production_unit_id', None))
+        if pu_code:
+            pu_inst = DatabaseManager.get_pu_dir(pu_code, create=False) / 'stage_instructions'
+            p = cls._resolve_under_root(pu_inst, rel)
+            if p and p.is_file():
+                return p
+            p_flat = cls._resolve_under_root(pu_inst, Path(rel).name)
+            if p_flat and p_flat.is_file():
+                return p_flat
+        return cls._resolve_under_root(cls.get_instructions_root(), rel)
 
     @classmethod
     def resolve_stage_slides_dir(cls, stage) -> Path:
+        from backend.masar_core.managers.database_manager import DatabaseManager
+        pu_code = DatabaseManager.resolve_pu_code_by_id(getattr(stage, 'production_unit_id', None))
+        if pu_code:
+            pu_inst = (DatabaseManager.get_pu_dir(pu_code, create=False) / 'stage_instructions').resolve()
+            return (pu_inst / f'{stage.id}_slides').resolve()
         root = cls.get_instructions_root().resolve()
         return (root / str(stage.production_unit_id) / f'{stage.id}_slides').resolve()
 
@@ -148,12 +174,19 @@ class FileManager:
             raise ValueError('Divisions cannot hold widgets or instructions PDFs. Configure on a Work Center.')
         raw_bytes, safe_name = cls._validate_pdf_upload(uploaded_file)
 
-        root = cls.get_instructions_root().resolve()
-        pu_dir = root / str(stage.production_unit_id)
-        pu_dir.mkdir(parents=True, exist_ok=True)
-        rel_path = f'{stage.production_unit_id}/{stage.id}.pdf'
-        dest_path = (root / rel_path).resolve()
-        tmp_path = (pu_dir / f'.{stage.id}.pdf.tmp').resolve()
+        pu_inst_dir = cls._get_pu_subdir_for_id(
+            stage.production_unit_id, 'stage_instructions', cls.get_instructions_root()
+        ).resolve()
+        if pu_inst_dir.parent.parent == (Path(settings.DATA_DIR) / 'pus').resolve():
+            rel_path = f'{stage.id}.pdf'
+            dest_path = (pu_inst_dir / rel_path).resolve()
+            tmp_path = (pu_inst_dir / f'.{stage.id}.pdf.tmp').resolve()
+        else:
+            pu_dir = pu_inst_dir / str(stage.production_unit_id)
+            pu_dir.mkdir(parents=True, exist_ok=True)
+            rel_path = f'{stage.production_unit_id}/{stage.id}.pdf'
+            dest_path = (pu_inst_dir / rel_path).resolve()
+            tmp_path = (pu_dir / f'.{stage.id}.pdf.tmp').resolve()
 
         with open(tmp_path, 'wb') as f:
             f.write(raw_bytes)
@@ -294,10 +327,20 @@ class FileManager:
 
     @classmethod
     def resolve_component_pdf_abspath(cls, attachment) -> Path | None:
-        return cls._resolve_under_root(
-            cls.get_component_pdfs_root(),
-            getattr(attachment, 'storage_path', ''),
-        )
+        rel = getattr(attachment, 'storage_path', '')
+        if not rel:
+            return None
+        from backend.masar_core.managers.database_manager import DatabaseManager
+        pu_code = DatabaseManager.resolve_pu_code_by_id(getattr(attachment, 'production_unit_id', None))
+        if pu_code:
+            pu_pdf_dir = DatabaseManager.get_pu_dir(pu_code, create=False) / 'parameter_pdfs'
+            p = cls._resolve_under_root(pu_pdf_dir, rel)
+            if p and p.is_file():
+                return p
+            p_flat = cls._resolve_under_root(pu_pdf_dir, Path(rel).name)
+            if p_flat and p_flat.is_file():
+                return p_flat
+        return cls._resolve_under_root(cls.get_component_pdfs_root(), rel)
 
     @classmethod
     def save_component_parameter_pdf(
@@ -319,12 +362,11 @@ class FileManager:
         digest = hashlib.sha256(raw_bytes).hexdigest()
         attachment_id = uuid.uuid4()
 
-        root = cls.get_component_pdfs_root().resolve()
-        pu_dir = root / str(pu.id)
-        pu_dir.mkdir(parents=True, exist_ok=True)
-        rel_path = f'{pu.id}/{attachment_id}.pdf'
-        dest_path = (root / rel_path).resolve()
-        tmp_path = (pu_dir / f'.{attachment_id}.pdf.tmp').resolve()
+        from backend.masar_core.managers.database_manager import DatabaseManager
+        pu_pdf_dir = (DatabaseManager.get_pu_dir(pu, create=True) / 'parameter_pdfs').resolve()
+        rel_path = f'{attachment_id}.pdf'
+        dest_path = (pu_pdf_dir / rel_path).resolve()
+        tmp_path = (pu_pdf_dir / f'.{attachment_id}.pdf.tmp').resolve()
 
         with open(tmp_path, 'wb') as f:
             f.write(raw_bytes)

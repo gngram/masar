@@ -19,3 +19,5 @@ class IdentityConfig(AppConfig):
     def ready(self):
         from django.db.backends.signals import connection_created
         connection_created.connect(_configure_sqlite)
+        from backend.masar_core.managers.database_manager import DatabaseManager
+        DatabaseManager.ensure_all_pu_databases_registered(migrate_missing=False)

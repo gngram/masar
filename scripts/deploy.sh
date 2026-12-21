@@ -28,7 +28,7 @@ echo "=== 3. Verify Production Configuration ==="
 "$APP_DIR/.venv/bin/python" "$APP_DIR/manage.py" check --deploy --fail-level WARNING
 
 echo "=== 4. Apply Database Migrations ==="
-"$APP_DIR/.venv/bin/python" "$APP_DIR/manage.py" migrate --noinput
+"$APP_DIR/.venv/bin/python" "$APP_DIR/manage.py" migrate_all_pus
 
 echo "=== 5. Restart Service & Verify Health ==="
 sudo systemctl restart "$SERVICE_NAME"

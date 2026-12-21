@@ -1,4 +1,5 @@
 """Thin DRF Production Unit views delegating to ProductionUnitDomain & DatabaseManager."""
+from django.conf import settings
 from django.db.models import Count
 from django.http import JsonResponse
 from rest_framework import status
@@ -8,6 +9,7 @@ from backend.apps.identity.models import ProductionUnit, UserRole
 from backend.masar_core.domain.enums import AuditAction
 from backend.masar_core.domain.production_unit import ProductionUnitDomain
 from backend.masar_core.managers.database_manager import DatabaseManager
+from backend.masar_core.managers.pu_db_context import PuDbContext
 from backend.masar_core.managers.user_manager import UserManager
 
 
@@ -40,12 +42,17 @@ class DedicatedProductionUnitsView(APIView):
         description = str(request.data.get('description', '')).strip()
         if not code or not name:
             return JsonResponse({'error': 'Code and name are required'}, status=status.HTTP_400_BAD_REQUEST)
-        with DatabaseManager.atomic():
-            pu, created = ProductionUnit.objects.get_or_create(
+        with DatabaseManager.atomic(using='default'):
+            pu, created = ProductionUnit.objects.using('default').get_or_create(
                 code=code,
                 defaults={'name': name, 'description': description},
             )
-            if created:
+        if created:
+            if not getattr(settings, 'IS_TESTING', False):
+                alias = DatabaseManager.register_pu_database(pu, migrate=True)
+                with PuDbContext.use(alias, pu_id=str(pu.id)):
+                    ProductionUnitDomain.provision_from_template(pu)
+            else:
                 ProductionUnitDomain.provision_from_template(pu)
         actor_id, _ = UserManager.get_actor(request)
         UserManager.log_audit(actor_id, AuditAction.CREATE_PRODUCTION_UNIT, 'ProductionUnit', str(pu.id), pu.id, {'code': pu.code})
@@ -80,12 +87,15 @@ class ProductionUnitDetailView(APIView):
         if ProductionUnit.objects.filter(code__iexact=new_code).exclude(id=pu.id).exists():
             return JsonResponse({'error': f"Production unit code '{new_code}' is already in use"}, status=status.HTTP_409_CONFLICT)
 
-        with DatabaseManager.atomic():
+        old_code = pu.code
+        with DatabaseManager.atomic(using='default'):
             pu.code = new_code
             pu.name = new_name
             if has_desc:
                 pu.description = str(request.data.get('description', '')).strip()
             pu.save(update_fields=['code', 'name', 'description'])
+        if old_code != new_code:
+            DatabaseManager.rename_pu_database(old_code, pu)
 
         actor_id, _ = UserManager.get_actor(request)
         UserManager.log_audit(actor_id, AuditAction.UPDATE_PRODUCTION_UNIT, 'ProductionUnit', str(pu.id), pu.id, {'code': pu.code})
@@ -101,7 +111,10 @@ class ProductionUnitDetailView(APIView):
         if not UserManager.is_admin(request):
             return JsonResponse({'error': 'Server Admin privileges required.'}, status=status.HTTP_403_FORBIDDEN)
         actor_id, _ = UserManager.get_actor(request)
-        ProductionUnit.objects.filter(id=pu_id).delete()
+        pu = ProductionUnit.objects.using('default').filter(id=pu_id).first()
+        if pu:
+            DatabaseManager.delete_pu_database(pu)
+            pu.delete()
         UserManager.log_audit(actor_id, AuditAction.DELETE_PRODUCTION_UNIT, 'ProductionUnit', str(pu_id))
         return JsonResponse({'message': 'Production unit deleted successfully'})
 

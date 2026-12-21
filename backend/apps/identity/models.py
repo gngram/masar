@@ -99,7 +99,8 @@ class TrackingParameter(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     production_unit = models.ForeignKey(
         ProductionUnit,
-        on_delete=models.CASCADE,
+        on_delete=models.DO_NOTHING,
+        db_constraint=False,
         related_name='tracking_parameters',
         null=True,
         blank=True,
@@ -134,7 +135,8 @@ class MasterBomComponent(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     production_unit = models.ForeignKey(
         ProductionUnit,
-        on_delete=models.CASCADE,
+        on_delete=models.DO_NOTHING,
+        db_constraint=False,
         related_name='master_bom_components',
         null=True,
         blank=True,
@@ -165,7 +167,8 @@ class PipelineStage(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     production_unit = models.ForeignKey(
         ProductionUnit,
-        on_delete=models.CASCADE,
+        on_delete=models.DO_NOTHING,
+        db_constraint=False,
         related_name='pipeline_stages',
     )
     stage_key = models.CharField(max_length=64)
@@ -245,7 +248,8 @@ class StageFinishedProduct(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     production_unit = models.ForeignKey(
         ProductionUnit,
-        on_delete=models.CASCADE,
+        on_delete=models.DO_NOTHING,
+        db_constraint=False,
         related_name='finished_products',
     )
     stage_key = models.CharField(max_length=64)
@@ -297,7 +301,8 @@ class ComponentPdfAttachment(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     production_unit = models.ForeignKey(
         ProductionUnit,
-        on_delete=models.CASCADE,
+        on_delete=models.DO_NOTHING,
+        db_constraint=False,
         related_name='component_pdf_attachments',
     )
     product = models.ForeignKey(
