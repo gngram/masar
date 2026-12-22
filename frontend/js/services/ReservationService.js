@@ -32,4 +32,8 @@ export class ReservationService {
   static reworkFaultyItem(puId, stageKey, productId, payload = {}, client = defaultServerClient) {
     return client.post(`${this._stageBase(puId, stageKey)}/rework-faulty/${productId}`, payload);
   }
+
+  static attachSubcomponent(puId, stageKey, targetProductId, payload = {}, client = defaultServerClient) {
+    return client.post(`${this._stageBase(puId, stageKey)}/attach-subcomponent/${targetProductId}`, payload);
+  }
 }

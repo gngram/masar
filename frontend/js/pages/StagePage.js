@@ -310,9 +310,9 @@ export class StagePage {
         const tr = comps.find((c) => c.is_traceable !== false);
         const nt = comps.find((c) => c.is_traceable === false);
         if (tr || nt) {
-          sampleRows = [['component_id', 'component_name', 'is_traceable', 'po_number', 'batch_lot', 'quantity', 'serial_numbers', 'physical_condition', 'manufacturer', 'coc_received', 'inspection_status', 'defect_reason']];
-          if (tr) sampleRows.push([tr.component_id, tr.component_name || tr.component_id, 'true', 'PO-2026-001', 'LOT-001', '2', `${tr.component_id}-001;${tr.component_id}-002`, 'OK', tr.supplier || 'Vendor', 'true', 'OK', '']);
-          if (nt) sampleRows.push([nt.component_id, nt.component_name || nt.component_id, 'false', 'PO-2026-001', 'LOT-002', '50', '', 'OK', nt.supplier || 'Vendor', 'true', 'OK', '']);
+          sampleRows = [['component_id', 'component_name', 'is_traceable', 'quantity']];
+          if (tr) sampleRows.push([tr.component_id, tr.component_name || tr.component_id, 'true', '2']);
+          if (nt) sampleRows.push([nt.component_id, nt.component_name || nt.component_id, 'false', '50']);
         }
       } catch { /* fallback default */ }
       this.csvModal.open({
@@ -438,7 +438,11 @@ export class StagePage {
       puId: this.puId,
       stage: this.rawStage,
       selectedItems: items,
+      processingItems: this.processingItems,
       parameters: this.parameters,
+      onAttached: async () => {
+        await this.loadAll();
+      },
       onSaved: async () => {
         this.activeTab = 'processing';
         await this.loadAll();

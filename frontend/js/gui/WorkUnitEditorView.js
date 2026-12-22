@@ -70,6 +70,16 @@ export class WorkUnitEditorView extends GuiComponent {
     this.outputDropdown = null;
     this.widgetConfig = null;
     this._resolvedParentDivision = null;
+    this._initialSnapshot = this._serializeDraft();
+  }
+
+  _serializeDraft() {
+    return JSON.stringify(this.draft);
+  }
+
+  isDirty() {
+    this._syncFormInputsToDraft();
+    return this._serializeDraft() !== this._initialSnapshot;
   }
 
   destroy() {
@@ -543,13 +553,13 @@ export class WorkUnitEditorView extends GuiComponent {
 
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label class="block font-bold text-gray-700 mb-1">Stage Code / Key *</label>
+              <label for="wue-stage-key" class="block font-bold text-gray-700 mb-1">Stage Code / Key *</label>
               <input type="text" id="wue-stage-key" maxlength="64" required value="${this.escapeHtml(this.draft.stage_key)}"
                      ${!this.isNew ? 'disabled' : ''} placeholder="e.g. WC-OPTICS-01"
                      class="w-full px-3 py-2 border border-gray-300 rounded-lg font-mono uppercase disabled:bg-slate-100 disabled:text-gray-500">
             </div>
             <div>
-              <label class="block font-bold text-gray-700 mb-1">Unit Display Name *</label>
+              <label for="wue-name" class="block font-bold text-gray-700 mb-1">Unit Display Name *</label>
               <input type="text" id="wue-name" maxlength="128" required value="${this.escapeHtml(this.draft.name)}"
                      placeholder="e.g. Optical Alignment Station"
                      class="w-full px-3 py-2 border border-gray-300 rounded-lg">
@@ -558,20 +568,20 @@ export class WorkUnitEditorView extends GuiComponent {
 
           <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
-              <label class="block font-bold text-gray-700 mb-1">Classification</label>
+              <label for="wue-category" class="block font-bold text-gray-700 mb-1">Classification</label>
               <select id="wue-category" class="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white">
                 <option value="${WorkUnitCategory.WORK_CENTER}" ${!isDiv ? 'selected' : ''}>Work Center</option>
                 <option value="${WorkUnitCategory.DIVISION}" ${isDiv ? 'selected' : ''}>Division (Container)</option>
               </select>
             </div>
             <div>
-              <label class="block font-bold text-gray-700 mb-1">Sequence Order</label>
+              <label for="wue-seq" class="block font-bold text-gray-700 mb-1">Sequence Order</label>
               <input type="number" id="wue-seq" min="1" max="999" value="${this.draft.sequence_num}"
                      class="w-full px-3 py-2 border border-gray-300 rounded-lg font-mono">
             </div>
             ${!isDiv ? `
               <div>
-                <label class="block font-bold text-gray-700 mb-1">Parent Division (Optional)</label>
+                <label for="wue-parent" class="block font-bold text-gray-700 mb-1">Parent Division (Optional)</label>
                 <select id="wue-parent" class="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white">
                   <option value="">-- None (Top-Level Work Center) --</option>
                   ${divisions.map((d) => `<option value="${this.escapeHtml(d.stage_key)}" ${String(this.draft.parent_stage_key || '').toUpperCase() === String(d.stage_key || '').toUpperCase() ? 'selected' : ''}>${this.escapeHtml(d.name)} (${this.escapeHtml(d.stage_key)})</option>`).join('')}
@@ -582,19 +592,19 @@ export class WorkUnitEditorView extends GuiComponent {
           ${!isDiv ? `
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
               <div>
-                <label class="block font-bold text-gray-700 mb-1">Operational Role</label>
+                <label for="wue-role" class="block font-bold text-gray-700 mb-1">Operational Role</label>
                 <select id="wue-role" class="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white">
                   ${StageRole.CHOICES.map(({ value, label }) => `<option value="${this.escapeHtml(value)}" ${String(this.draft.stage_role || '').toUpperCase() === value ? 'selected' : ''}>${this.escapeHtml(label)}</option>`).join('')}
                 </select>
               </div>
-              <label class="flex items-center gap-2.5 p-2.5 rounded-xl bg-rose-50/70 border border-rose-200 cursor-pointer">
+              <label for="wue-allow-drop" class="flex items-center gap-2.5 p-2.5 rounded-xl bg-rose-50/70 border border-rose-200 cursor-pointer">
                 <input type="checkbox" id="wue-allow-drop" ${this.draft.allow_drop_faulty ? 'checked' : ''} class="rounded text-rose-600">
                 <span class="font-bold text-rose-900">Allow Drop Faulty Components</span>
               </label>
             </div>` : ''}
 
           <div>
-            <label class="block font-bold text-gray-700 mb-1">Description</label>
+            <label for="wue-desc" class="block font-bold text-gray-700 mb-1">Description</label>
             <textarea id="wue-desc" rows="2" placeholder="Optional operational instructions summary..." class="w-full px-3 py-2 border border-gray-300 rounded-lg">${this.escapeHtml(this.draft.description)}</textarea>
           </div>
         </div>

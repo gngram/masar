@@ -247,3 +247,15 @@ class RecordStageParametersView(APIView):
             pu_id, stage_key, request.data, actor_name
         )
         return JsonResponse(payload, status=code)
+
+
+class StageAttachSubcomponentView(APIView):
+    """Attach/consume a reserved (or upstream available) component in-place onto a traceable serial."""
+    def post(self, request, pu_id, stage_key, product_id):
+        if not UserManager.can_work_in_work_center(request, pu_id, stage_key):
+            return _forbidden_response(request, pu_id, stage_key)
+        actor_id, actor_name = UserManager.get_actor(request)
+        payload, code = ReservationService.attach_subcomponent(
+            pu_id, stage_key, product_id, request.data, actor_id, actor_name
+        )
+        return JsonResponse(payload, status=code)

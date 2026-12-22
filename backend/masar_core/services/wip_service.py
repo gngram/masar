@@ -426,8 +426,23 @@ class WipService:
                     return {'error': 'Component is already consumed.'}, 409
                 if src.status == ComponentStatus.DROPPED:
                     return {'error': 'Component has been dropped as faulty.'}, 409
+                if src.consumed_by_product_id and str(src.consumed_by_product_id) != str(wip.id):
+                    return {'error': f"Serialized component '{src.serial_number}' is already installed in another assembly."}, 409
                 if src.status == ComponentStatus.RESERVED and (src.reserved_by or '').strip().lower() != actor_id:
                     return {'error': f'Component is reserved by {src.reserved_by_name or src.reserved_by}.'}, 409
+                # Global reuse guard: ensure no other active/finished product already claims this serial in bom_components
+                already_used = StageFinishedProduct.objects.filter(
+                    production_unit=pu
+                ).exclude(id=wip.id).exclude(status=ComponentStatus.DROPPED)
+                src_sn_u = (src.serial_number or '').strip().upper()
+                for other in already_used:
+                    for b_entry in (other.bom_components or []):
+                        if not isinstance(b_entry, dict):
+                            continue
+                        b_sid = str(b_entry.get('source_product_id') or '').strip()
+                        b_sn = str(b_entry.get('serial_number') or b_entry.get('uid') or '').strip().upper()
+                        if b_sid == str(src.id) or (src_sn_u and b_sn == src_sn_u and b_entry.get('is_traceable') is not False):
+                            return {'error': f"Serialized component '{src.serial_number}' is already allocated to '{other.serial_number}'."}, 409
                 if matched_req and matched_req['remaining_qty_num'] < 1.0 - 1e-9:
                     return {'error': f"Required quantity for '{matched_req['name']}' is already satisfied."}, 400
                 src.status = ComponentStatus.RESERVED

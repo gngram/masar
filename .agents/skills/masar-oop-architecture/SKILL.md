@@ -13,7 +13,8 @@ description: Enforces Masar's strict 1:1 Backend (backend/masar_core/) <-> Front
    - **Division** (`WorkUnitCategory.DIVISION`) — parent composite container of Work Centers.
    - **Work Center** (`WorkUnitCategory.WORK_CENTER`) — standalone or child operational unit that executes work and holds a `StageRole`.
 5. **No Legacy Aliases or Hardcodings:** Keep one canonical model, endpoint, enum, and method name per concept.
-6. **Tests Exclusively in `tests/`:** Every test module lives in top-level `tests/test_<name>.py`. Verify every change with `bash scripts/run_ci.sh`.
+6. **Tests Exclusively in `tests/`:** Every test module lives in top-level `tests/test_<name>.py`. Verify every change with `PYTHONDONTWRITEBYTECODE=1 bash scripts/run_ci.sh`.
+7. **Per-PU DB Isolation:** Each PU has its own SQLite DB and PDF directories under `data/pus/<PU_CODE>/` (`pu.db`, `stage_instructions/`, `parameter_pdfs/`), routed via `PuDbContext` and `PuDatabaseRouter`. Apply migrations with `manage.py migrate_all_pus`.
 
 ## Repository Tree
 
@@ -31,7 +32,7 @@ backend/
     ├── domain/
     │   ├── enums.py                 # Canonical enums
     │   ├── component.py             # Component (ABC), BomComponent, TrackedComponent
-    │   ├── parameter.py             # ParameterType (ABC) + 6 types, ParameterTypeRegistry, Parameter
+    │   ├── parameter.py             # ParameterType (ABC) + 7 types, ParameterTypeRegistry, Parameter
     │   ├── production_unit.py       # ProductionUnitDomain
     │   ├── status.py                # StockStatus, ProcurementStatus, ProductionStatus
     │   ├── widgets.py               # Widget (ABC) + 4 widgets, WidgetRegistry
@@ -40,9 +41,11 @@ backend/
     ├── managers/
     │   ├── database_manager.py      # DatabaseManager
     │   ├── file_manager.py          # FileManager
+    │   ├── pu_db_context.py         # PuDbContext
     │   └── user_manager.py          # UserManager
     ├── services/
     │   ├── component_flow_service.py # ComponentFlowService
+    │   ├── reservation_service.py    # ReservationService
     │   ├── stage_config_service.py   # StageConfigService
     │   └── wip_service.py            # WipService
     └── server/
@@ -57,15 +60,15 @@ frontend/
 └── js/                              # Frontend Native ES6 Modules
     ├── core/                        # enums, FileManager, ServerClient, StateStore, UserManager
     ├── domain/                      # Component, Parameter, ProductionUnit, Status, Widgets, WorkCenters, WorkUnit
-    ├── services/                    # ComponentFlowService, StageConfigService, WipService
+    ├── services/                    # ComponentFlowService, ReservationService, StageConfigService, WipService
     ├── gui/                         # GuiComponent, AdminPortalView, AppHeaderNav, BarcodeRenderer, BomCatalogView,
-    │                                # BomTreeView, CameraScannerModal, ComponentInspectorModal, CsvImportModal,
-    │                                # DataTable, DivisionOverviewPanel, FaultyDispositionModals, FilterablePicker,
-    │                                # FinishedRegistryPanel, ModalDialog, MultiSelectDropdown, OperatorWorkspaceView,
-    │                                # ParameterCatalogView, ParameterFormView, PdfSlideViewer, ProcessingQueuePanel,
-    │                                # RecordOutputModal, StageTreePicker, TeamManagementView, ToastNotifier,
-    │                                # TraceabilityBackdrop, WidgetConfigDeckView, WidgetDeckView, WipAssemblyModal,
-    │                                # WorkUnitEditorView, WorkUnitHierarchyView
+    │                                # BomTreeView, CameraScannerModal, CompleteProcessingModal, ComponentInspectorModal,
+    │                                # CsvImportModal, DataTable, DivisionOverviewPanel, FaultyDispositionModals,
+    │                                # FilterablePicker, FinishedRegistryPanel, ModalDialog, MultiSelectDropdown,
+    │                                # OperatorWorkspaceView, ParameterCatalogView, ParameterFormView, PdfSlideViewer,
+    │                                # ProcessingQueuePanel, RecordOutputModal, ReserveComponentsModal, StageTreePicker,
+    │                                # TeamManagementView, ToastNotifier, TraceabilityBackdrop, WidgetConfigDeckView,
+    │                                # WidgetDeckView, WipAssemblyModal, WorkUnitEditorView, WorkUnitHierarchyView
     └── pages/                       # AboutPage, BuildPage, IndexPage, InstructionsPage, PipelinePage,
                                      # ProcurementPage, ProductionPage, SettingsPage, StagePage, StockPage
 ```
@@ -79,11 +82,11 @@ frontend/
 | Work Units | `WorkUnit`, `Division`, `WorkCenter` | `WorkUnit`, `Division`, `WorkCenter` (`domain/WorkUnit.js`) |
 | Work Center Subtypes | `GeneralWorkCenter`, `IntakeWorkCenter`, `IncomingInspectionWorkCenter`, `StoreWorkCenter`, `BuildWorkCenter`, `TestWorkCenter`, `PackageWorkCenter`, `ReleaseWorkCenter`, `WorkCenterFactory` | Same exact class names in `domain/WorkCenters.js` |
 | Components | `Component`, `BomComponent`, `TrackedComponent` | Same exact class names in `domain/Component.js` |
-| Parameters | `ParameterType`, `NumericParameterType`, `TextParameterType`, `BooleanParameterType`, `SelectParameterType`, `RadioParameterType`, `PdfParameterType`, `ParameterTypeRegistry`, `Parameter` | Same exact class names in `domain/Parameter.js` |
+| Parameters | `ParameterType`, `NumericParameterType`, `TextParameterType`, `BooleanParameterType`, `SelectParameterType`, `RadioParameterType`, `CheckboxParameterType`, `PdfParameterType`, `ParameterTypeRegistry`, `Parameter` | Same exact class names in `domain/Parameter.js` |
 | Widgets | `Widget`, `AutoTagGeneratorWidget`, `TagScannerWidget`, `TagPrinterWidget`, `InstructionsPdfWidget`, `WidgetRegistry` | Same exact class names in `domain/Widgets.js` |
 | Status | `StockStatus`, `ProcurementStatus`, `ProductionStatus` | Same exact class names in `domain/Status.js` |
-| Managers | `DatabaseManager`, `UserManager`, `FileManager` | `StateStore`, `UserManager`, `FileManager` (`core/`) |
-| Services | `ComponentFlowService`, `WipService`, `StageConfigService` | Same exact class names in `services/` |
+| Managers | `DatabaseManager`, `PuDbContext`, `UserManager`, `FileManager` | `StateStore`, `UserManager`, `FileManager` (`core/`) |
+| Services | `ComponentFlowService`, `ReservationService`, `WipService`, `StageConfigService` | Same exact class names in `services/` |
 | Server | `BaseServer`, `HttpServer`, `HttpsServer` | `ServerClient` (`core/ServerClient.js`) |
 
 ## Responsibility Boundaries

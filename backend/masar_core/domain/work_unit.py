@@ -284,11 +284,25 @@ class WorkCenter(WorkUnit):
                 missing.append(param)
         return missing
 
+    @staticmethod
+    def find_pass_blockers(parameters: list[Parameter], raw_values: dict) -> list[tuple[Parameter, str]]:
+        """Return (Parameter, reason) pairs whose values violate semantic PASS/release interlocks."""
+        vals = raw_values if isinstance(raw_values, dict) else {}
+        blockers: list[tuple[Parameter, str]] = []
+        for param in parameters:
+            if param.param_key not in vals:
+                continue
+            ok, reason = param.check_pass_interlock(vals.get(param.param_key))
+            if not ok:
+                blockers.append((param, reason))
+        return blockers
+
     def validate_parameter_values(
         self,
         parameters: list[Parameter],
         raw_values: dict,
         enforce_required: bool = False,
+        enforce_pass_interlocks: bool = False,
     ) -> tuple[dict, str | None]:
         """Validate parameter values using polymorphic ParameterType subclasses."""
         param_map = {p.param_key: p for p in parameters}
@@ -307,6 +321,11 @@ class WorkCenter(WorkUnit):
             if missing:
                 names = ', '.join(p.name or p.param_key for p in missing)
                 return {}, f'Missing mandatory parameter(s): {names}'
+        if enforce_pass_interlocks:
+            blockers = self.find_pass_blockers(parameters, cleaned)
+            if blockers:
+                details = '; '.join(f'{p.name or p.param_key} ({reason})' for p, reason in blockers)
+                return {}, f'Cannot mark PASS due to failing parameter(s): {details}'
         return cleaned, None
 
     def to_dict(self) -> dict:

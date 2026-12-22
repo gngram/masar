@@ -666,10 +666,10 @@ class FileManager:
 
     @classmethod
     def validate_bom_lot_received_csv(cls, headers, rows, pu, stage):
-        from backend.apps.identity.models import MasterBomComponent, StageFinishedProduct, TrackingParameter
+        from backend.apps.identity.models import MasterBomComponent, TrackingParameter
 
         header_set = set(headers)
-        required_cols = ['component_id', 'component_name', 'is_traceable', 'po_number', 'batch_lot', 'quantity']
+        required_cols = ['component_id', 'component_name', 'is_traceable', 'quantity']
         missing_cols = [c for c in required_cols if c not in header_set]
         if missing_cols:
             return [], [{
@@ -684,12 +684,10 @@ class FileManager:
         }
         param_map = {p.param_key: p for p in TrackingParameter.objects.filter(production_unit=pu)}
 
-        bom_verify_cols = {'component_id', 'component_name', 'is_traceable', 'category', 'unit', 'supplier', 'description'}
-        lot_core_cols = {'po_number', 'batch_lot', 'quantity', 'serial_number', 'physical_condition', 'defect_reason', 'manufacturer', 'coc_received', 'internal_component_id'}
+        core_cols = {'component_id', 'component_name', 'is_traceable', 'quantity'}
 
         errors = []
         validated = []
-        seen_serials = {}
 
         for row_num, row in rows:
             comp_id = row.get('component_id', '').strip()
@@ -718,28 +716,7 @@ class FileManager:
                     'error': f"is_traceable mismatch for '{bom_comp.component_id}': expected '{bool(bom_comp.is_traceable)}'.",
                 })
 
-            for field_name, stored_val in (
-                ('category', (bom_comp.category or '').strip()),
-                ('unit', (bom_comp.unit or 'PCS').strip()),
-                ('supplier', (bom_comp.supplier or '').strip()),
-                ('description', (bom_comp.description or '').strip()),
-            ):
-                if field_name in header_set:
-                    csv_val = row.get(field_name, '').strip()
-                    if csv_val and csv_val.lower() != stored_val.lower():
-                        errors.append({
-                            'row': row_num, 'component_id': comp_id, 'field': field_name,
-                            'error': f"{field_name} mismatch for '{bom_comp.component_id}': CSV has '{csv_val}', stored BoM has '{stored_val}'.",
-                        })
-
-            po_number = row.get('po_number', '').strip()
-            batch_lot = row.get('batch_lot', '').strip()
             qty_raw = row.get('quantity', '').strip()
-            if not po_number:
-                errors.append({'row': row_num, 'component_id': comp_id, 'field': 'po_number', 'error': 'po_number is required.'})
-            if not batch_lot:
-                errors.append({'row': row_num, 'component_id': comp_id, 'field': 'batch_lot', 'error': 'batch_lot is required.'})
-
             qty_num = None
             if not qty_raw:
                 errors.append({'row': row_num, 'component_id': comp_id, 'field': 'quantity', 'error': 'quantity is required.'})
@@ -753,49 +730,9 @@ class FileManager:
                 except ValueError:
                     errors.append({'row': row_num, 'component_id': comp_id, 'field': 'quantity', 'error': f"Invalid numeric quantity '{qty_raw}'."})
 
-            raw_sn = row.get('serial_number', '').strip()
-            serials_list = []
-            if bom_comp.is_traceable:
-                if raw_sn:
-                    sep = '|' if '|' in raw_sn else (';' if ';' in raw_sn else None)
-                    serials_list = [s.strip() for s in (raw_sn.split(sep) if sep else [raw_sn]) if s.strip()]
-                    if qty_num is not None and qty_num.is_integer() and len(serials_list) != int(qty_num):
-                        errors.append({
-                            'row': row_num, 'component_id': comp_id, 'field': 'serial_number',
-                            'error': f'serial_number count ({len(serials_list)}) must match quantity ({int(qty_num)}).',
-                        })
-                    for sn_item in serials_list:
-                        sn_u = sn_item.upper()
-                        if sn_u in seen_serials:
-                            errors.append({
-                                'row': row_num, 'component_id': comp_id, 'field': 'serial_number',
-                                'error': f"Duplicate serial_number '{sn_item}' in CSV (first seen on row {seen_serials[sn_u]}).",
-                            })
-                        else:
-                            seen_serials[sn_u] = row_num
-                        existing = StageFinishedProduct.objects.filter(
-                            production_unit=pu, stage_key=stage.stage_key, serial_number=sn_item
-                        ).first()
-                        if existing and (existing.product_code or '').strip().upper() != bom_comp.component_id.strip().upper():
-                            errors.append({
-                                'row': row_num, 'component_id': comp_id, 'field': 'serial_number',
-                                'error': f"serial_number '{sn_item}' is already assigned to '{existing.product_code}'.",
-                            })
-            elif raw_sn:
-                errors.append({
-                    'row': row_num, 'component_id': comp_id, 'field': 'serial_number',
-                    'error': f"Untraced component '{bom_comp.component_id}' must not have a serial_number.",
-                })
-
-            phys_cond = row.get('physical_condition', '').strip() or 'OK'
-            phys_norm = 'OK' if phys_cond.lower() == 'ok' else ('Damaged' if phys_cond.lower() in ('damaged', 'faulty', 'rejected') else None)
-            if phys_norm is None:
-                errors.append({'row': row_num, 'component_id': comp_id, 'field': 'physical_condition', 'error': f"Invalid physical_condition '{phys_cond}'."})
-                phys_norm = 'OK'
-
             extra_params = {}
             for col_key in headers:
-                if col_key in bom_verify_cols or col_key in lot_core_cols or not col_key:
+                if col_key in core_cols or not col_key:
                     continue
                 val = row.get(col_key, '').strip()
                 if val == '':
@@ -810,28 +747,10 @@ class FileManager:
                         val = ptype.normalize(val)
                 extra_params[col_key] = val
 
-            coc_val = row.get('coc_received', '').strip()
-            if coc_val:
-                coc_def = param_map.get('coc_received')
-                allowed_coc = [str(o).strip().upper() for o in (coc_def.options if (coc_def and coc_def.options) else ['YES', 'NO', 'NA'])]
-                if coc_val.upper() not in allowed_coc:
-                    errors.append({'row': row_num, 'component_id': comp_id, 'field': 'coc_received', 'error': f"Invalid coc_received '{coc_val}'."})
-                else:
-                    coc_val = coc_val.upper()
-
             validated.append({
                 'row': row_num,
                 'bom_component': bom_comp,
-                'po_number': po_number,
-                'batch_lot': batch_lot,
                 'quantity': qty_num if qty_num is not None else 1.0,
-                'serials': serials_list,
-                'physical_condition': phys_norm,
-                'inspection_status': 'FAULTY' if phys_norm == 'Damaged' else 'OK',
-                'defect_reason': row.get('defect_reason', '').strip(),
-                'manufacturer': row.get('manufacturer', '').strip() or (bom_comp.supplier or ''),
-                'coc_received': coc_val,
-                'internal_component_id': row.get('internal_component_id', '').strip(),
                 'extra_params': extra_params,
             })
         return ([] if errors else validated), errors

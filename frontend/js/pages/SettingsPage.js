@@ -16,6 +16,7 @@ import { WorkUnitEditorView } from '../gui/WorkUnitEditorView.js';
 import { BomCatalogView } from '../gui/BomCatalogView.js';
 import { ParameterCatalogView } from '../gui/ParameterCatalogView.js';
 import { StageConfigService } from '../services/StageConfigService.js';
+import { ModalDialog } from '../gui/ModalDialog.js';
 import { toast } from '../gui/ToastNotifier.js';
 
 function esc(val) {
@@ -150,16 +151,47 @@ export class SettingsPage {
     document.getElementById('btn-settings-refresh')?.addEventListener('click', () => this.reloadAll());
     root.querySelectorAll('[data-settings-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.activeTab = btn.dataset.settingsTab;
-        this.editingUnit = null;
-        this.creatingUnit = false;
-        this.returnParentDivision = null;
-        const url = new URL(window.location.href);
-        url.searchParams.set('tab', this.activeTab);
-        url.searchParams.delete('edit');
-        window.history.replaceState({}, '', url.toString());
-        this._renderTabButtons();
-        this._renderActivePane();
+        const nextTab = btn.dataset.settingsTab;
+        const performSwitch = () => {
+          this.activeTab = nextTab;
+          this.editingUnit = null;
+          this.creatingUnit = false;
+          this.returnParentDivision = null;
+          const url = new URL(window.location.href);
+          url.searchParams.set('tab', this.activeTab);
+          url.searchParams.delete('edit');
+          window.history.replaceState({}, '', url.toString());
+          this._renderTabButtons();
+          this._renderActivePane();
+        };
+        if (this.activeView && typeof this.activeView.isDirty === 'function' && this.activeView.isDirty()) {
+          if (!this._discardDialog) {
+            this._discardDialog = new ModalDialog({
+              id: 'settings-discard-draft-modal',
+              title: 'Unsaved Changes',
+              maxWidth: 'max-w-md',
+            });
+          }
+          this._discardDialog.open(
+            'Unsaved Changes',
+            `
+              <div class="space-y-4 text-xs text-gray-700">
+                <p>You have unsaved changes in this editor. If you leave now, your draft will be lost.</p>
+                <div class="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
+                  <button type="button" id="btn-keep-editing" class="px-4 py-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 font-bold text-gray-700">Keep editing</button>
+                  <button type="button" id="btn-discard-changes" class="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold">Discard changes</button>
+                </div>
+              </div>`
+          );
+          const body = this._discardDialog.body;
+          body?.querySelector('#btn-keep-editing')?.addEventListener('click', () => this._discardDialog.close());
+          body?.querySelector('#btn-discard-changes')?.addEventListener('click', () => {
+            this._discardDialog.close();
+            performSwitch();
+          });
+          return;
+        }
+        performSwitch();
       });
     });
     this._renderTabButtons();

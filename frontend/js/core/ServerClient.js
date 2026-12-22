@@ -26,8 +26,16 @@ export class ServerClient {
     return headers;
   }
 
+  resolveUrl(endpoint) {
+    if (!endpoint) return this.baseUrl;
+    if (/^https?:\/\//i.test(endpoint)) return endpoint;
+    const base = String(this.baseUrl || '').replace(/\/+$/, '');
+    if (base && (endpoint === base || endpoint.startsWith(`${base}/`))) return endpoint;
+    return `${base}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
+  }
+
   async request(endpoint, options = {}) {
-    const url = endpoint.startsWith('http') ? endpoint : `${this.baseUrl}${endpoint}`;
+    const url = this.resolveUrl(endpoint);
     const opts = { ...options };
     const headers = this.buildHeaders(opts);
 
@@ -76,7 +84,7 @@ export class ServerClient {
   }
 
   async fetchBlob(endpoint) {
-    const url = endpoint.startsWith('http') ? endpoint : `${this.baseUrl}${endpoint}`;
+    const url = this.resolveUrl(endpoint);
     const response = await fetch(url, { headers: this.buildHeaders() });
     if (!response.ok) {
       throw new Error(`Download failed (HTTP ${response.status})`);

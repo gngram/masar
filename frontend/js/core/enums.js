@@ -85,6 +85,7 @@ export class ParameterDataType {
   static BOOLEAN = 'BOOLEAN';
   static SELECT = 'SELECT';
   static RADIO = 'RADIO';
+  static CHECKBOX = 'CHECKBOX';
   static PDF = 'PDF';
   static VALID = new Set([
     ParameterDataType.NUMERIC,
@@ -92,6 +93,7 @@ export class ParameterDataType {
     ParameterDataType.BOOLEAN,
     ParameterDataType.SELECT,
     ParameterDataType.RADIO,
+    ParameterDataType.CHECKBOX,
     ParameterDataType.PDF,
   ]);
 }

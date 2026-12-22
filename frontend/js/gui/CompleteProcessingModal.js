@@ -42,9 +42,11 @@ export class CompleteProcessingModal extends GuiComponent {
     puId,
     stage,
     selectedItems = [],
+    processingItems = [],
     parameters = [],
     onCompleted = null,
     onSaved = null,
+    onAttached = null,
   }) {
     if (!selectedItems || selectedItems.length === 0) return;
 
@@ -54,6 +56,12 @@ export class CompleteProcessingModal extends GuiComponent {
     const isRework = selectedItems.some((it) => Boolean(it.immutable_fields?.rework_wip));
     const totalReservedQty = selectedItems.reduce((acc, it) => acc + (Number(it.quantity_num ?? it.quantity) || 0), 0);
     const primary = selectedItems[0];
+    const isSingleTraceable = !isNonTraced && selectedItems.length === 1;
+    const attachCandidates = isSingleTraceable
+      ? (processingItems || []).filter(
+          (it) => String(it.id) !== String(primary.id) && (Number(it.quantity_num ?? it.quantity) || 0) > 0
+        )
+      : [];
     const customFields = Array.isArray(stage.custom_fields) ? stage.custom_fields : [];
     const mandatoryCount = (parameters || []).filter((p) => Boolean(p.is_required)).length;
 
@@ -125,6 +133,43 @@ export class CompleteProcessingModal extends GuiComponent {
             </div>` : ''}
 
           <div id="cp-params-mount"></div>
+          ${isSingleTraceable ? `
+            <div id="cp-attach-panel" class="p-3.5 rounded-xl bg-indigo-50/60 border border-indigo-200 space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div class="font-bold text-indigo-950">🔗 Attach Sub-Component (In-Place)</div>
+                  <div class="text-[10px] text-indigo-700">Consume a reserved component onto this exact serial without creating a new workpiece.</div>
+                </div>
+                <span id="cp-attached-count" class="px-2 py-0.5 rounded-full bg-white border border-indigo-200 text-indigo-800 font-mono text-[10px] font-bold">
+                  ${(Array.isArray(primary.bom_components) ? primary.bom_components : []).length} attached
+                </span>
+              </div>
+              <div id="cp-attached-list" class="space-y-1"></div>
+              <div class="flex flex-wrap items-end gap-2">
+                <div class="flex-1 min-w-[200px]">
+                  <label for="cp-attach-src" class="block text-[10px] font-bold text-indigo-900 mb-1">Reserved Component / Lot</label>
+                  <select id="cp-attach-src" class="w-full px-2.5 py-1.5 bg-white border border-indigo-200 rounded-lg text-xs">
+                    ${attachCandidates.length === 0
+                      ? '<option value="">No other reserved components in Processing</option>'
+                      : attachCandidates.map((c) => {
+                          const label = c.is_traceable === false
+                            ? `${c.item_code || c.product_code} — ${c.name || c.product_name} (Avail: ${fmtQty(c.quantity_num ?? c.quantity)})`
+                            : `${c.item_code || c.product_code} — ${c.uid || c.serial_number}`;
+                          return `<option value="${esc(c.id)}" data-max="${esc(fmtQty(c.quantity_num ?? c.quantity))}" data-traced="${c.is_traceable === false ? '0' : '1'}">${esc(label)}</option>`;
+                        }).join('')}
+                  </select>
+                </div>
+                <div class="w-24">
+                  <label for="cp-attach-qty" class="block text-[10px] font-bold text-indigo-900 mb-1">Qty</label>
+                  <input type="number" id="cp-attach-qty" min="1" step="1" inputmode="numeric" value="1"
+                         class="w-full px-2.5 py-1.5 bg-white border border-indigo-200 rounded-lg font-mono text-xs font-bold text-right">
+                </div>
+                <button type="button" id="cp-btn-attach" ${attachCandidates.length === 0 ? 'disabled' : ''}
+                        class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-300 text-white font-bold text-xs shadow-sm">
+                  🔗 Attach
+                </button>
+              </div>
+            </div>` : ''}
           ${customFieldsHtml ? `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">${customFieldsHtml}</div>` : ''}
 
           <div id="cp-fault-box" class="hidden p-3.5 rounded-xl bg-rose-50 border border-rose-300 space-y-1.5">
@@ -179,6 +224,80 @@ export class CompleteProcessingModal extends GuiComponent {
     const btnSave = body.querySelector('#cp-btn-save');
     const btnFaulty = body.querySelector('#cp-btn-faulty');
     const btnPass = body.querySelector('#cp-btn-pass');
+    const btnAttach = body.querySelector('#cp-btn-attach');
+    const attachSrcSel = body.querySelector('#cp-attach-src');
+    const attachQtyInp = body.querySelector('#cp-attach-qty');
+    const attachedListEl = body.querySelector('#cp-attached-list');
+    const attachedCountEl = body.querySelector('#cp-attached-count');
+
+    let currentBom = Array.isArray(primary.bom_components) ? [...primary.bom_components] : [];
+    const renderAttachedList = () => {
+      if (!attachedListEl) return;
+      if (attachedCountEl) attachedCountEl.textContent = `${currentBom.length} attached`;
+      if (currentBom.length === 0) {
+        attachedListEl.innerHTML = `<div class="text-[10px] text-indigo-700/70 italic">No sub-components attached yet.</div>`;
+        return;
+      }
+      attachedListEl.innerHTML = currentBom
+        .map(
+          (b) => `
+            <div class="flex items-center justify-between gap-2 px-2.5 py-1 rounded bg-white border border-indigo-100 text-[11px]">
+              <span class="min-w-0 truncate">
+                <strong class="font-mono text-indigo-800">${esc(b.item_code || b.product_code || '')}</strong>
+                <span class="ml-1 text-gray-800">${esc(b.name || b.component_name || '')}</span>
+                ${b.attached_in_stage ? `<span class="ml-1 text-[9px] text-gray-500">(@ ${esc(b.attached_in_stage)})</span>` : ''}
+              </span>
+              <span class="font-mono font-bold text-emerald-700 shrink-0">×${esc(b.quantity || '1')}</span>
+            </div>`
+        )
+        .join('');
+    };
+    renderAttachedList();
+
+    btnAttach?.addEventListener('click', async () => {
+      clearErr();
+      const srcId = attachSrcSel?.value || '';
+      if (!srcId) {
+        showErr('Select a reserved component to attach.');
+        return;
+      }
+      const opt = attachSrcSel.selectedOptions?.[0];
+      const maxQty = Number(opt?.dataset?.max || 1);
+      const isTracedSrc = opt?.dataset?.traced === '1';
+      const attachQty = Number(attachQtyInp?.value);
+      if (!Number.isInteger(attachQty) || attachQty < 1 || (isTracedSrc && attachQty !== 1) || attachQty > maxQty + 1e-9) {
+        showErr(`Attach quantity must be a positive whole number between 1 and ${fmtQty(maxQty)}.`);
+        return;
+      }
+      btnAttach.disabled = true;
+      try {
+        const res = await ReservationService.attachSubcomponent(puId, stageKey, primary.id, {
+          source_product_id: srcId,
+          quantity: attachQty,
+        });
+        currentBom = Array.isArray(res.bom_components) ? res.bom_components : currentBom;
+        primary.bom_components = currentBom;
+        renderAttachedList();
+        const rem = Number(res.remaining_source_qty ?? 0);
+        if (opt) {
+          if (rem <= 1e-9) {
+            opt.remove();
+          } else {
+            opt.dataset.max = fmtQty(rem);
+            opt.textContent = opt.textContent.replace(/Avail:\s*[\d.]+/, `Avail: ${fmtQty(rem)}`);
+          }
+        }
+        toast.show(res.message || 'Sub-component attached.', 'success');
+        if (attachSrcSel && attachSrcSel.options.length === 0) {
+          attachSrcSel.innerHTML = '<option value="">No other reserved components in Processing</option>';
+        }
+        btnAttach.disabled = !(attachSrcSel?.value);
+        await onAttached?.(res);
+      } catch (err) {
+        btnAttach.disabled = false;
+        showErr(err.message || 'Failed to attach sub-component.');
+      }
+    });
 
     const showErr = (msg) => {
       if (errEl) {
@@ -248,6 +367,14 @@ export class CompleteProcessingModal extends GuiComponent {
           : missingDomain.map((p) => p.name || p.param_key);
         showErr(`Cannot mark ${verdict}: missing mandatory parameter(s): ${names.join(', ')}`);
         return;
+      }
+      if (verdict === 'PASS') {
+        const blockers = WorkCenter.findPassBlockers(parameters, paramValues);
+        if (blockers.length > 0) {
+          const details = blockers.map((b) => `${b.name} (${b.reason})`).join('; ');
+          showErr(`Cannot mark PASS due to failing parameter(s): ${details}`);
+          return;
+        }
       }
 
       let defectReason = '';

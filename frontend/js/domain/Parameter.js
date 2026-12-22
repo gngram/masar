@@ -6,6 +6,11 @@ import { ParameterDataType } from '../core/enums.js';
 
 const PDF_REF_PATTERN = /^pdf:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}):(.+)$/;
 
+const FAIL_INTERLOCK_TOKENS = new Set([
+  'fail', 'failed', 'nok', 'ng', 'no', 'reject', 'rejected',
+  'hold', 'damaged', 'faulty', 'defective', 'broken',
+]);
+
 export class ParameterType {
   static typeKey = '';
   static label = '';
@@ -25,6 +30,10 @@ export class ParameterType {
 
   validate(_value, _options = []) {
     return { valid: true, error: '' };
+  }
+
+  checkPassInterlock(_value, _options = []) {
+    return { allowed: true, reason: '' };
   }
 
   renderInput(_param, _value, _disabled = false) {
@@ -97,6 +106,13 @@ export class BooleanParameterType extends ParameterType {
     return { valid: false, error: `Expected a boolean value, got '${raw}'.` };
   }
 
+  checkPassInterlock(value) {
+    if (this.normalize(value) === 'false') {
+      return { allowed: false, reason: 'recorded as No / Fail' };
+    }
+    return { allowed: true, reason: '' };
+  }
+
   renderInput(param, value = '', disabled = false) {
     const norm = this.normalize(value);
     return `<select data-param-key="${esc(param.paramKey)}" ${disabled ? 'disabled' : ''}
@@ -120,6 +136,14 @@ export class SelectParameterType extends ParameterType {
       return { valid: false, error: `Value '${norm}' is not in allowed options.` };
     }
     return { valid: true, error: '' };
+  }
+
+  checkPassInterlock(value) {
+    const norm = this.normalize(value);
+    if (norm && FAIL_INTERLOCK_TOKENS.has(norm.toLowerCase())) {
+      return { allowed: false, reason: `selected '${norm}'` };
+    }
+    return { allowed: true, reason: '' };
   }
 
   renderInput(param, value = '', disabled = false) {
@@ -147,6 +171,14 @@ export class RadioParameterType extends ParameterType {
     return { valid: true, error: '' };
   }
 
+  checkPassInterlock(value) {
+    const norm = this.normalize(value);
+    if (norm && FAIL_INTERLOCK_TOKENS.has(norm.toLowerCase())) {
+      return { allowed: false, reason: `selected '${norm}'` };
+    }
+    return { allowed: true, reason: '' };
+  }
+
   renderInput(param, value = '', disabled = false) {
     const norm = this.normalize(value);
     return `<div class="flex flex-wrap gap-2 py-1" data-radio-group="${esc(param.paramKey)}">
@@ -155,6 +187,85 @@ export class RadioParameterType extends ParameterType {
           <input type="radio" name="param_radio_${esc(param.paramKey)}" data-param-key="${esc(param.paramKey)}"
                  value="${esc(o)}" ${norm === String(o) ? 'checked' : ''} ${disabled ? 'disabled' : ''}
                  class="text-indigo-600 focus:ring-indigo-500">
+          <span>${esc(o)}</span>
+        </label>
+      `).join('')}
+    </div>`;
+  }
+}
+
+export class CheckboxParameterType extends ParameterType {
+  static typeKey = ParameterDataType.CHECKBOX;
+  static label = 'Multi-Select Checkbox';
+  static requiresOptions = true;
+
+  static toList(value) {
+    if (value && typeof value === 'object' && !Array.isArray(value) && 'value' in value) {
+      value = value.value;
+    }
+    if (value === null || value === undefined) return [];
+    let rawItems;
+    if (Array.isArray(value)) {
+      rawItems = value.map((v) => String(v).trim());
+    } else {
+      const raw = String(value).trim();
+      if (!raw) return [];
+      const sep = raw.includes('|') ? '|' : (raw.includes(';') ? ';' : ',');
+      rawItems = raw.split(sep).map((s) => s.trim());
+    }
+    const seen = new Set();
+    const out = [];
+    for (const item of rawItems) {
+      if (item && !seen.has(item)) {
+        seen.add(item);
+        out.push(item);
+      }
+    }
+    return out;
+  }
+
+  normalize(value) {
+    return CheckboxParameterType.toList(value).join('|');
+  }
+
+  validate(value, options = []) {
+    const selected = CheckboxParameterType.toList(value);
+    if (selected.length === 0) return { valid: true, error: '' };
+    const allowed = (options || []).map((o) => String(o).trim()).filter(Boolean);
+    if (allowed.length > 0) {
+      const invalid = selected.filter((s) => !allowed.includes(s));
+      if (invalid.length > 0) {
+        return { valid: false, error: `Invalid checkbox value(s): ${invalid.join(', ')}.` };
+      }
+    }
+    return { valid: true, error: '' };
+  }
+
+  checkPassInterlock(value, options = []) {
+    const selected = CheckboxParameterType.toList(value);
+    if (selected.length === 0) return { allowed: true, reason: '' };
+    const allowed = (options || []).map((o) => String(o).trim()).filter(Boolean);
+    if (allowed.length > 0) {
+      const invalid = selected.filter((s) => !allowed.includes(s));
+      if (invalid.length > 0) {
+        return { allowed: false, reason: `invalid selection(s): ${invalid.join(', ')}` };
+      }
+    }
+    const flagged = selected.filter((s) => FAIL_INTERLOCK_TOKENS.has(s.toLowerCase()));
+    if (flagged.length > 0) {
+      return { allowed: false, reason: `checked fail option(s): ${flagged.join(', ')}` };
+    }
+    return { allowed: true, reason: '' };
+  }
+
+  renderInput(param, value = '', disabled = false) {
+    const selected = new Set(CheckboxParameterType.toList(value));
+    return `<div class="flex flex-wrap gap-2 py-1" data-checkbox-group="${esc(param.paramKey)}">
+      ${(param.options || []).map((o) => `
+        <label class="inline-flex items-center space-x-1.5 text-xs bg-white border border-gray-200 rounded-lg px-2.5 py-1.5 cursor-pointer">
+          <input type="checkbox" data-param-key="${esc(param.paramKey)}"
+                 value="${esc(o)}" ${selected.has(String(o)) ? 'checked' : ''} ${disabled ? 'disabled' : ''}
+                 class="rounded text-indigo-600 focus:ring-indigo-500">
           <span>${esc(o)}</span>
         </label>
       `).join('')}
@@ -197,6 +308,7 @@ export class ParameterTypeRegistry {
     [ParameterDataType.BOOLEAN]: new BooleanParameterType(),
     [ParameterDataType.SELECT]: new SelectParameterType(),
     [ParameterDataType.RADIO]: new RadioParameterType(),
+    [ParameterDataType.CHECKBOX]: new CheckboxParameterType(),
     [ParameterDataType.PDF]: new PdfParameterType(),
   };
 

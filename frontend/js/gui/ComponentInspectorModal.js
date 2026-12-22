@@ -195,6 +195,22 @@ export class ComponentInspectorModal extends GuiComponent {
               <span class="text-slate-600">3. Current Location: <strong>${esc(imm.storage_location || imm['Storage Location'] || '—')}</strong></span>
               <span class="font-mono font-bold text-indigo-700">Stage: ${esc(p.stage_key)}</span>
             </div>
+            ${Array.isArray(imm.faulty_resolution_history) && imm.faulty_resolution_history.length > 0 ? `
+              <div class="p-4 rounded-xl bg-amber-50/60 border border-amber-200 space-y-2">
+                <div class="font-extrabold text-amber-950">4. Lifecycle &amp; Rework Timeline (${imm.faulty_resolution_history.length} event(s))</div>
+                <ol class="space-y-1.5">
+                  ${imm.faulty_resolution_history.map((ev, idx) => `
+                    <li class="px-2.5 py-1.5 rounded-lg bg-white border border-amber-100 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span class="font-mono text-[10px] font-bold text-slate-500 mr-1.5">#${idx + 1}</span>
+                        <span class="px-1.5 py-0.5 rounded font-mono text-[10px] font-bold ${ev.action === 'FAULTY' ? 'bg-rose-100 text-rose-800' : (ev.action === 'PASS' ? 'bg-emerald-100 text-emerald-800' : 'bg-indigo-100 text-indigo-800')}">${esc(ev.action || 'EVENT')}</span>
+                        <span class="font-mono text-[10px] text-slate-600 ml-1">${esc(ev.stage_key || '')}</span>
+                        ${ev.notes ? `<span class="text-slate-700 ml-1.5">— ${esc(ev.notes)}</span>` : ''}
+                      </div>
+                      <span class="text-[10px] text-slate-500 font-mono">${esc(ev.resolved_by || '—')} · ${StateStore.formatDateTime(ev.resolved_at)}</span>
+                    </li>`).join('')}
+                </ol>
+              </div>` : ''}
           </div>`,
         { subtitle: p.product_code }
       );

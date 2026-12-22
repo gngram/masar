@@ -16,6 +16,7 @@ from backend.apps.identity.models import (
 from backend.masar_core.domain.component import parse_qty
 from backend.masar_core.domain.enums import (
     ComponentStatus,
+    InspectionStatus,
     ParameterDataType,
     StageRole,
     WorkUnitCategory,
@@ -531,4 +532,315 @@ class QuantityReservationAndFirstUnitWorkflowTests(TestCase):
         ).json()['products']
         self.assertEqual(len(fin_now), 1)
         self.assertEqual(parse_qty(fin_now[0]['immutable_fields']['quantity']), 10.0)
+
+    def test_attach_subcomponent_in_place_preserves_serial_and_decrements_stock(self):
+        """RISK-01 Option B: consume a reserved lot onto an existing traceable serial in-place."""
+        # Create a traceable workpiece and a 3-piece non-traceable ring lot reserved in WC_INSPECT
+        workpiece = StageFinishedProduct.objects.create(
+            production_unit=self.pu,
+            stage_key='WC_RECEIVE',
+            serial_number='KC-20261222-100001',
+            product_code='PLT-ARM-01',
+            product_name='Armour Plate',
+            status=ComponentStatus.RESERVED,
+            inspection_status=InspectionStatus.OK,
+            component_origin='INTERNAL',
+            immutable_fields={'is_traceable': True, 'quantity': '1', 'Quantity': '1'},
+            reserved_by=self.operator.email.strip().lower(),
+            reserved_by_name=self.operator.full_name,
+            reserved_for_stage='WC_INSPECT',
+        )
+        ring_lot = StageFinishedProduct.objects.create(
+            production_unit=self.pu,
+            stage_key='WC_RECEIVE',
+            serial_number='BATCH-RING-001',
+            product_code='BLT-M12',
+            product_name='Connecting Ring',
+            status=ComponentStatus.RESERVED,
+            inspection_status=InspectionStatus.OK,
+            component_origin='PROCURED',
+            immutable_fields={'is_traceable': False, 'quantity': '3', 'Quantity': '3', 'initial_quantity': '3'},
+            reserved_by=self.operator.email.strip().lower(),
+            reserved_by_name=self.operator.full_name,
+            reserved_for_stage='WC_INSPECT',
+        )
+        faulty_src = StageFinishedProduct.objects.create(
+            production_unit=self.pu,
+            stage_key='WC_RECEIVE',
+            serial_number='BATCH-BAD-001',
+            product_code='BLT-M12',
+            product_name='Bad Ring',
+            status=ComponentStatus.AVAILABLE,
+            inspection_status=InspectionStatus.FAULTY,
+            component_origin='PROCURED',
+            immutable_fields={'is_traceable': False, 'quantity': '1', 'Quantity': '1'},
+        )
+        url = f'/api/v1/auth/production-units/{self.pu.id}/stages/WC_INSPECT/attach-subcomponent/{workpiece.id}'
+
+        # Negative: self-attach blocked (400)
+        self.assertEqual(
+            self.client.post(url, data={'source_product_id': str(workpiece.id), 'quantity': 1}, content_type='application/json', **self.auth_headers).status_code,
+            400,
+        )
+        # Negative: faulty source blocked (409)
+        self.assertEqual(
+            self.client.post(url, data={'source_product_id': str(faulty_src.id), 'quantity': 1}, content_type='application/json', **self.auth_headers).status_code,
+            409,
+        )
+        # Negative: over-stock qty blocked (400)
+        self.assertEqual(
+            self.client.post(url, data={'source_product_id': str(ring_lot.id), 'quantity': 5}, content_type='application/json', **self.auth_headers).status_code,
+            400,
+        )
+        # Negative: non-traceable target blocked (400)
+        nt_url = f'/api/v1/auth/production-units/{self.pu.id}/stages/WC_INSPECT/attach-subcomponent/{ring_lot.id}'
+        self.assertEqual(
+            self.client.post(nt_url, data={'source_product_id': str(workpiece.id), 'quantity': 1}, content_type='application/json', **self.auth_headers).status_code,
+            400,
+        )
+
+        # Positive 1: attach 1 ring -> same serial & id preserved, lot decremented 3 -> 2
+        res1 = self.client.post(
+            url,
+            data={'source_product_id': str(ring_lot.id), 'quantity': 1},
+            content_type='application/json',
+            **self.auth_headers,
+        )
+        self.assertEqual(res1.status_code, 200)
+        body1 = res1.json()
+        self.assertEqual(body1['target_product_id'], str(workpiece.id))
+        self.assertEqual(body1['target_serial_number'], 'KC-20261222-100001')
+        self.assertEqual(body1['remaining_source_qty'], '2')
+
+        workpiece.refresh_from_db()
+        ring_lot.refresh_from_db()
+        self.assertEqual(parse_qty(ring_lot.immutable_fields['quantity']), 2.0)
+        self.assertEqual(len(workpiece.bom_components), 1)
+        self.assertEqual(workpiece.bom_components[0]['source_product_id'], str(ring_lot.id))
+        self.assertEqual(workpiece.bom_components[0]['attached_in_stage'], 'WC_INSPECT')
+        self.assertEqual(workpiece.bom_components[0]['quantity'], '1')
+
+        # Positive 2: attach remaining 2 rings -> merges qty to 3 and marks lot CONSUMED
+        res2 = self.client.post(
+            url,
+            data={'source_product_id': str(ring_lot.id), 'quantity': 2},
+            content_type='application/json',
+            **self.auth_headers,
+        )
+        self.assertEqual(res2.status_code, 200)
+        self.assertEqual(res2.json()['remaining_source_qty'], '0')
+
+        workpiece.refresh_from_db()
+        ring_lot.refresh_from_db()
+        self.assertEqual(ring_lot.status, ComponentStatus.CONSUMED)
+        self.assertEqual(str(ring_lot.consumed_by_product_id), str(workpiece.id))
+        self.assertEqual(len(workpiece.bom_components), 1)
+        self.assertEqual(workpiece.bom_components[0]['quantity'], '3')
+
+    def test_checkbox_parameter_and_semantic_pass_interlocks(self):
+        """CHECKBOX supports multi-select values; PASS is blocked on failing BOOLEAN/RADIO/SELECT/CHECKBOX values."""
+        p_bool = TrackingParameter.objects.create(
+            production_unit=self.pu, param_key='seal_ok', name='Seal Check',
+            data_type=ParameterDataType.BOOLEAN, is_required=True,
+        )
+        p_radio = TrackingParameter.objects.create(
+            production_unit=self.pu, param_key='visual_result', name='Visual Result',
+            data_type=ParameterDataType.RADIO, options=['Pass', 'Fail'], is_required=True,
+        )
+        p_sel = TrackingParameter.objects.create(
+            production_unit=self.pu, param_key='qa_decision', name='QA Decision',
+            data_type=ParameterDataType.SELECT, options=['Approved', 'Rejected'], is_required=True,
+        )
+        p_cb = TrackingParameter.objects.create(
+            production_unit=self.pu, param_key='checks_done', name='Checks Done',
+            data_type=ParameterDataType.CHECKBOX, options=['Cut', 'Drill', 'Deburr', 'Fail'], is_required=True,
+        )
+        stage_insp = PipelineStage.objects.get(production_unit=self.pu, stage_key='WC_INSPECT')
+        stage_insp.assigned_parameters = [p_bool.param_key, p_radio.param_key, p_sel.param_key, p_cb.param_key]
+        stage_insp.save()
+
+        unit = StageFinishedProduct.objects.create(
+            production_unit=self.pu,
+            stage_key='WC_RECEIVE',
+            serial_number='CHK-20261222-0001',
+            product_code='PLT-ARM-01',
+            product_name='Armour Plate',
+            status=ComponentStatus.RESERVED,
+            inspection_status=InspectionStatus.OK,
+            component_origin='INTERNAL',
+            immutable_fields={'is_traceable': True, 'quantity': '1', 'Quantity': '1'},
+            reserved_by=self.operator.email.strip().lower(),
+            reserved_by_name=self.operator.full_name,
+            reserved_for_stage='WC_INSPECT',
+        )
+        url = f'/api/v1/auth/production-units/{self.pu.id}/stages/WC_INSPECT/finish-processing'
+
+        # 1. Invalid checkbox option rejected (400)
+        r_bad_cb = self.client.post(url, data={
+            'product_ids': [str(unit.id)], 'verdict': 'PASS',
+            'parameter_values': {'seal_ok': 'true', 'visual_result': 'Pass', 'qa_decision': 'Approved', 'checks_done': ['Cut', 'UnknownOpt']},
+        }, content_type='application/json', **self.auth_headers)
+        self.assertEqual(r_bad_cb.status_code, 400)
+
+        # 2. Failing BOOLEAN / RADIO / SELECT / CHECKBOX values block PASS (400) with pass_blockers
+        r_block = self.client.post(url, data={
+            'product_ids': [str(unit.id)], 'verdict': 'PASS',
+            'parameter_values': {'seal_ok': 'false', 'visual_result': 'Fail', 'qa_decision': 'Rejected', 'checks_done': ['Cut', 'Fail']},
+        }, content_type='application/json', **self.auth_headers)
+        self.assertEqual(r_block.status_code, 400)
+        blocker_keys = {b['param_key'] for b in r_block.json().get('pass_blockers', [])}
+        self.assertEqual(blocker_keys, {'seal_ok', 'visual_result', 'qa_decision', 'checks_done'})
+
+        # 3. Same failing values ARE allowed when verdict == 'FAULTY' with defect_reason
+        r_faulty = self.client.post(url, data={
+            'product_ids': [str(unit.id)], 'verdict': 'FAULTY', 'defect_reason': 'Failed seal and visual checks',
+            'parameter_values': {'seal_ok': 'false', 'visual_result': 'Fail', 'qa_decision': 'Rejected', 'checks_done': ['Cut', 'Fail']},
+        }, content_type='application/json', **self.auth_headers)
+        self.assertEqual(r_faulty.status_code, 200)
+        self.assertEqual(r_faulty.json()['verdict'], 'FAULTY')
+
+        # 4. All passing values including multi-select checkbox succeed with PASS and normalize to 'Cut|Drill'
+        unit.refresh_from_db()
+        unit.status = ComponentStatus.RESERVED
+        unit.inspection_status = InspectionStatus.OK
+        unit.reserved_by = self.operator.email.strip().lower()
+        unit.reserved_for_stage = 'WC_INSPECT'
+        unit.save()
+
+        r_pass = self.client.post(url, data={
+            'product_ids': [str(unit.id)], 'verdict': 'PASS',
+            'parameter_values': {'seal_ok': 'true', 'visual_result': 'Pass', 'qa_decision': 'Approved', 'checks_done': ['Cut', 'Cut', 'Drill']},
+        }, content_type='application/json', **self.auth_headers)
+        self.assertEqual(r_pass.status_code, 200)
+        self.assertEqual(r_pass.json()['products'][0]['parameter_values']['checks_done'], 'Cut|Drill')
+
+    def test_risk03_blocks_rejected_wrong_part_and_reused_serial(self):
+        """RISK-03: block faulty lots, wrong part numbers (bom_inputs), and reuse of already-installed serials."""
+        actor = self.operator.email.strip().lower()
+        stage_insp = PipelineStage.objects.get(production_unit=self.pu, stage_key='WC_INSPECT')
+        stage_insp.bom_inputs = [
+            {'item_code': 'BLT-M12', 'source_stage_key': 'WC_RECEIVE', 'quantity': 1},
+            {'item_code': 'TAG-SER', 'source_stage_key': 'WC_RECEIVE', 'quantity': 1},
+        ]
+        stage_insp.save()
+
+        wp1 = StageFinishedProduct.objects.create(
+            production_unit=self.pu, stage_key='WC_RECEIVE', serial_number='WP-RISK03-01',
+            product_code='PLT-ARM-01', product_name='Workpiece 1',
+            status=ComponentStatus.RESERVED, inspection_status=InspectionStatus.OK,
+            component_origin='INTERNAL', immutable_fields={'is_traceable': True, 'quantity': '1', 'Quantity': '1'},
+            reserved_by=actor, reserved_by_name=self.operator.full_name, reserved_for_stage='WC_INSPECT',
+        )
+        wp2 = StageFinishedProduct.objects.create(
+            production_unit=self.pu, stage_key='WC_RECEIVE', serial_number='WP-RISK03-02',
+            product_code='PLT-ARM-01', product_name='Workpiece 2',
+            status=ComponentStatus.RESERVED, inspection_status=InspectionStatus.OK,
+            component_origin='INTERNAL', immutable_fields={'is_traceable': True, 'quantity': '1', 'Quantity': '1'},
+            reserved_by=actor, reserved_by_name=self.operator.full_name, reserved_for_stage='WC_INSPECT',
+        )
+        bad_lot = StageFinishedProduct.objects.create(
+            production_unit=self.pu, stage_key='WC_RECEIVE', serial_number='LOT-REJECTED',
+            product_code='BLT-M12', product_name='Rejected Ring',
+            status=ComponentStatus.REJECTED, inspection_status=InspectionStatus.FAULTY,
+            component_origin='PROCURED', immutable_fields={'is_traceable': False, 'quantity': '5', 'Quantity': '5'},
+        )
+        wrong_part = StageFinishedProduct.objects.create(
+            production_unit=self.pu, stage_key='WC_RECEIVE', serial_number='LOT-WRONG-PART',
+            product_code='WRONG-999', product_name='Wrong Part',
+            status=ComponentStatus.AVAILABLE, inspection_status=InspectionStatus.OK,
+            component_origin='PROCURED', immutable_fields={'is_traceable': False, 'quantity': '5', 'Quantity': '5'},
+        )
+        tag = StageFinishedProduct.objects.create(
+            production_unit=self.pu, stage_key='WC_RECEIVE', serial_number='TAG-UNIQUE-001',
+            product_code='TAG-SER', product_name='Serialized Tag',
+            status=ComponentStatus.RESERVED, inspection_status=InspectionStatus.OK,
+            component_origin='PROCURED', immutable_fields={'is_traceable': True, 'quantity': '1', 'Quantity': '1'},
+            reserved_by=actor, reserved_by_name=self.operator.full_name, reserved_for_stage='WC_INSPECT',
+        )
+
+        url1 = f'/api/v1/auth/production-units/{self.pu.id}/stages/WC_INSPECT/attach-subcomponent/{wp1.id}'
+        url2 = f'/api/v1/auth/production-units/{self.pu.id}/stages/WC_INSPECT/attach-subcomponent/{wp2.id}'
+
+        # 1. Rejected lot blocked (409)
+        self.assertEqual(
+            self.client.post(url1, data={'source_product_id': str(bad_lot.id), 'quantity': 1}, content_type='application/json', **self.auth_headers).status_code,
+            409,
+        )
+        # 2. Wrong part number blocked by bom_inputs (400)
+        self.assertEqual(
+            self.client.post(url1, data={'source_product_id': str(wrong_part.id), 'quantity': 1}, content_type='application/json', **self.auth_headers).status_code,
+            400,
+        )
+        # 3. Attach unique tag to wp1 succeeds (200)
+        self.assertEqual(
+            self.client.post(url1, data={'source_product_id': str(tag.id), 'quantity': 1}, content_type='application/json', **self.auth_headers).status_code,
+            200,
+        )
+        # 4. Reusing same tag on wp2 is blocked (409)
+        self.assertEqual(
+            self.client.post(url2, data={'source_product_id': str(tag.id), 'quantity': 1}, content_type='application/json', **self.auth_headers).status_code,
+            409,
+        )
+
+    def test_risk04_chronological_rework_history_preserved(self):
+        """RISK-04: FAULTY -> REWORK -> ATTACH_SUBCOMPONENT -> PASS preserves full chronological history."""
+        actor = self.operator.email.strip().lower()
+        stage_insp = PipelineStage.objects.get(production_unit=self.pu, stage_key='WC_INSPECT')
+        stage_insp.assigned_parameters = []
+        stage_insp.save()
+        wp = StageFinishedProduct.objects.create(
+            production_unit=self.pu, stage_key='WC_RECEIVE', serial_number='RWK-HIST-001',
+            product_code='PLT-ARM-01', product_name='Armour Plate',
+            status=ComponentStatus.RESERVED, inspection_status=InspectionStatus.OK,
+            component_origin='INTERNAL', immutable_fields={'is_traceable': True, 'quantity': '1', 'Quantity': '1'},
+            reserved_by=actor, reserved_by_name=self.operator.full_name, reserved_for_stage='WC_INSPECT',
+        )
+        repl_lot = StageFinishedProduct.objects.create(
+            production_unit=self.pu, stage_key='WC_RECEIVE', serial_number='LOT-GOOD-RING',
+            product_code='BLT-M12', product_name='Good Ring',
+            status=ComponentStatus.AVAILABLE, inspection_status=InspectionStatus.OK,
+            component_origin='PROCURED', immutable_fields={'is_traceable': False, 'quantity': '2', 'Quantity': '2'},
+        )
+        base = f'/api/v1/auth/production-units/{self.pu.id}/stages/WC_INSPECT'
+
+        # 1. Mark FAULTY
+        r1 = self.client.post(
+            f'{base}/finish-processing',
+            data={'product_ids': [str(wp.id)], 'verdict': 'FAULTY', 'defect_reason': 'Bent ring', 'parameter_values': {}},
+            content_type='application/json', **self.auth_headers,
+        )
+        self.assertEqual(r1.status_code, 200)
+        faulty_id = r1.json()['products'][0]['id']
+
+        # 2. Send back for REWORK
+        r2 = self.client.post(
+            f'{base}/rework-faulty/{faulty_id}',
+            data={'notes': 'Replacing ring'},
+            content_type='application/json', **self.auth_headers,
+        )
+        self.assertEqual(r2.status_code, 200)
+        rework_id = r2.json()['reworked_item']['id']
+
+        # 3. Attach replacement ring in-place
+        r3 = self.client.post(
+            f'{base}/attach-subcomponent/{rework_id}',
+            data={'source_product_id': str(repl_lot.id), 'quantity': 1},
+            content_type='application/json', **self.auth_headers,
+        )
+        self.assertEqual(r3.status_code, 200)
+
+        # 4. Retest -> PASS
+        r4 = self.client.post(
+            f'{base}/finish-processing',
+            data={'product_ids': [rework_id], 'verdict': 'PASS', 'parameter_values': {}},
+            content_type='application/json', **self.auth_headers,
+        )
+        self.assertEqual(r4.status_code, 200)
+        final_prod = r4.json()['products'][0]
+        hist = final_prod['immutable_fields'].get('faulty_resolution_history', [])
+        actions = [ev['action'] for ev in hist]
+        self.assertEqual(actions, ['FAULTY', 'REWORK_STARTED', 'ATTACH_SUBCOMPONENT', 'PASS'])
+        self.assertEqual(hist[0]['notes'], 'Bent ring')
+        self.assertEqual(hist[2]['source_code'], 'BLT-M12')
+
 

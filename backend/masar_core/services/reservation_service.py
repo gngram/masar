@@ -662,17 +662,24 @@ class ReservationService:
         param_objs = [Parameter.from_model(p) for p in param_models]
         wc = WorkCenterFactory.from_model(stage)
 
-        cleaned_params, param_err = wc.validate_parameter_values(param_objs, raw_params, enforce_required=True)
+        verdict = str(payload.get('verdict') or '').strip().upper()
+        cleaned_params, param_err = wc.validate_parameter_values(
+            param_objs,
+            raw_params,
+            enforce_required=True,
+            enforce_pass_interlocks=(verdict != 'FAULTY'),
+        )
         if param_err:
             missing_objs = wc.find_missing_required_parameters(param_objs, raw_params)
+            blocker_objs = wc.find_pass_blockers(param_objs, raw_params) if verdict != 'FAULTY' else []
             return {
                 'error': param_err,
                 'missing_required': [p.param_key for p in missing_objs],
                 'missing_required_params': [p.name or p.param_key for p in missing_objs],
+                'pass_blockers': [{'param_key': p.param_key, 'name': p.name or p.param_key, 'reason': r} for p, r in blocker_objs],
             }, 400
 
         uid_prefix = str(payload.get('uid_prefix') or '').strip()
-        verdict = str(payload.get('verdict') or '').strip().upper()
         defect_reason = str(payload.get('defect_reason') or '').strip()
         if verdict == 'FAULTY':
             if not defect_reason:
@@ -738,6 +745,16 @@ class ReservationService:
                         imm['is_traceable'] = False
                         imm['quantity'] = format_qty(finish_qty)
                         imm['Quantity'] = format_qty(finish_qty)
+                        ih_hist = list(imm.get('faulty_resolution_history') or [])
+                        ih_hist.append({
+                            'action': 'FAULTY' if is_faulty else 'PASS',
+                            'stage_key': stage_key,
+                            'quantity': format_qty(finish_qty),
+                            'notes': str(payload.get('defect_reason') or '') if is_faulty else '',
+                            'resolved_by': actor_name,
+                            'resolved_at': datetime.now(dt_timezone.utc).isoformat(),
+                        })
+                        imm['faulty_resolution_history'] = ih_hist
                         first_row.immutable_fields = imm
                         first_row.parameter_values = {**(first_row.parameter_values or {}), **cleaned_params}
                         first_row.serial_number = TrackedComponent.generate_batch_key(
@@ -779,6 +796,16 @@ class ReservationService:
                         fin_imm['quantity'] = format_qty(finish_qty)
                         fin_imm['Quantity'] = format_qty(finish_qty)
                         fin_imm['initial_quantity'] = format_qty(finish_qty)
+                        is_hist = list(fin_imm.get('faulty_resolution_history') or [])
+                        is_hist.append({
+                            'action': 'FAULTY' if is_faulty else 'PASS',
+                            'stage_key': stage_key,
+                            'quantity': format_qty(finish_qty),
+                            'notes': str(payload.get('defect_reason') or '') if is_faulty else '',
+                            'resolved_by': actor_name,
+                            'resolved_at': datetime.now(dt_timezone.utc).isoformat(),
+                        })
+                        fin_imm['faulty_resolution_history'] = is_hist
                         fin_prod = StageFinishedProduct.objects.create(
                             production_unit=pu,
                             stage_key=stage_key,
@@ -806,6 +833,16 @@ class ReservationService:
                         imm = {**(row.immutable_fields or {}), **extra_imm}
                         imm.pop('intake_wip', None)
                         imm['is_traceable'] = True
+                        ti_hist = list(imm.get('faulty_resolution_history') or [])
+                        ti_hist.append({
+                            'action': 'FAULTY' if is_faulty else 'PASS',
+                            'stage_key': stage_key,
+                            'quantity': '1',
+                            'notes': str(payload.get('defect_reason') or '') if is_faulty else '',
+                            'resolved_by': actor_name,
+                            'resolved_at': datetime.now(dt_timezone.utc).isoformat(),
+                        })
+                        imm['faulty_resolution_history'] = ti_hist
                         imm['quantity'] = '1'
                         imm['Quantity'] = '1'
                         if uid_prefix:
@@ -889,6 +926,16 @@ class ReservationService:
                     fin_imm['is_traceable'] = False
                     fin_imm['quantity'] = format_qty(finish_qty)
                     fin_imm['Quantity'] = format_qty(finish_qty)
+                    nt_hist = list((first_up.immutable_fields or {}).get('faulty_resolution_history') or [])
+                    nt_hist.append({
+                        'action': 'FAULTY' if is_faulty else 'PASS',
+                        'stage_key': stage_key,
+                        'quantity': format_qty(finish_qty),
+                        'notes': str(payload.get('defect_reason') or '') if is_faulty else '',
+                        'resolved_by': actor_name,
+                        'resolved_at': datetime.now(dt_timezone.utc).isoformat(),
+                    })
+                    fin_imm['faulty_resolution_history'] = nt_hist
 
                     fin_prod = StageFinishedProduct.objects.create(
                         production_unit=pu,
@@ -958,6 +1005,16 @@ class ReservationService:
                         }
                         if up_tc.immutable_fields.get('internal_component_id'):
                             fin_imm['internal_component_id'] = up_tc.immutable_fields['internal_component_id']
+                        tr_hist = list(up_tc.immutable_fields.get('faulty_resolution_history') or [])
+                        tr_hist.append({
+                            'action': 'FAULTY' if is_faulty else 'PASS',
+                            'stage_key': stage_key,
+                            'quantity': '1',
+                            'notes': str(payload.get('defect_reason') or '') if is_faulty else '',
+                            'resolved_by': actor_name,
+                            'resolved_at': datetime.now(dt_timezone.utc).isoformat(),
+                        })
+                        fin_imm['faulty_resolution_history'] = tr_hist
 
                         attached_bom = [{
                             'source_product_id': str(up.id),
@@ -1241,4 +1298,207 @@ class ReservationService:
             'message': f"Moved {reworked_item['quantity']} unit(s) of '{reworked_item['name']}' to Processing for rework.",
             'reworked_item': reworked_item,
             'remaining_faulty_qty': remaining_faulty,
+        }, 200
+
+    @classmethod
+    def attach_subcomponent(
+        cls,
+        pu_id,
+        stage_key: str,
+        target_product_id,
+        payload: dict,
+        actor_id: str,
+        actor_name: str,
+    ) -> tuple[dict, int]:
+        """Attach/consume a reserved (or upstream available) component directly onto an
+        existing traceable serial in Processing — preserving the target's id and serial_number
+        while decrementing source stock and appending to bom_components (RISK-01 Option B).
+        """
+        from django.utils import timezone as dj_tz
+
+        pu = ProductionUnit.objects.filter(id=pu_id).first()
+        stage = PipelineStage.objects.filter(production_unit=pu, stage_key=stage_key).first() if pu else None
+        if not pu or not stage:
+            return {'error': 'Production unit or Work Center not found.'}, 404
+
+        src_id = str(payload.get('source_product_id') or '').strip()
+        if not src_id:
+            return {'error': 'source_product_id is required.'}, 400
+        try:
+            target_uuid = uuid.UUID(str(target_product_id))
+            src_uuid = uuid.UUID(src_id)
+        except ValueError:
+            return {'error': 'Invalid product UUID.'}, 400
+        if target_uuid == src_uuid:
+            return {'error': 'Cannot attach a component to itself.'}, 400
+
+        req_qty_raw = payload.get('quantity', 1)
+        try:
+            req_qty = parse_qty(req_qty_raw, 0.0)
+        except (TypeError, ValueError):
+            req_qty = 0.0
+        if req_qty <= 0:
+            return {'error': 'Quantity must be a positive number.'}, 400
+
+        now_iso = dj_tz.now().isoformat()
+        with DatabaseManager.atomic():
+            target = StageFinishedProduct.objects.select_for_update().filter(
+                id=target_uuid, production_unit=pu
+            ).first()
+            if not target:
+                return {'error': 'Target workpiece not found.'}, 404
+            if target.status in (ComponentStatus.CONSUMED, ComponentStatus.DROPPED):
+                return {'error': f"Target workpiece is '{target.status}' and cannot be modified."}, 409
+            if target.reserved_by != actor_id or target.reserved_for_stage != stage_key:
+                return {'error': 'Target workpiece must be reserved by you in this Work Center.'}, 403
+
+            target_tc = TrackedComponent.from_model(target)
+            if not target_tc.is_traceable:
+                return {'error': 'In-place sub-component attachment requires a traceable target serial.'}, 400
+
+            src = StageFinishedProduct.objects.select_for_update().filter(
+                id=src_uuid, production_unit=pu
+            ).first()
+            if not src:
+                return {'error': 'Source component not found.'}, 404
+            if src.status in (ComponentStatus.CONSUMED, ComponentStatus.DROPPED):
+                return {'error': f"Source component is already '{src.status}'."}, 409
+            if src.inspection_status == InspectionStatus.FAULTY or src.status == ComponentStatus.REJECTED:
+                return {'error': 'Cannot attach a FAULTY or REJECTED component.'}, 409
+
+            reserved_by_me = (src.reserved_by == actor_id and src.reserved_for_stage == stage_key)
+            allowed_sources = {str(s).upper() for s in (stage.source_stages or [])}
+            available_upstream = (
+                src.status == ComponentStatus.AVAILABLE
+                and not src.reserved_by
+                and (not allowed_sources or src.stage_key.upper() in allowed_sources)
+            )
+            if not reserved_by_me and not available_upstream:
+                return {'error': 'Source component must be reserved by you in this Work Center or available from an upstream source.'}, 409
+
+            # RISK-03: Enforce configured input BoM part-number check when bom_inputs is defined
+            wc = WorkCenterFactory.from_model(stage)
+            if wc.bom_inputs and not wc.allows_input_component(src.stage_key, src.product_code):
+                return {'error': f"Component '{src.product_code}' from '{src.stage_key}' is not allowed in the configured input BoM for '{stage_key}'."}, 400
+
+            src_tc = TrackedComponent.from_model(src)
+            if src_tc.is_traceable:
+                if src.consumed_by_product_id and str(src.consumed_by_product_id) != str(target.id):
+                    return {'error': f"Serialized component '{src.serial_number}' is already installed in another assembly."}, 409
+                src_sn_u = (src.serial_number or '').strip().upper()
+                others = StageFinishedProduct.objects.filter(
+                    production_unit=pu
+                ).exclude(id=target.id).exclude(status=ComponentStatus.DROPPED)
+                for other in others:
+                    for b_entry in (other.bom_components or []):
+                        if not isinstance(b_entry, dict):
+                            continue
+                        b_sid = str(b_entry.get('source_product_id') or '').strip()
+                        b_sn = str(b_entry.get('serial_number') or b_entry.get('uid') or '').strip().upper()
+                        if b_sid == str(src.id) or (src_sn_u and b_sn == src_sn_u and b_entry.get('is_traceable') is not False):
+                            return {'error': f"Serialized component '{src.serial_number}' is already allocated to '{other.serial_number}'."}, 409
+                if abs(req_qty - 1.0) > 1e-9:
+                    return {'error': 'Traceable sub-component quantity must be 1.'}, 400
+                qty_used = 1.0
+                remaining_qty = 0.0
+                src.status = ComponentStatus.CONSUMED
+                src.consumed_by_product_id = target.id
+                src.consumed_in_stage = stage_key
+                src.reserved_by = ''
+                src.reserved_by_name = ''
+                src.reserved_for_stage = ''
+                src.reserved_at = None
+                src.save()
+            else:
+                avail = src_tc.quantity
+                if req_qty > avail + 1e-9:
+                    return {'error': f'Insufficient quantity (available {format_qty(avail)}).'}, 400
+                qty_used = req_qty
+                remaining_qty = max(0.0, avail - qty_used)
+                src_imm = dict(src.immutable_fields or {})
+                src_imm['quantity'] = format_qty(remaining_qty)
+                src_imm['Quantity'] = format_qty(remaining_qty)
+                src.immutable_fields = src_imm
+                if remaining_qty <= 1e-9:
+                    src.status = ComponentStatus.CONSUMED
+                    src.consumed_by_product_id = target.id
+                    src.consumed_in_stage = stage_key
+                    src.reserved_by = ''
+                    src.reserved_by_name = ''
+                    src.reserved_for_stage = ''
+                    src.reserved_at = None
+                src.save()
+
+            bom = list(target.bom_components or [])
+            merged = False
+            if not src_tc.is_traceable:
+                for entry in bom:
+                    if (
+                        isinstance(entry, dict)
+                        and str(entry.get('source_product_id') or '') == str(src.id)
+                        and str(entry.get('attached_in_stage') or entry.get('source_stage_key') or '') == stage_key
+                    ):
+                        entry['quantity'] = format_qty(parse_qty(entry.get('quantity'), 0.0) + qty_used)
+                        merged = True
+                        break
+            if not merged:
+                bom.append({
+                    'source_product_id': str(src.id),
+                    'item_code': src.product_code,
+                    'component_name': src.product_name,
+                    'name': src.product_name,
+                    'serial_number': src.serial_number,
+                    'uid': src.serial_number,
+                    'allocated_serial_number': src.serial_number,
+                    'source_stage_key': src.stage_key,
+                    'source_type': 'PREVIOUS_STAGE',
+                    'quantity': format_qty(qty_used),
+                    'is_traceable': src_tc.is_traceable,
+                    'attached_in_stage': stage_key,
+                    'attached_by': actor_name,
+                    'attached_at': now_iso,
+                })
+            target.bom_components = bom
+            t_imm = dict(target.immutable_fields or {})
+            t_hist = list(t_imm.get('faulty_resolution_history') or [])
+            t_hist.append({
+                'action': 'ATTACH_SUBCOMPONENT',
+                'stage_key': stage_key,
+                'source_product_id': str(src.id),
+                'source_code': src.product_code,
+                'source_serial_number': src.serial_number,
+                'quantity': format_qty(qty_used),
+                'notes': f"Attached {format_qty(qty_used)} x {src.product_code} ({src.serial_number})",
+                'resolved_by': actor_name,
+                'resolved_at': now_iso,
+            })
+            t_imm['faulty_resolution_history'] = t_hist
+            target.immutable_fields = t_imm
+            target.save(update_fields=['bom_components', 'immutable_fields'])
+
+        UserManager.log_audit(
+            actor_id,
+            'ATTACH_SUBCOMPONENT_IN_PLACE',
+            'StageFinishedProduct',
+            str(target.id),
+            pu.id,
+            {
+                'stage_key': stage_key,
+                'target_serial_number': target.serial_number,
+                'source_product_id': str(src.id),
+                'source_code': src.product_code,
+                'source_serial_number': src.serial_number,
+                'attached_qty': format_qty(qty_used),
+                'remaining_source_qty': format_qty(remaining_qty),
+            },
+        )
+        return {
+            'success': True,
+            'message': f"Attached {format_qty(qty_used)} x '{src.product_name}' to {target.serial_number}.",
+            'target_product_id': str(target.id),
+            'target_serial_number': target.serial_number,
+            'source_product_id': str(src.id),
+            'attached_qty': format_qty(qty_used),
+            'remaining_source_qty': format_qty(remaining_qty),
+            'bom_components': target.bom_components,
         }, 200

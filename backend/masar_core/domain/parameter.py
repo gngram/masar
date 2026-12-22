@@ -11,6 +11,11 @@ PDF_REF_PATTERN = re.compile(
     r'^pdf:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}):(.+)$'
 )
 
+FAIL_INTERLOCK_TOKENS = frozenset({
+    'fail', 'failed', 'nok', 'ng', 'no', 'reject', 'rejected',
+    'hold', 'damaged', 'faulty', 'defective', 'broken',
+})
+
 
 class ParameterType(ABC):
     """Abstract base class for a recorded parameter data type."""
@@ -29,6 +34,10 @@ class ParameterType(ABC):
         if value is None:
             return ''
         return str(value).strip()
+
+    def check_pass_interlock(self, value, options: list | None = None) -> tuple[bool, str]:
+        """Return (allowed_to_pass, reason). Override on types with semantic PASS/FAIL values."""
+        return True, ''
 
     def to_dict(self) -> dict:
         return {
@@ -88,6 +97,11 @@ class BooleanParameterType(ParameterType):
             return True, ''
         return False, f"Expected a boolean value (true/false/yes/no), got '{raw}'."
 
+    def check_pass_interlock(self, value, options: list | None = None) -> tuple[bool, str]:
+        if self.normalize(value) == 'false':
+            return False, 'recorded as No / Fail'
+        return True, ''
+
 
 class SelectParameterType(ParameterType):
     type_key = ParameterDataType.SELECT
@@ -103,6 +117,12 @@ class SelectParameterType(ParameterType):
             return False, f"Value '{norm}' is not one of the allowed options: {', '.join(allowed)}."
         return True, ''
 
+    def check_pass_interlock(self, value, options: list | None = None) -> tuple[bool, str]:
+        norm = self.normalize(value)
+        if norm and norm.lower() in FAIL_INTERLOCK_TOKENS:
+            return False, f"selected '{norm}'"
+        return True, ''
+
 
 class RadioParameterType(ParameterType):
     type_key = ParameterDataType.RADIO
@@ -116,6 +136,73 @@ class RadioParameterType(ParameterType):
         allowed = [str(o).strip() for o in (options or []) if str(o).strip()]
         if allowed and norm not in allowed:
             return False, f"Value '{norm}' is not one of the allowed choices: {', '.join(allowed)}."
+        return True, ''
+
+    def check_pass_interlock(self, value, options: list | None = None) -> tuple[bool, str]:
+        norm = self.normalize(value)
+        if norm and norm.lower() in FAIL_INTERLOCK_TOKENS:
+            return False, f"selected '{norm}'"
+        return True, ''
+
+
+class CheckboxParameterType(ParameterType):
+    """Multi-select checkbox parameter storing pipe-delimited values (`Opt1|Opt2`)."""
+    type_key = ParameterDataType.CHECKBOX
+    label = 'Multi-Select Checkbox'
+    requires_options = True
+
+    @staticmethod
+    def to_list(value) -> list[str]:
+        if isinstance(value, dict) and 'value' in value:
+            value = value.get('value')
+        if value is None:
+            return []
+        if isinstance(value, (list, tuple, set)):
+            raw_items = [str(v).strip() for v in value]
+        else:
+            raw = str(value).strip()
+            if not raw:
+                return []
+            if '|' in raw:
+                raw_items = [p.strip() for p in raw.split('|')]
+            elif ';' in raw:
+                raw_items = [p.strip() for p in raw.split(';')]
+            else:
+                raw_items = [p.strip() for p in raw.split(',')]
+        seen = set()
+        out = []
+        for item in raw_items:
+            if item and item not in seen:
+                seen.add(item)
+                out.append(item)
+        return out
+
+    def normalize(self, value):
+        return '|'.join(self.to_list(value))
+
+    def validate(self, value, options: list | None = None) -> tuple[bool, str]:
+        selected = self.to_list(value)
+        if not selected:
+            return True, ''
+        allowed = [str(o).strip() for o in (options or []) if str(o).strip()]
+        if allowed:
+            invalid = [s for s in selected if s not in allowed]
+            if invalid:
+                return False, f"Invalid checkbox value(s): {', '.join(invalid)}. Allowed: {', '.join(allowed)}."
+        return True, ''
+
+    def check_pass_interlock(self, value, options: list | None = None) -> tuple[bool, str]:
+        selected = self.to_list(value)
+        if not selected:
+            return True, ''
+        allowed = [str(o).strip() for o in (options or []) if str(o).strip()]
+        if allowed:
+            invalid = [s for s in selected if s not in allowed]
+            if invalid:
+                return False, f"invalid selection(s): {', '.join(invalid)}"
+        flagged = [s for s in selected if s.lower() in FAIL_INTERLOCK_TOKENS]
+        if flagged:
+            return False, f"checked fail option(s): {', '.join(flagged)}"
         return True, ''
 
 
@@ -141,6 +228,7 @@ class ParameterTypeRegistry:
         ParameterDataType.BOOLEAN: BooleanParameterType(),
         ParameterDataType.SELECT: SelectParameterType(),
         ParameterDataType.RADIO: RadioParameterType(),
+        ParameterDataType.CHECKBOX: CheckboxParameterType(),
         ParameterDataType.PDF: PdfParameterType(),
     }
 
@@ -209,6 +297,9 @@ class Parameter:
 
     def normalize_value(self, value) -> str:
         return self.parameter_type.normalize(value)
+
+    def check_pass_interlock(self, value) -> tuple[bool, str]:
+        return self.parameter_type.check_pass_interlock(value, options=self.options)
 
     @classmethod
     def from_model(cls, model) -> 'Parameter':

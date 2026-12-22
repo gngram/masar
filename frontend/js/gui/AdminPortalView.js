@@ -94,17 +94,17 @@ export class AdminPortalView extends GuiComponent {
                   (pu) => `
               <div class="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm hover:shadow-md transition-all flex flex-col justify-between min-h-[210px]">
                 <div>
-                  <div class="flex items-start justify-between gap-2 mb-3">
-                    <span class="px-2.5 py-1 rounded-md bg-slate-900 text-emerald-300 font-mono text-[11px] font-bold">
+                  <div class="flex flex-wrap items-start justify-between gap-2 mb-3">
+                    <span class="px-2.5 py-1 rounded-md bg-slate-900 text-emerald-300 font-mono text-[11px] font-bold min-w-0 max-w-full break-all" title="${esc(pu.code)}">
                       ${esc(pu.code)}
                     </span>
-                    <div class="flex items-center gap-1.5">
-                      <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold whitespace-nowrap">
                         👥 ${pu.userCount ?? 0} Users
                       </span>
                       ${isServerAdmin ? `
-                        <button type="button" data-edit-pu="${esc(pu.id)}" class="p-1 text-gray-400 hover:text-indigo-700 rounded hover:bg-indigo-50" title="Edit Production Unit">✏️</button>
-                        <button type="button" data-del-pu="${esc(pu.id)}" class="p-1 text-gray-400 hover:text-rose-700 rounded hover:bg-rose-50" title="Delete Production Unit">🗑️</button>` : ''}
+                        <button type="button" data-edit-pu="${esc(pu.id)}" class="p-1 text-gray-400 hover:text-indigo-700 rounded hover:bg-indigo-50 shrink-0" title="Edit Production Unit" aria-label="Edit Production Unit ${esc(pu.code)}">✏️</button>
+                        <button type="button" data-del-pu="${esc(pu.id)}" class="p-1 text-gray-400 hover:text-rose-700 rounded hover:bg-rose-50 shrink-0" title="Delete Production Unit" aria-label="Delete Production Unit ${esc(pu.code)}">🗑️</button>` : ''}
                     </div>
                   </div>
                   <h3 class="text-base font-extrabold text-gray-900 mb-1">${esc(pu.name)}</h3>

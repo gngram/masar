@@ -1272,9 +1272,9 @@ class CustomizationTests(TestCase):
         url_downstream = f'/api/v1/auth/production-units/{self.pu.id}/stages/UNIT-02/import-bom-lot-csv'
 
         valid_csv = (
-            "component_id,component_name,is_traceable,category,unit,supplier,po_number,batch_lot,quantity,serial_number,physical_condition,coc_received\n"
-            "LOT-NIB-01,Tungsten Nib 0.7mm,true,Precision Tip,PCS,SwissTip AG,PO-100,B-NIB-1,2,NIB-SN-01|NIB-SN-02,OK,YES\n"
-            "LOT-INK-01,Archival Blue Ink,false,Consumable,ML,KromaChem,PO-100,B-INK-1,500,,OK,YES\n"
+            "component_id,component_name,is_traceable,quantity\n"
+            "LOT-NIB-01,Tungsten Nib 0.7mm,true,2\n"
+            "LOT-INK-01,Archival Blue Ink,false,500\n"
         ).encode('utf-8')
 
         # 1. Admin is blocked (403 Forbidden)
@@ -1287,10 +1287,10 @@ class CustomizationTests(TestCase):
 
         # 3. Mismatches against stored Master BoM are all reported clearly and write 0 rows
         mismatch_csv = (
-            "component_id,component_name,is_traceable,category,unit,supplier,po_number,batch_lot,quantity,serial_number\n"
-            "UNKNOWN-99,Ghost Part,true,Mechanical,PCS,Nobody,PO-100,B-1,1,SN-X\n"
-            "LOT-NIB-01,Wrong Nib Name,false,Wrong Cat,KG,Wrong Vendor,PO-100,B-2,2,ONLY-ONE-SN\n"
-            "LOT-INK-01,Archival Blue Ink,false,Consumable,ML,KromaChem,PO-100,B-3,100,FORBIDDEN-SN\n"
+            "component_id,component_name,is_traceable,quantity\n"
+            "UNKNOWN-99,Ghost Part,true,1\n"
+            "LOT-NIB-01,Wrong Nib Name,false,2\n"
+            "LOT-INK-01,Archival Blue Ink,false,0\n"
         ).encode('utf-8')
         r_mis = self.client.post(url_intake, {'file': SimpleUploadedFile('mismatch.csv', mismatch_csv, content_type='text/csv')}, **op_hdr)
         self.assertEqual(r_mis.status_code, 400)
@@ -1299,44 +1299,21 @@ class CustomizationTests(TestCase):
         self.assertIn((2, 'component_id'), err_fields)
         self.assertIn((3, 'component_name'), err_fields)
         self.assertIn((3, 'is_traceable'), err_fields)
-        self.assertIn((3, 'category'), err_fields)
-        self.assertIn((3, 'unit'), err_fields)
-        self.assertIn((3, 'supplier'), err_fields)
-        self.assertIn((3, 'serial_number'), err_fields)
-        self.assertIn((4, 'serial_number'), err_fields)
+        self.assertIn((4, 'quantity'), err_fields)
         self.assertEqual(StageFinishedProduct.objects.filter(production_unit=self.pu).count(), 0)
 
-        # 4. Valid CSV creates 2 traced serialized units + 1 untraced lot
+        # 4. Valid CSV creates 2 traced auto-UID units + 1 untraced lot in Processing (WIP)
         r_ok = self.client.post(url_intake, {'file': SimpleUploadedFile('lot.csv', valid_csv, content_type='text/csv')}, **op_hdr)
         self.assertEqual(r_ok.status_code, 201)
         body = r_ok.json()
         self.assertEqual(body['created_count'], 3)
         self.assertEqual(body['updated_count'], 0)
-        self.assertTrue(StageFinishedProduct.objects.filter(production_unit=self.pu, serial_number='NIB-SN-01').exists())
-        self.assertTrue(StageFinishedProduct.objects.filter(production_unit=self.pu, serial_number='NIB-SN-02').exists())
+        self.assertEqual(StageFinishedProduct.objects.filter(production_unit=self.pu, product_code='LOT-NIB-01').count(), 2)
         ink_lot = StageFinishedProduct.objects.get(production_unit=self.pu, product_code='LOT-INK-01')
         self.assertEqual(ink_lot.parameter_values.get('quantity'), '500')
         self.assertEqual(ink_lot.status, 'WIP')
+        self.assertEqual(ink_lot.inspection_status, 'PENDING')
         self.assertTrue(ink_lot.immutable_fields.get('intake_wip'))
-
-        # 5. Re-uploading CSV updates existing untraced lot quantity and traced serial inspection status
-        update_csv = (
-            "component_id,component_name,is_traceable,category,unit,supplier,po_number,batch_lot,quantity,serial_number,physical_condition,defect_reason\n"
-            "LOT-NIB-01,Tungsten Nib 0.7mm,true,Precision Tip,PCS,SwissTip AG,PO-100,B-NIB-1,1,NIB-SN-01,Damaged,Bent tip\n"
-            "LOT-INK-01,Archival Blue Ink,false,Consumable,ML,KromaChem,PO-100,B-INK-1,750,,OK,\n"
-        ).encode('utf-8')
-        r_upd = self.client.post(url_intake, {'file': SimpleUploadedFile('lot_upd.csv', update_csv, content_type='text/csv')}, **op_hdr)
-        self.assertEqual(r_upd.status_code, 200)
-        upd_body = r_upd.json()
-        self.assertEqual(upd_body['created_count'], 0)
-        self.assertEqual(upd_body['updated_count'], 2)
-
-        nib1 = StageFinishedProduct.objects.get(production_unit=self.pu, serial_number='NIB-SN-01')
-        self.assertEqual(nib1.inspection_status, 'FAULTY')
-        self.assertEqual(nib1.defect_reason, 'Bent tip')
-        ink_lot.refresh_from_db()
-        self.assertEqual(ink_lot.parameter_values.get('quantity'), '750')
-        self.assertEqual(StageFinishedProduct.objects.filter(production_unit=self.pu).count(), 3)
 
     def test_radio_tick_option_parameter_lifecycle(self):
         """Verify RADIO tick-option parameters (e.g. status: analyzing, working, ready) across

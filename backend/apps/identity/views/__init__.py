@@ -34,6 +34,7 @@ from backend.apps.identity.views.component_views import (
     StageReserveComponentView,
     StageReserveQuantityView,
     StageReworkFaultyView,
+    StageAttachSubcomponentView,
     StageSaveProcessingView,
 )
 from backend.apps.identity.views.file_views import (
@@ -101,6 +102,7 @@ __all__ = [
     'StageFinishProcessingView',
     'StageSaveProcessingView',
     'StageReworkFaultyView',
+    'StageAttachSubcomponentView',
     'StageReleaseComponentView',
     'StageReplaceInputComponentView',
     'StageDiscardInputAsFaultyView',

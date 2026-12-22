@@ -4,6 +4,7 @@
  */
 import { StageRole, WorkUnitCategory } from '../core/enums.js';
 import { WidgetRegistry } from './Widgets.js';
+import { ParameterTypeRegistry } from './Parameter.js';
 
 export class WorkUnit {
   constructor(data = {}) {
@@ -153,6 +154,21 @@ export class WorkCenter extends WorkUnit {
       if (String(raw ?? '').trim() === '') missing.push(p);
     }
     return missing;
+  }
+
+  static findPassBlockers(parameters = [], rawValues = {}) {
+    const vals = rawValues && typeof rawValues === 'object' ? rawValues : {};
+    const blockers = [];
+    for (const p of parameters || []) {
+      const key = p.paramKey || p.param_key;
+      if (!Object.prototype.hasOwnProperty.call(vals, key)) continue;
+      const ptype = ParameterTypeRegistry.get(p.dataType || p.data_type);
+      const { allowed, reason } = ptype.checkPassInterlock(vals[key], p.options || []);
+      if (!allowed) {
+        blockers.push({ param: p, key, name: p.name || key, reason });
+      }
+    }
+    return blockers;
   }
 
   toJSON() {

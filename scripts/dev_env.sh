@@ -10,11 +10,12 @@ fi
 
 MASAR_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+clear
+echo "Welcome to Masar development environment!"
 if [[ ! -d "$MASAR_ROOT/.venv" ]]; then
     echo "[!] Virtual environment not found at $MASAR_ROOT/.venv"
-    echo "    Create it first with:"
-    echo "      python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
-    return 1
+    echo "    Creating it..."
+    python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 fi
 
 # shellcheck disable=SC1091
@@ -30,8 +31,8 @@ if [[ -f "$MASAR_ROOT/.env" ]]; then
     set +a
 fi
 
-run() { python "$MASAR_ROOT/manage.py" runserver 0.0.0.0:8081 "$@"; }
-run-server() { python "$MASAR_ROOT/manage.py" runserver 0.0.0.0:8081 "$@"; }
+run() { python "$MASAR_ROOT/manage.py" runserver 0.0.0.0:8080 "$@"; }
+run-server() { python "$MASAR_ROOT/manage.py" runserver 0.0.0.0:8080 "$@"; }
 migrate() { python "$MASAR_ROOT/manage.py" migrate "$@"; }
 makemigrations() { python "$MASAR_ROOT/manage.py" makemigrations "$@"; }
 masar-test() { python "$MASAR_ROOT/manage.py" test "$@"; }

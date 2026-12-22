@@ -196,120 +196,30 @@ class StageBomLotCsvImportView(APIView):
                 bom_comp = item['bom_component']
                 qty_str = format_qty(item['quantity'])
                 row_status = ComponentStatus.WIP
-                row_insp = item['inspection_status'] if item['inspection_status'] == 'FAULTY' else 'PENDING'
+                row_insp = 'PENDING'
                 if bom_comp.is_traceable:
                     count = int(item['quantity'])
-                    serials = item['serials']
-                    for idx in range(count):
-                        sn = serials[idx] if idx < len(serials) else f"{wc.get_autotag_prefix()}{uuid.uuid4().hex[:8].upper()}"
+                    for _ in range(count):
+                        sn = f"{wc.get_autotag_prefix()}{uuid.uuid4().hex[:8].upper()}"
                         imm = {
                             'is_traceable': True,
                             'intake_wip': True,
                             'Quantity': '1',
                             'quantity': '1',
-                            'po_number': item['po_number'],
-                            'batch_lot': item['batch_lot'],
-                            'physical_condition': item['physical_condition'],
-                            'Manufacturer': item['manufacturer'],
-                            'manufacturer': item['manufacturer'],
                             **item['extra_params'],
                         }
-                        if item['coc_received']:
-                            imm['coc_received'] = item['coc_received']
-                        if item['internal_component_id']:
-                            imm['internal_component_id'] = item['internal_component_id']
-                        pvals_tr = {'po_number': item['po_number'], 'batch_lot': item['batch_lot'], **item['extra_params']}
-                        if item['manufacturer']:
-                            pvals_tr.setdefault('supplier', item['manufacturer'])
-                        existing = StageFinishedProduct.objects.filter(
-                            production_unit=pu, stage_key=stage_key, serial_number=sn
-                        ).first()
-                        if existing:
-                            existing.immutable_fields = {**(existing.immutable_fields or {}), **imm}
-                            existing.parameter_values = {**(existing.parameter_values or {}), **pvals_tr}
-                            existing.inspection_status = row_insp
-                            existing.status = row_status
-                            existing.defect_reason = item['defect_reason']
-                            existing.reserved_by = actor_id
-                            existing.reserved_by_name = actor_name
-                            existing.reserved_for_stage = stage_key
-                            existing.reserved_at = now_ts
-                            existing.save()
-                            updated_count += 1
-                            imported_products.append({'id': str(existing.id), 'serial_number': existing.serial_number, 'product_code': existing.product_code})
-                        else:
-                            created_p = StageFinishedProduct.objects.create(
-                                production_unit=pu,
-                                stage_key=stage_key,
-                                serial_number=sn,
-                                product_code=bom_comp.component_id,
-                                product_name=bom_comp.component_name,
-                                status=row_status,
-                                inspection_status=row_insp,
-                                defect_reason=item['defect_reason'],
-                                component_origin='PROCURED',
-                                immutable_fields=imm,
-                                parameter_values=pvals_tr,
-                                reserved_by=actor_id,
-                                reserved_by_name=actor_name,
-                                reserved_for_stage=stage_key,
-                                reserved_at=now_ts,
-                                created_by=actor_name,
-                            )
-                            created_count += 1
-                            imported_products.append({'id': str(created_p.id), 'serial_number': created_p.serial_number, 'product_code': created_p.product_code})
-                else:
-                    existing_lot = StageFinishedProduct.objects.filter(
-                        production_unit=pu,
-                        stage_key=stage_key,
-                        product_code=bom_comp.component_id,
-                        immutable_fields__is_traceable=False,
-                        immutable_fields__batch_lot__iexact=item['batch_lot'],
-                        immutable_fields__po_number__iexact=item['po_number'],
-                    ).first()
-                    imm = {
-                        'is_traceable': False,
-                        'intake_wip': True,
-                        'Quantity': qty_str,
-                        'quantity': qty_str,
-                        'initial_quantity': qty_str,
-                        'po_number': item['po_number'],
-                        'batch_lot': item['batch_lot'],
-                        'physical_condition': item['physical_condition'],
-                        'Manufacturer': item['manufacturer'],
-                        'manufacturer': item['manufacturer'],
-                        **item['extra_params'],
-                    }
-                    pvals_lot = {'batch_lot': item['batch_lot'], 'po_number': item['po_number'], 'quantity': qty_str, **item['extra_params']}
-                    if item['manufacturer']:
-                        pvals_lot.setdefault('supplier', item['manufacturer'])
-                    if existing_lot:
-                        existing_lot.immutable_fields = {**(existing_lot.immutable_fields or {}), **imm}
-                        existing_lot.parameter_values = {**(existing_lot.parameter_values or {}), **pvals_lot}
-                        existing_lot.inspection_status = row_insp
-                        existing_lot.status = row_status
-                        existing_lot.defect_reason = item['defect_reason']
-                        existing_lot.reserved_by = actor_id
-                        existing_lot.reserved_by_name = actor_name
-                        existing_lot.reserved_for_stage = stage_key
-                        existing_lot.reserved_at = now_ts
-                        existing_lot.save()
-                        updated_count += 1
-                        imported_products.append({'id': str(existing_lot.id), 'serial_number': existing_lot.serial_number, 'product_code': existing_lot.product_code})
-                    else:
-                        batch_sn = f"BATCH-{bom_comp.component_id}-{item['batch_lot']}-{uuid.uuid4().hex[:6].upper()}"
-                        created_lot = StageFinishedProduct.objects.create(
+                        pvals_tr = {**item['extra_params']}
+                        created_p = StageFinishedProduct.objects.create(
                             production_unit=pu,
                             stage_key=stage_key,
-                            serial_number=batch_sn,
+                            serial_number=sn,
                             product_code=bom_comp.component_id,
                             product_name=bom_comp.component_name,
                             status=row_status,
                             inspection_status=row_insp,
-                            defect_reason=item['defect_reason'],
                             component_origin='PROCURED',
                             immutable_fields=imm,
-                            parameter_values=pvals_lot,
+                            parameter_values=pvals_tr,
                             reserved_by=actor_id,
                             reserved_by_name=actor_name,
                             reserved_for_stage=stage_key,
@@ -317,7 +227,37 @@ class StageBomLotCsvImportView(APIView):
                             created_by=actor_name,
                         )
                         created_count += 1
-                        imported_products.append({'id': str(created_lot.id), 'serial_number': created_lot.serial_number, 'product_code': created_lot.product_code})
+                        imported_products.append({'id': str(created_p.id), 'serial_number': created_p.serial_number, 'product_code': created_p.product_code})
+                else:
+                    imm = {
+                        'is_traceable': False,
+                        'intake_wip': True,
+                        'Quantity': qty_str,
+                        'quantity': qty_str,
+                        'initial_quantity': qty_str,
+                        **item['extra_params'],
+                    }
+                    pvals_lot = {'quantity': qty_str, **item['extra_params']}
+                    batch_sn = f"BATCH-{bom_comp.component_id}-{uuid.uuid4().hex[:6].upper()}"
+                    created_lot = StageFinishedProduct.objects.create(
+                        production_unit=pu,
+                        stage_key=stage_key,
+                        serial_number=batch_sn,
+                        product_code=bom_comp.component_id,
+                        product_name=bom_comp.component_name,
+                        status=row_status,
+                        inspection_status=row_insp,
+                        component_origin='PROCURED',
+                        immutable_fields=imm,
+                        parameter_values=pvals_lot,
+                        reserved_by=actor_id,
+                        reserved_by_name=actor_name,
+                        reserved_for_stage=stage_key,
+                        reserved_at=now_ts,
+                        created_by=actor_name,
+                    )
+                    created_count += 1
+                    imported_products.append({'id': str(created_lot.id), 'serial_number': created_lot.serial_number, 'product_code': created_lot.product_code})
 
         UserManager.log_audit(actor_id, AuditAction.IMPORT_CSV, 'StageFinishedProduct', stage_key, pu.id, {'created': created_count, 'updated': updated_count})
         return JsonResponse({

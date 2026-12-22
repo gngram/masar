@@ -97,15 +97,17 @@ class ParameterDataType:
     BOOLEAN = 'BOOLEAN'
     SELECT = 'SELECT'
     RADIO = 'RADIO'
+    CHECKBOX = 'CHECKBOX'
     PDF = 'PDF'
 
-    VALID = {NUMERIC, TEXT, BOOLEAN, SELECT, RADIO, PDF}
+    VALID = {NUMERIC, TEXT, BOOLEAN, SELECT, RADIO, CHECKBOX, PDF}
     CHOICES = [
         (NUMERIC, 'Numeric'),
         (TEXT, 'Text'),
         (BOOLEAN, 'Boolean'),
         (SELECT, 'Select Dropdown'),
         (RADIO, 'Radio Choice'),
+        (CHECKBOX, 'Multi-Select Checkbox'),
         (PDF, 'PDF Attachment'),
     ]
 

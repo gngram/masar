@@ -15,6 +15,7 @@ const TYPE_STYLES = {
   BOOLEAN: 'bg-purple-50 text-purple-800 border-purple-200',
   SELECT: 'bg-emerald-50 text-emerald-800 border-emerald-200',
   RADIO: 'bg-teal-50 text-teal-800 border-teal-200',
+  CHECKBOX: 'bg-indigo-50 text-indigo-800 border-indigo-200',
   PDF: 'bg-rose-50 text-rose-800 border-rose-200',
 };
 
@@ -55,9 +56,9 @@ export class ParameterCatalogView extends GuiComponent {
             const dt = String(p.data_type || 'TEXT').toUpperCase();
             const badgeCls = TYPE_STYLES[dt] || TYPE_STYLES.TEXT;
             let extra = '';
-            if ((dt === 'SELECT' || dt === 'RADIO') && Array.isArray(p.options) && p.options.length > 0) {
+            if ((dt === 'SELECT' || dt === 'RADIO' || dt === 'CHECKBOX') && Array.isArray(p.options) && p.options.length > 0) {
               extra = `<div class="flex flex-wrap gap-1 mt-1">
-                ${p.options.map((opt) => `<span class="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[9px] font-mono">${dt === 'RADIO' ? '☑ ' : ''}${this.escapeHtml(opt)}</span>`).join('')}
+                ${p.options.map((opt) => `<span class="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[9px] font-mono">${dt === 'RADIO' || dt === 'CHECKBOX' ? '☑ ' : ''}${this.escapeHtml(opt)}</span>`).join('')}
               </div>`;
             } else if (dt === 'PDF') {
               extra = `<div class="text-[9px] text-rose-700 font-semibold mt-0.5">📎 .pdf file upload (max 25 MB)</div>`;
@@ -205,8 +206,8 @@ export class ParameterCatalogView extends GuiComponent {
               <span class="font-bold text-amber-900">Mandatory?</span>
             </label>
           </div>
-          <div id="pdef-options-wrap" class="${dt === 'SELECT' || dt === 'RADIO' ? '' : 'hidden'}">
-            <label id="pdef-options-label" class="block font-bold text-gray-700 mb-1">${dt === 'RADIO' ? 'Tickable Options *' : 'Dropdown Options *'}</label>
+          <div id="pdef-options-wrap" class="${dt === 'SELECT' || dt === 'RADIO' || dt === 'CHECKBOX' ? '' : 'hidden'}">
+            <label id="pdef-options-label" class="block font-bold text-gray-700 mb-1">${dt === 'CHECKBOX' ? 'Checkable Options (Multi-Select) *' : (dt === 'RADIO' ? 'Tickable Options *' : 'Dropdown Options *')}</label>
             <textarea id="pdef-options" rows="3" placeholder="One option per line or comma-separated..." class="w-full px-3 py-2 border border-gray-300 rounded-lg font-mono">${this.escapeHtml(optsText)}</textarea>
           </div>
           <div id="pdef-unit-wrap" class="${dt === 'PDF' ? 'hidden' : ''}">
@@ -237,9 +238,9 @@ export class ParameterCatalogView extends GuiComponent {
     });
     typeSel?.addEventListener('change', () => {
       const val = typeSel.value;
-      const needsOpts = val === 'SELECT' || val === 'RADIO';
+      const needsOpts = val === 'SELECT' || val === 'RADIO' || val === 'CHECKBOX';
       optWrap.classList.toggle('hidden', !needsOpts);
-      optLbl.textContent = val === 'RADIO' ? 'Tickable Options *' : 'Dropdown Options *';
+      optLbl.textContent = val === 'CHECKBOX' ? 'Checkable Options (Multi-Select) *' : (val === 'RADIO' ? 'Tickable Options *' : 'Dropdown Options *');
       unitWrap.classList.toggle('hidden', val === 'PDF');
     });
 
@@ -252,7 +253,7 @@ export class ParameterCatalogView extends GuiComponent {
         .split(/[\n,]/)
         .map((s) => s.trim())
         .filter(Boolean);
-      if ((selectedType === 'SELECT' || selectedType === 'RADIO') && rawOpts.length === 0) {
+      if ((selectedType === 'SELECT' || selectedType === 'RADIO' || selectedType === 'CHECKBOX') && rawOpts.length === 0) {
         errEl.textContent = `Provide at least one option for ${selectedType} parameter.`;
         errEl.classList.remove('hidden');
         return;
@@ -264,7 +265,7 @@ export class ParameterCatalogView extends GuiComponent {
         data_type: selectedType,
         is_required: document.getElementById('pdef-req').checked,
         unit: selectedType === 'PDF' ? '' : document.getElementById('pdef-unit').value.trim(),
-        options: selectedType === 'SELECT' || selectedType === 'RADIO' ? rawOpts : [],
+        options: selectedType === 'SELECT' || selectedType === 'RADIO' || selectedType === 'CHECKBOX' ? rawOpts : [],
         description: document.getElementById('pdef-desc').value.trim(),
       };
       try {

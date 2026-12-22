@@ -4,6 +4,7 @@
  */
 import { GuiComponent } from './GuiComponent.js';
 import { ParameterDataType } from '../core/enums.js';
+import { CheckboxParameterType } from '../domain/Parameter.js';
 import { defaultFileManager } from '../core/FileManager.js';
 import { toast } from './ToastNotifier.js';
 
@@ -110,6 +111,19 @@ export class ParameterFormView extends GuiComponent {
                 </label>`;
               }).join('')}
             </div>`;
+          } else if (dt === ParameterDataType.CHECKBOX) {
+            const opts = Array.isArray(p.options) ? p.options : [];
+            const selectedSet = new Set(CheckboxParameterType.toList(curVal));
+            control = `<div class="flex flex-wrap gap-1.5" data-pf-checkbox-group="${this.escapeHtml(key)}">
+              ${opts.map((o) => {
+                const active = selectedSet.has(String(o));
+                return `<label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border cursor-pointer font-bold transition-colors ${active ? 'bg-indigo-600 text-white border-indigo-700 shadow-sm' : 'bg-white text-gray-700 border-gray-300 hover:border-indigo-400'} ${ro ? 'opacity-60 pointer-events-none' : ''}">
+                  <input type="checkbox" data-pf-key="${this.escapeHtml(key)}" value="${this.escapeHtml(o)}" ${active ? 'checked' : ''} ${ro ? 'disabled' : ''} class="sr-only">
+                  <span>${active ? '☑' : '☐'}</span>
+                  <span>${this.escapeHtml(o)}</span>
+                </label>`;
+              }).join('')}
+            </div>`;
           } else if (dt === ParameterDataType.PDF) {
             const pdf = ParameterFormView.parsePdfRef(curVal);
             control = `
@@ -137,7 +151,7 @@ export class ParameterFormView extends GuiComponent {
           }
 
           return `
-            <div class="space-y-1 ${dt === ParameterDataType.RADIO || dt === ParameterDataType.PDF ? 'sm:col-span-2' : ''}">
+            <div class="space-y-1 ${dt === ParameterDataType.RADIO || dt === ParameterDataType.CHECKBOX || dt === ParameterDataType.PDF ? 'sm:col-span-2' : ''}">
               <div class="flex items-center justify-between gap-2">
                 <label class="font-bold text-gray-700 truncate">
                   ${this.escapeHtml(label)}${unit ? ` <span class="text-gray-400 font-mono font-normal">(${this.escapeHtml(unit)})</span>` : ''}${req ? ' <span class="text-rose-500">*</span>' : ''}
@@ -155,6 +169,16 @@ export class ParameterFormView extends GuiComponent {
       this.on(rb, 'change', () => {
         const key = rb.dataset.pfKey;
         this.values[key] = rb.value;
+        this.render();
+      });
+    });
+
+    // Bind CHECKBOX multi-select pill toggles
+    this.root.querySelectorAll('[data-pf-checkbox-group] input[type="checkbox"]').forEach((cb) => {
+      this.on(cb, 'change', () => {
+        const key = cb.dataset.pfKey;
+        const checked = [...this.root.querySelectorAll(`input[type="checkbox"][data-pf-key="${key}"]:checked`)].map((el) => el.value);
+        this.values = { ...this.values, ...this.collectValues(), [key]: checked.join('|') };
         this.render();
       });
     });
@@ -211,6 +235,9 @@ export class ParameterFormView extends GuiComponent {
       if (dt === ParameterDataType.RADIO) {
         const checked = this.root.querySelector(`input[type="radio"][data-pf-key="${key}"]:checked`);
         out[key] = checked ? checked.value : '';
+      } else if (dt === ParameterDataType.CHECKBOX) {
+        const checked = [...this.root.querySelectorAll(`input[type="checkbox"][data-pf-key="${key}"]:checked`)].map((el) => el.value);
+        out[key] = checked.join('|');
       } else {
         const el = this.root.querySelector(`[data-pf-key="${key}"]`);
         if (el) out[key] = el.value;
